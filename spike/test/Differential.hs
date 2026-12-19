@@ -18,12 +18,15 @@ module Main (main) where
 import Control.Exception (IOException, try)
 import Control.Monad (unless)
 import Data.IORef
-import System.Environment (getArgs)
+import Data.Maybe (fromMaybe, isJust)
+import System.Environment (getArgs, lookupEnv)
 import System.Exit
 import System.IO
 import System.Process
 import Test.QuickCheck
 import Test.QuickCheck.Monadic
+import Test.QuickCheck.Random (mkQCGen)
+import Text.Read (readMaybe)
 
 import Gen (genValid, alphabet)
 import Harness (renderWith, jstr)
@@ -135,7 +138,7 @@ prop_sameAsGhc oracle counter lastGood (Case edit inputs) = monadicIO $ do
   prev <- run (readIORef lastGood)
   let suffix = case edit of
         Comment c -> "\n-- edit " ++ show n ++ " " ++ c ++ "\n"
-        Same -> maybe "\n-- same\n" id prev
+        Same -> fromMaybe "\n-- same\n" prev
         Break _ -> "\n-- recovered " ++ show n ++ "\n"
   (phase, json) <- run (ask oracle suffix inputs)
   run (writeIORef lastGood (if phase == "run" then Just suffix else Nothing))
@@ -144,8 +147,12 @@ prop_sameAsGhc oracle counter lastGood (Case edit inputs) = monadicIO $ do
   monitor (counterexample ("phase: " ++ phase ++ "\nbrowser build: " ++ json ++ "\nGHC:           " ++ expected))
   monitor (classify (any (elem '\x0628') inputs || any (elem '\x1F600') inputs) "non-ASCII input")
   monitor (classify (case edit of Break _ -> True; _ -> False) "broken module first")
-  monitor (classify (case edit of Same -> True; _ -> False) "module unchanged (no re-import)")
+  -- A Same edit with no module that compiled before sends a new suffix, so
+  -- it recompiles: count it only when the module really is unchanged.
+  monitor (classify (case edit of Same -> isJust prev; _ -> False) "module unchanged (no re-import)")
   monitor (tabulate "inputs" [ if ok then "parse ok" else "parse fails" | ok <- oks ])
+  -- checkCoverage in main fails the run if this drops below 20%, so a
+  -- generator that drifted to only failures can't pass.
   monitor (cover 20 (or oks) "some input parses")
   assert (phase == "run" && json == expected)
 
@@ -156,12 +163,18 @@ main = do
   oracle <- newOracle build gdir
   counter <- newIORef 0
   lastGood <- newIORef Nothing
-  r <- quickCheckWithResult stdArgs { maxSuccess = read cases, maxShrinks = 50 }
-         (prop_sameAsGhc oracle counter lastGood)
+  -- CI sets P101_QC_SEED (a fixed seed, so a re-run gives the same result)
+  -- and P101_QC_SCALE (a multiplier on CASES for the weekly run). Without a
+  -- seed one is drawn at random, and it is printed either way, so any
+  -- failure can be replayed with P101_QC_SEED=<seed>.
+  given <- (>>= readMaybe) <$> lookupEnv "P101_QC_SEED"
+  qcSeed <- maybe (generate (choose (0, maxBound :: Int))) return given
+  qcScale <- maybe 1 (max 1) . (>>= readMaybe) <$> lookupEnv "P101_QC_SCALE"
+  putStrLn ("P101_QC_SEED=" ++ show qcSeed)
+  r <- quickCheckWithResult stdArgs { maxSuccess = read cases * qcScale, maxShrinks = 50
+                                    , replay = Just (mkQCGen qcSeed, 0) }
+         (checkCoverage (prop_sameAsGhc oracle counter lastGood))
   stopOracle oracle
   unless (isSuccess r) $ do
-    case r of
-      Failure { usedSeed = seed, usedSize = size } ->
-        putStrLn ("Replay with: replay = Just (" ++ show seed ++ ", " ++ show size ++ ")")
-      _ -> return ()
+    putStrLn ("Replay with: P101_QC_SEED=" ++ show qcSeed ++ " (and the same CASES and P101_QC_SCALE)")
     exitFailure

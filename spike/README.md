@@ -16,7 +16,8 @@ Nothing here is product code; Phase 2 rewrites the runtime properly.
 | `web/mhs-session.js` | Drives the MicroHs REPL headlessly through `set_input_char` | #4 |
 | `web/worker.js`, `web/client.js` | The Web Worker and the main-thread client: spare worker, timeout, kill-and-replace | #4, #6 |
 | `web/oracle.cjs`, `web/node-run.cjs`, `web/leak-test.cjs` | The web build in Node: QuickCheck oracle, quick timing, memory over many runs | #4, #6 |
-| `web/session-test.cjs` | Session tests: runtime errors, recovery, examples-only edits, the value-length limit | #4 |
+| `web/session-test.cjs` | Session tests: runtime errors, recovery, examples-only edits, the value-length limit, faked result markers | #4 |
+| `web/client.test.cjs` | Unit tests of the worker client with a fake `Worker`: boot failures, dead spares, queued runs, timeouts (`node --test`) | #4, #6 |
 | `web/emcc-compat.h` | Header the web build force-includes so ghc-compat's `waitpid` stub compiles | #3 |
 | `bench/` | Playwright benchmark (`bench.cjs`), runaway cases (`runaway.cjs`, `runaway/*.hs`), input generator | #5, #6 |
 | `test/Differential.hs`, `test/gen/*/Gen.hs` | QuickCheck: the browser build must print exactly what GHC prints | all |
@@ -54,10 +55,15 @@ node spike/bench/runaway.cjs http://127.0.0.1:8101 /path/to/chrome runaway.json 
 node spike/web/session-test.cjs ~/p101-build/parsec
 
 # 7. QuickCheck differential tests (needs ghc with parsec and QuickCheck, and node).
-#    GRAMMAR:GENERATORS picks other generators; the -exact ones avoid the known
-#    MicroHs Double rounding difference. PARSEC_SRC makes GHC use the same parsec.
+#    With no grammars it runs the ones that must pass: date json:json-exact
+#    expr:expr-exact (GRAMMAR:GENERATORS; the -exact generators avoid the known
+#    MicroHs Double rounding difference). PARSEC_SRC makes GHC use the same parsec.
 PARSEC_SRC=~/p101-deps/hackage/parsec-3.1.18.0/src \
-  spike/scripts/quickcheck.sh ~/p101-build/parsec 200 date json json:json-exact expr expr:expr-exact ints
+  spike/scripts/quickcheck.sh ~/p101-build/parsec 200
+#    These are expected to FAIL, showing the known differences (#17):
+#    json and expr (Double rounding) and ints (32-bit Int).
+PARSEC_SRC=~/p101-deps/hackage/parsec-3.1.18.0/src \
+  spike/scripts/quickcheck.sh ~/p101-build/parsec 200 json expr ints
 ```
 
 The worker takes the MicroHs heap size in cells as a URL parameter (`heap=32M`),

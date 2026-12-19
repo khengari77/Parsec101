@@ -1,0 +1,2 @@
+# Haskell files hlint should not check, as globs, one per line (test inputs written in odd styles on purpose).
+crates/*/tests/corpus/*

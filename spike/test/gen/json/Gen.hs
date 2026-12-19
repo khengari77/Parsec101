@@ -37,7 +37,7 @@ number = do
 str :: Gen String
 str = do
   parts <- listOf (frequency
-    [ (8, (: []) <$> elements (['a' .. 'z'] ++ " ._" ++ "\x0628\x0627\x1F600\xE9"))
+    [ (8, (: []) <$> elements (['a' .. 'z'] ++ " ._@" ++ "\x0628\x0627\x1F600\xE9"))
     , (1, elements ["\\n", "\\t", "\\\"", "\\\\", "\\/", "\\b", "\\f", "\\r"])
     , (1, ("\\u" ++) <$> vectorOf 4 (elements "0123456789abcdefABCDEF")) ])
   return ("\"" ++ concat parts ++ "\"")
@@ -46,4 +46,4 @@ ws :: Gen String
 ws = do k <- choose (0, 2); vectorOf k (elements " \n\t\r")
 
 alphabet :: String
-alphabet = "{}[],:\"\\0123456789.eE+-truefalsn \n" ++ "\x0628\x1F600"
+alphabet = "{}[],:\"\\0123456789.eE+-truefalsn @\n" ++ "\x0628\x1F600"

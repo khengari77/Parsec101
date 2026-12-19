@@ -57,11 +57,22 @@ nat = oneof
   , ("0x" ++) <$> listOf1 (elements "0123456789abcdefABCDEF")
   , ("0o" ++) <$> listOf1 (elements "01234567") ]
 
+-- Mostly up to 9999.9; one in three below 1 or with a negative exponent
+-- (0.05, 5.0e-2), where GHC's show changes form (review B of PR 13). All
+-- have at most 6 significant digits.
 float :: Gen String
-float = do
-  i <- show <$> (choose (0, 9999) :: Gen Int)
-  f <- vectorOf 1 (elements ['0' .. '9'])
-  return (i ++ "." ++ f)
+float = frequency [(2, plain), (1, small)]
+  where
+    plain = do
+      i <- show <$> (choose (0, 9999) :: Gen Int)
+      f <- vectorOf 1 (elements ['0' .. '9'])
+      return (i ++ "." ++ f)
+    small = oneof
+      [ elements ["0.0", "0.5", "0.1", "0.25"]
+      , do zs <- choose (0, 3); d <- choose (1, 999) :: Gen Int
+           return ("0." ++ replicate zs '0' ++ show d)
+      , do d <- choose (1, 99) :: Gen Int; f <- elements ['0' .. '9']; e <- elements "eE"; x <- elements "1234"
+           return (show d ++ "." ++ [f, e, '-', x]) ]
 
 ident :: Gen String
 ident = do
@@ -74,7 +85,7 @@ ident = do
 str :: Gen String
 str = do
   parts <- listOf (frequency
-    [ (8, (: []) <$> elements (['a' .. 'z'] ++ " " ++ "\x0628\x1F600"))
+    [ (8, (: []) <$> elements (['a' .. 'z'] ++ " " ++ "\x0628\x1F600" ++ "\xA0" ++ ['0' .. '9']))
     , (1, elements ["\\n", "\\t", "\\\"", "\\\\", "\\65", "\\x41", "\\&", "\\^A", "\\NUL"]) ])
   return ("\"" ++ concat parts ++ "\"")
 
@@ -89,4 +100,4 @@ listOf' g = do k <- choose (0, 3); vectorOf k g
 listOf1' g = do k <- choose (1, 3); vectorOf k g
 
 alphabet :: String
-alphabet = "+-*/^<>=!&|.\\()[];,\"'0123456789abxyz_ \n{}" ++ "\x0628\x1F600"
+alphabet = "+-*/^<>=!&|.\\()[];,\"'0123456789abxyz_ \n{}" ++ "\x0628\x1F600" ++ "\xA0\x2003"

@@ -18,7 +18,13 @@ main = do
   hasLimit <- doesFileExist "ex/limit"
   limit <- if hasLimit then fmap read (readFile "ex/limit") else return 200
   let lim = if limit <= 0 then Nothing else Just (limit :: Int)
-  putStrLn ("@@BEGIN@@" ++ renderWith lim inputs ++ "@@END@@")
+  -- ex/nonce, if present, is a random word the session writes for every
+  -- run and puts inside both markers, so text the parser prints itself
+  -- (Debug.Trace) can't pass for the result. Without it the markers are
+  -- @@BEGIN@@ and @@END@@ (the native smoke test).
+  hasNonce <- doesFileExist "ex/nonce"
+  nonce <- if hasNonce then fmap (filter (/= '\n')) (readFile "ex/nonce") else return ""
+  length nonce `seq` putStrLn ("@@BEGIN" ++ nonce ++ "@@" ++ renderWith lim inputs ++ "@@END" ++ nonce ++ "@@")
 
 readInput :: Int -> IO String
 readInput i = do
@@ -57,6 +63,8 @@ jstr s = "\"" ++ concatMap esc s ++ "\""
     esc '\n' = "\\n"
     esc '\r' = "\\r"
     esc '\t' = "\\t"
+    -- '@' is escaped so no string can contain the @@BEGIN@@/@@END@@ markers.
+    esc '@'  = "\\u0040"
     esc c | c < ' '   = "\\u" ++ pad4 (hex (fromEnum c))
           | otherwise = [c]
     pad4 h = replicate (4 - length h) '0' ++ h

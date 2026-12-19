@@ -1,3 +1,6 @@
+-- Only for the Text.Parsec.Token (GenLanguageDef (LanguageDef)) import below:
+-- GHC sees it as unused, MicroHs needs it (see the comment there).
+{-# OPTIONS_GHC -Wno-unused-imports #-}
 module UserParser (parser) where
 
 import Text.Parsec
@@ -91,7 +94,7 @@ table =
   , [ binary "||" AssocRight ]
   ]
   where
-    binary name assoc = Infix (Binary name <$ reservedOp name) assoc
+    binary name = Infix (Binary name <$ reservedOp name)
     prefix name = Prefix (Unary name <$ reservedOp name)
 
 expr :: P Expr
