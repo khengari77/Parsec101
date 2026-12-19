@@ -18,12 +18,15 @@ module Main (main) where
 import Control.Exception (IOException, try)
 import Control.Monad (unless)
 import Data.IORef
-import System.Environment (getArgs)
+import Data.Maybe (fromMaybe)
+import System.Environment (getArgs, lookupEnv)
 import System.Exit
 import System.IO
 import System.Process
 import Test.QuickCheck
 import Test.QuickCheck.Monadic
+import Test.QuickCheck.Random (mkQCGen)
+import Text.Read (readMaybe)
 
 import Gen (genValid, alphabet)
 import Harness (renderWith, jstr)
@@ -135,7 +138,7 @@ prop_sameAsGhc oracle counter lastGood (Case edit inputs) = monadicIO $ do
   prev <- run (readIORef lastGood)
   let suffix = case edit of
         Comment c -> "\n-- edit " ++ show n ++ " " ++ c ++ "\n"
-        Same -> maybe "\n-- same\n" id prev
+        Same -> fromMaybe "\n-- same\n" prev
         Break _ -> "\n-- recovered " ++ show n ++ "\n"
   (phase, json) <- run (ask oracle suffix inputs)
   run (writeIORef lastGood (if phase == "run" then Just suffix else Nothing))
@@ -156,7 +159,13 @@ main = do
   oracle <- newOracle build gdir
   counter <- newIORef 0
   lastGood <- newIORef Nothing
-  r <- quickCheckWithResult stdArgs { maxSuccess = read cases, maxShrinks = 50 }
+  -- CI sets P101_QC_SEED (a fixed seed, so a re-run gives the same result)
+  -- and P101_QC_SCALE (a multiplier on CASES for the weekly run).
+  seed <- (>>= readMaybe) <$> lookupEnv "P101_QC_SEED"
+  scale <- maybe 1 (max 1) . (>>= readMaybe) <$> lookupEnv "P101_QC_SCALE"
+  mapM_ (\s -> putStrLn ("P101_QC_SEED=" ++ show (s :: Int))) seed
+  r <- quickCheckWithResult stdArgs { maxSuccess = read cases * scale, maxShrinks = 50
+                                    , replay = fmap (\s -> (mkQCGen s, 0)) seed }
          (prop_sameAsGhc oracle counter lastGood)
   stopOracle oracle
   unless (isSuccess r) $ do

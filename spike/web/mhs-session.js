@@ -6,8 +6,15 @@
 // writes files into MEMFS, then types commands followed by a marker
 // expression whose output differs from its echo, so we know when the REPL
 // has finished a command.
+/* global module */
 (function (root) {
   'use strict';
+
+  /**
+   * One run: the user's module, the harness (left out when unchanged), the
+   * test strings, and the cut for long values (default 200, 0 keeps all).
+   * @typedef {{ source: string, harness?: string, examples: string[], limit?: number }} RunRequest
+   */
 
   const BANNER = "Type ':quit' to quit";
   const BEGIN = '@@BEGIN@@', END = '@@END@@';
@@ -52,7 +59,7 @@
       }
     }
 
-    waitFor(pred) { return new Promise((resolve) => this.waiters.push({ pred, resolve })); }
+    waitFor(pred) { return new Promise((resolve) => { this.waiters.push({ pred, resolve }); }); }
 
     ready() { return this.readyPromise; }
 
@@ -85,6 +92,7 @@
 
     // One run: write the user's module and the examples, (re)compile the
     // harness, run it. Returns { phase, json | diagnostics, timings }.
+    /** @param {RunRequest} req */
     async run({ source, harness, examples, limit }) {
       const t0 = now();
       const files = { 'UserParser.hs': source, 'ex/n': String(examples.length), 'ex/limit': String(limit ?? 200) };
@@ -124,6 +132,7 @@
       this.readyPromise = this.waitFor((l) => l === '@@READY@@');
     }
 
+    /** @param {RunRequest} req */
     async run({ source, harness, examples, limit }) {
       const t0 = now();
       const files = { 'UserParser.hs': source, 'ex/n': String(examples.length), 'ex/limit': String(limit ?? 200) };
@@ -146,7 +155,8 @@
     }
   }
 
-  function now() { return (typeof performance !== 'undefined' ? performance : require('perf_hooks').performance).now(); }
+  // performance is a global in browsers, workers and Node 16 and later.
+  function now() { return performance.now(); }
 
   if (typeof module !== 'undefined' && module.exports) module.exports = { MhsSession, DriverSession };
   else { root.MhsSession = MhsSession; root.DriverSession = DriverSession; }

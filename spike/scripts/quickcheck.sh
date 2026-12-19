@@ -4,7 +4,7 @@
 set -euo pipefail
 # GHC uses its bundled parsec unless PARSEC_SRC points at a parsec source tree
 # (e.g. the unpacked parsec-3.1.18.0/src), to match the version MicroHs uses.
-if [ -n "${PARSEC_SRC:-}" ]; then ghc_parsec="-XCPP -hide-package parsec -i$PARSEC_SRC"; else ghc_parsec="-package parsec"; fi
+if [ -n "${PARSEC_SRC:-}" ]; then ghc_parsec=(-XCPP -hide-package parsec -i"$PARSEC_SRC"); else ghc_parsec=(-package parsec); fi
 here="$(cd "$(dirname "$0")/.." && pwd)"
 build="$(cd "${1:?build dir, e.g. build/parsec}" && pwd)"; shift
 cases=100
@@ -17,7 +17,7 @@ status=0
 for spec in "${grammars[@]}"; do
   g="${spec%%:*}"; gen="${spec#*:}"
   out="/tmp/parsec101-qc/$gen"; mkdir -p "$out"
-  ghc -O0 -v0 $ghc_parsec -package QuickCheck -i"grammars/$g" -ihs -i"test/gen/$gen" \
+  ghc -O0 -v0 "${ghc_parsec[@]}" -package QuickCheck -i"grammars/$g" -ihs -i"test/gen/$gen" \
       -outputdir "$out" -o "$out/differential" test/Differential.hs
   echo "== $g (generators: test/gen/$gen)"
   "$out/differential" "$build" "grammars/$g" "$cases" || status=1

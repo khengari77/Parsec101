@@ -5,11 +5,13 @@
 //               { type: 'result', runId, phase, json | diagnostics | output, timings }
 //               { type: 'crash', reason }   (the runtime exited or aborted)
 importScripts('mhs-session.js');
+/** @type {any} */
+const g = self; // classic worker: the scripts share this global scope
 
 const params = new URL(self.location.href).searchParams;
 const build = params.get('build') || '../build/parsec/';
 const heap = params.get('heap') || '32M';
-const session = new MhsSession();
+const session = new g.MhsSession();
 const t0 = performance.now();
 let crashed = false;
 function crash(reason) {
@@ -18,7 +20,7 @@ function crash(reason) {
   postMessage({ type: 'crash', reason: String(reason) });
 }
 
-self.Module = Object.assign({
+g.Module = Object.assign({
   arguments: ['+RTS', '-H' + heap, '-RTS'],
   locateFile: (f) => build + f,
   onExit: (code) => crash('exit ' + code),
@@ -26,10 +28,10 @@ self.Module = Object.assign({
 }, session.moduleOptions());
 // The RTS reports fatal errors (heap exhausted, stack overflow) on stderr
 // as "ERR: ..." and then exits.
-const printErr = self.Module.printErr;
-self.Module.printErr = (s) => { printErr(s); if (/^ERR\b/.test(s)) crash(s); };
+const printErr = g.Module.printErr;
+g.Module.printErr = (s) => { printErr(s); if (/^ERR\b/.test(s)) crash(s); };
 importScripts(build + 'mhs-embed.js');
-session.attach(self.Module);
+session.attach(g.Module);
 session.ready().then(() => postMessage({ type: 'ready', bootMs: performance.now() - t0 }));
 
 let chain = Promise.resolve();

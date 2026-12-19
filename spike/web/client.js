@@ -18,6 +18,7 @@
     spawn() {
       const w = new Worker(this.workerUrl);
       const t0 = performance.now();
+      /** @type {any} */
       const h = { worker: w, pending: new Map(), dead: false, bootMs: null };
       h.ready = new Promise((resolve) => {
         w.addEventListener('message', (e) => {

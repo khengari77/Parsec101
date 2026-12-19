@@ -1,4 +1,6 @@
 // Runs inside the benchmark page; called from bench.cjs with page.evaluate.
+/** @type {any} */
+const page = window; // client.js, loaded before this script, defines WorkerClient here
 async function text(url) { const r = await fetch(url); if (!r.ok) throw new Error(url + ' ' + r.status); return r.text(); }
 
 function stats(xs) {
@@ -7,12 +9,12 @@ function stats(xs) {
   return { n: s.length, min: s[0], median: q(0.5), p95: q(0.95), max: s[s.length - 1] };
 }
 
-window.bench = async ({ grammar, build, heap, edits }) => {
+page.bench = async ({ grammar, build, heap, edits }) => {
   const source = await text(`/grammars/${grammar}/UserParser.hs`);
   const harness = await text('/hs/Harness.hs');
   const examples = JSON.parse(await text(`/grammars/${grammar}/examples.json`));
   const t0 = performance.now();
-  const c = new WorkerClient({ workerUrl: `/web/worker.js?build=${build}&heap=${heap}`, timeoutMs: 120000, spare: false });
+  const c = new page.WorkerClient({ workerUrl: `/web/worker.js?build=${build}&heap=${heap}`, timeoutMs: 120000, spare: false });
   await c.active.ready;
   const bootMs = performance.now() - t0;
   const first = await c.run({ source, harness, examples });
@@ -51,10 +53,10 @@ window.bench = async ({ grammar, build, heap, edits }) => {
 };
 
 // Issue #6: runaway programs, the heap cap, and kill-and-replace.
-window.runaway = async ({ build, heap, timeoutMs, cases }) => {
+page.runaway = async ({ build, heap, timeoutMs, cases }) => {
   const harness = await text('/hs/Harness.hs');
   const good = await text('/grammars/date/UserParser.hs');
-  const c = new WorkerClient({ workerUrl: `/web/worker.js?build=${build}&heap=${heap}`, timeoutMs, spare: true });
+  const c = new page.WorkerClient({ workerUrl: `/web/worker.js?build=${build}&heap=${heap}`, timeoutMs, spare: true });
   await c.active.ready; await c.spare.ready;
   await c.run({ source: good, harness, examples: ['2026-12-19'] });
   const res = [];

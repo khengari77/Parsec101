@@ -7,3 +7,5 @@
 #   nodetests  any *.test.cjs/.mjs   -> Node unit tests in the Lint job
 #   app        a Trunk.toml          -> App job
 # A pull request that adds a part adds its line here in the same change.
+haskell
+microhs

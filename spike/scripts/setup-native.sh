@@ -33,5 +33,6 @@ git -C canvhs checkout -q "$CANVHS_COMMIT"
 
 # emsdk
 [ -d emsdk ] || git clone https://github.com/emscripten-core/emsdk.git emsdk
+git -C emsdk checkout -q "$EMSDK_COMMIT"
 (cd emsdk && ./emsdk install "$EMSDK_VERSION" && ./emsdk activate "$EMSDK_VERSION")
 mhs -L

@@ -3,7 +3,7 @@
 // run with broken JSON; the session must recover; and an examples-only edit
 // (no re-import) must still give the right result.
 // Usage: node web/session-test.cjs BUILD_DIR
-const fs = require('fs'), path = require('path'), assert = require('assert');
+const fs = require('fs'), path = require('path');
 const { boot } = require('./node-run.cjs');
 
 const header = 'module UserParser (parser) where\n\nimport Text.Parsec\n\n';
@@ -27,6 +27,7 @@ const cases = [
     const r = await s.run({ source: header + body, harness, examples: ['123', 'x'] });
     check(name + ' -> ' + want, r.phase === want, JSON.stringify(r).slice(0, 300));
     if (r.phase === 'run') {
+      /** @type {any} */
       let parsed = null;
       try { parsed = JSON.parse(r.json); } catch (e) { /* checked below */ }
       check(name + ': JSON parses', parsed !== null, r.json);
