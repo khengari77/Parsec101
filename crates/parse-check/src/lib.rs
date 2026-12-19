@@ -194,16 +194,16 @@ pub mod ffi {
 
     #[unsafe(no_mangle)]
     pub extern "C" fn p101_alloc(len: usize) -> *mut u8 {
-        let mut v = Vec::<u8>::with_capacity(len.max(1));
-        let p = v.as_mut_ptr();
-        std::mem::forget(v);
-        p
+        let mut v = std::mem::ManuallyDrop::new(Vec::<u8>::with_capacity(len.max(1)));
+        v.as_mut_ptr()
     }
 
     /// # Safety
     /// `ptr` must come from `p101_alloc(len)` and not be freed twice.
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn p101_free(ptr: *mut u8, len: usize) {
+        // SAFETY: the caller passes back a pointer from `p101_alloc(len)`, whose
+        // Vec had capacity `len.max(1)`, and frees it once.
         drop(unsafe { Vec::from_raw_parts(ptr, 0, len.max(1)) });
     }
 
@@ -211,8 +211,9 @@ pub mod ffi {
     /// `ptr` must point to `len` bytes of UTF-8.
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn p101_check(ptr: *const u8, len: usize) -> u32 {
+        // SAFETY: the caller guarantees `ptr` points to `len` readable bytes.
         let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
         let src = std::str::from_utf8(bytes).unwrap_or("");
-        CHECKER.with(|c| (!c.borrow_mut().check(src).is_clean()) as u32)
+        CHECKER.with(|c| u32::from(!c.borrow_mut().check(src).is_clean()))
     }
 }

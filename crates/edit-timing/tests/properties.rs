@@ -8,15 +8,37 @@
 //! compiled, and what MicroHs said about each module. Every step is checked
 //! against that truth.
 //!
-//! Set QUICKCHECK_TESTS to run more cases, for example
-//! `QUICKCHECK_TESTS=100000 cargo test -p edit-timing --release`.
+//! Set P101_QC_SCALE to multiply every property's case count (for example
+//! `P101_QC_SCALE=5 cargo test -p edit-timing --release`), P101_QC_SEED to replay a
+//! seed, or QUICKCHECK_TESTS to run a fixed number of cases.
 
 use edit_timing::*;
 use quickcheck::{Arbitrary, Gen, QuickCheck, TestResult};
 use std::collections::HashMap;
 
+/// Case count: `QUICKCHECK_TESTS` if set, otherwise the property's default
+/// times `P101_QC_SCALE` (CI's weekly run sets 5).
 fn tests(default: u64) -> u64 {
-    std::env::var("QUICKCHECK_TESTS").ok().and_then(|s| s.parse().ok()).unwrap_or(default)
+    let env = |name: &str| std::env::var(name).ok().and_then(|s| s.parse::<u64>().ok());
+    env("QUICKCHECK_TESTS").unwrap_or_else(|| default * env("P101_QC_SCALE").unwrap_or(1).max(1))
+}
+
+/// A runner for `tests` passing cases, seeded from `P101_QC_SEED` when set
+/// (CI's fixed seed, so a re-run gives the same result), otherwise from a
+/// random seed. The seed is printed, so a failure can be replayed with
+/// `P101_QC_SEED=<seed>`. `max_tests` is raised with `tests`: quickcheck fixes
+/// it at 10,000 in `QuickCheck::new`, which would silently cap a larger count.
+fn qc(size: usize, tests: u64) -> QuickCheck {
+    use std::hash::{BuildHasher, RandomState};
+    let seed = std::env::var("P101_QC_SEED")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| RandomState::new().hash_one(0u8));
+    eprintln!("P101_QC_SEED={seed}");
+    QuickCheck::new()
+        .rng(Gen::from_size_and_seed(size, seed))
+        .tests(tests)
+        .max_tests(tests.saturating_mul(10))
 }
 
 /// A few keys only, so the same text comes back (undo, retyping).
@@ -428,7 +450,7 @@ fn sessions_follow_every_rule() {
             Err(e) => TestResult::error(e),
         }
     }
-    QuickCheck::new().tests(tests(20_000)).rng(Gen::new(60)).quickcheck(prop as fn(Session) -> TestResult);
+    qc(60, tests(20_000)).quickcheck(prop as fn(Session) -> TestResult);
 }
 
 /// Busy typing with the default timing: a burst of edits closer together
@@ -460,5 +482,5 @@ fn bursts_start_at_most_one_run() {
             Err(e) => TestResult::error(e),
         }
     }
-    QuickCheck::new().tests(tests(5000)).quickcheck(prop as fn(Vec<u8>, bool) -> TestResult);
+    qc(100, tests(5000)).quickcheck(prop as fn(Vec<u8>, bool) -> TestResult);
 }
