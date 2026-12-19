@@ -1,0 +1,48 @@
+# Phase 0 spike
+
+Everything needed to reproduce the Phase 0 results in `docs/phase0-results.md`.
+Nothing here is product code; Phase 2 rewrites the runtime properly.
+
+| Path | What it is | Issue |
+| --- | --- | --- |
+| `toolchain.env` | Pinned MicroHs commit, emsdk version, Hackage packages with sha256 | #1, #2 |
+| `scripts/setup-native.sh` | Builds and installs native MicroHs, the packages and the emsdk | #1, #2 |
+| `scripts/smoke-native.sh` | Compiles each grammar with `mhs` and with GHC and compares the output | #2 |
+| `scripts/build-web.sh` | Web builds: `stock` (as upstream), `parsec` (our flags, packages embedded), `driver` (custom entry) | #1, #3, #6 |
+| `grammars/{date,json,expr}` | The three benchmark grammars (`UserParser.hs`) and five short examples each | #5 |
+| `hs/Harness.hs` | Runs `parser` on every example and prints one JSON line (pre-v1 contract) | #4 |
+| `hs/P101Driver.hs` | Custom entry point that replaces the REPL (tried, slower, see results) | #4 |
+| `web/mhs-session.js` | Drives the MicroHs REPL headlessly through `set_input_char` | #4 |
+| `web/worker.js`, `web/client.js` | The Web Worker and the main-thread client: spare worker, timeout, kill-and-replace | #4, #6 |
+| `web/emcc-compat.h` | Header the web build force-includes so ghc-compat's `waitpid` stub compiles | #3 |
+| `bench/` | Playwright benchmark (`bench.cjs`), runaway cases (`runaway.cjs`, `runaway/*.hs`), input generator | #5, #6 |
+| `test/Differential.hs`, `test/gen/*/Gen.hs` | QuickCheck: the browser build must print exactly what GHC prints | all |
+| `results/` | Raw JSON from the runs reported in `docs/phase0-results.md` | #5, #6 |
+
+## Reproducing
+
+```sh
+# 1. Toolchain (native MicroHs into ~/.mcabal, packages, canvhs, emsdk)
+spike/scripts/setup-native.sh ~/p101-deps
+
+# 2. Native smoke test: mhs and GHC (needs ghc with parsec) give the same JSON
+spike/scripts/smoke-native.sh
+
+# 3. Web builds; prints raw, gzip and brotli sizes
+spike/scripts/build-web.sh ~/p101-deps ~/p101-build stock
+spike/scripts/build-web.sh ~/p101-deps ~/p101-build parsec 512MB
+
+# 4. Serve the spike with the build and generated inputs
+spike/scripts/serve-site.sh ~/p101-build ~/p101-site 8101 &
+
+# 5. Benchmark and runaway tests in Chrome through Playwright
+node spike/bench/bench.cjs http://127.0.0.1:8101 /path/to/chrome results.json 32M 30
+node spike/bench/runaway.cjs http://127.0.0.1:8101 /path/to/chrome runaway.json 32M 5000
+
+# 6. QuickCheck differential tests (needs ghc with parsec and QuickCheck, and node)
+spike/scripts/quickcheck.sh ~/p101-build/parsec 200
+```
+
+The worker takes the MicroHs heap size in cells as a URL parameter (`heap=32M`),
+passed to the runtime as `+RTS -H32M -RTS`. With the 512 MB memory cap, 32M is
+the largest heap that starts.

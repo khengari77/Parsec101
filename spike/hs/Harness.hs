@@ -1,4 +1,4 @@
-module Harness (main) where
+module Harness (main, render, jstr) where
 
 -- Phase 0 harness: runs the user's `parser` on every example in ex/
 -- and prints one JSON line between markers. The real trace contract
@@ -11,17 +11,24 @@ main :: IO ()
 main = do
   n <- readFile "ex/n"
   let count = read n :: Int
-  results <- mapM runOne [0 .. count - 1]
-  putStrLn ("@@BEGIN@@{\"version\":0,\"phase\":\"run\",\"examples\":["
-            ++ joinWith "," results ++ "]}@@END@@")
+  inputs <- mapM readInput [0 .. count - 1]
+  putStrLn ("@@BEGIN@@" ++ render inputs ++ "@@END@@")
 
-runOne :: Int -> IO String
-runOne i = do
+readInput :: Int -> IO String
+readInput i = do
   input <- readFile ("ex/" ++ show i)
-  let len = length input
-  len `seq` return (case parse parser "" input of
-    Left err -> obj [("status", jstr "fail"), ("error", jstr (show err))]
-    Right v  -> obj [("status", jstr "ok"), ("value", jstr (cut 200 (show v)))])
+  length input `seq` return input
+
+-- The JSON for a batch of inputs. The QuickCheck tests call this directly
+-- under GHC and compare it with what the browser build prints.
+render :: [String] -> String
+render inputs =
+  "{\"version\":0,\"phase\":\"run\",\"examples\":[" ++ joinWith "," (map runOne inputs) ++ "]}"
+
+runOne :: String -> String
+runOne input = case parse parser "" input of
+  Left err -> obj [("status", jstr "fail"), ("error", jstr (show err))]
+  Right v  -> obj [("status", jstr "ok"), ("value", jstr (cut 200 (show v)))]
 
 cut :: Int -> String -> String
 cut n s = case splitAt n s of

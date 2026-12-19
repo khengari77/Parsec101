@@ -24,7 +24,7 @@ def expr_chunk(r):
         lambda: "%s + %s * (%s - %s)" % (v(), v(), v(), v()),
         lambda: "def f%d a b = if a > b then a else b" % r.randint(0, 99),
         lambda: "let t = %s in t ^ 2 / %s" % (v(), v()),
-        lambda: "map (\\q -> q * %s) [%s, %s, %s]" % (v(), v(), v(), v()),
+        lambda: "map (\\q -> q * %s) ([%s, %s, %s])" % (v(), v(), v(), v()),
         lambda: "\"s%d\" ++ \"t\"" % r.randint(0, 99),
     ]
     return r.choice(forms)() + ";\n"

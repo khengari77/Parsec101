@@ -1,0 +1,2 @@
+parsec mhs-embed.wasm raw=2875010 gzip=2441978 brotli=2408267
+parsec mhs-embed.js raw=119436 gzip=32445 brotli=28865
