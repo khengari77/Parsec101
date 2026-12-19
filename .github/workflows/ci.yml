@@ -77,9 +77,11 @@ jobs:
       - id: keys
         name: Input hashes of each job
         # Everything a job reads: its part's files, the CI scripts and this workflow.
+        # Rust: every crate wherever it lives, plus Cargo, toolchain, clippy, rustfmt and deny config.
+        # Haskell: also spike/toolchain.env, which pins the parsec source the type-check builds against.
         env:
-          RUST_HASH: ${{ hashFiles('Cargo.toml', 'Cargo.lock', 'crates/**', 'deny.toml', 'rustfmt.toml', 'ci/**', '.github/workflows/ci.yml') }}
-          HASKELL_HASH: ${{ hashFiles('**/*.hs', 'ci/**', '.github/workflows/ci.yml') }}
+          RUST_HASH: ${{ hashFiles('**/Cargo.toml', 'Cargo.lock', '**/*.rs', 'crates/**', '.cargo/**', 'rust-toolchain', 'rust-toolchain.toml', 'clippy.toml', '.clippy.toml', 'rustfmt.toml', '.rustfmt.toml', 'deny.toml', 'ci/**', '.github/workflows/ci.yml') }}
+          HASKELL_HASH: ${{ hashFiles('**/*.hs', 'spike/toolchain.env', 'ci/**', '.github/workflows/ci.yml') }}
           MICROHS_HASH: ${{ hashFiles('spike/**', 'ci/**', '.github/workflows/ci.yml') }}
         run: |
           {

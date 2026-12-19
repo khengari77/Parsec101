@@ -1,6 +1,6 @@
 # CI
 
-Every pull request runs `.github/workflows/ci.yml`. The one check to require on `main` is **ci-ok**: it fails when any other job failed or was cancelled. A job for a part of the repository that doesn't exist yet is skipped, and a skipped job counts as passed, so the same workflow gates `main` before and after the Phase 0 code lands.
+Every pull request runs `.github/workflows/ci.yml`. The one check that gates `main` is **ci-ok**: it fails when any other job failed or was cancelled. This private repository's plan has no branch protection or rulesets, so GitHub can't require ci-ok: the gate is a rule we keep, never merge a pull request whose ci-ok is red. Make ci-ok a required check if the plan changes. A job for a part of the repository that doesn't exist yet is skipped, and a skipped job counts as passed, so the same workflow gates `main` before and after the Phase 0 code lands.
 
 Inside a job, every check runs even when an earlier one failed, so one run lists all the failures instead of one per push.
 
@@ -51,9 +51,11 @@ Pull requests run 40 differential cases per grammar; the weekly run 300. The pla
 
 ## Caches, reuse and cost
 
-The repository is private, so runs use the account's Actions minutes. Only `main` writes caches; pull requests read them.
+The repository is private, so runs use the account's Actions minutes. The build caches and the records of passing results are written only by `main`; pull requests read them. The one exception is `actions/setup-node`'s npm cache, which a pull request also saves; GitHub scopes it to that pull request, so no other branch can read it.
 
-- **Reuse of passing results.** For the Rust, Haskell and MicroHs jobs, `detect` hashes everything the job reads (its part's files, `ci/` and the workflow). After a job passes on `main`, that hash is recorded. A pull request whose inputs for that job are byte-for-byte the same doesn't run the job again; the run's summary says which jobs were reused. Pushes to `main` and the weekly run always run everything.
+The caches first fill when the first push to `main` runs the MicroHs, Haskell and Rust jobs, that is, when the Phase 0 code merges. Until then a push to `main` only runs Lint and saves nothing.
+
+- **Reuse of passing results.** For the Rust, Haskell and MicroHs jobs, `detect` hashes everything the job reads (its part's files, `ci/` and the workflow; for Rust every `*.rs` and `Cargo.toml` anywhere plus the Cargo, toolchain and lint config; for Haskell also the parsec pin in `spike/toolchain.env`). A job that starts reading a new file must add it to its hash in the `keys` step. After a job passes on `main`, that hash is recorded. A pull request whose inputs for that job are byte-for-byte the same doesn't run the job again; the run's summary says which jobs were reused. Pushes to `main` and the weekly run always run everything.
 - The MicroHs job caches native `mhs` with its packages and the finished web build (about 15 MB), keyed on the pins and the build scripts. On a miss it rebuilds both from the pins (about 3 minutes).
 - Chrome for Testing is cached as the downloaded zip, which is checked against its sha256 every run before it is unzipped.
 - Rust builds are cached with `Swatinem/rust-cache`.
