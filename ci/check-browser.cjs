@@ -13,6 +13,9 @@
 const fs = require('fs');
 const path = require('path');
 
+// Exactly these must have run, so a grammar or case that silently drops out fails.
+const GRAMMARS = ['date', 'json', 'expr'];
+const RUNAWAY_CASES = ['LeftRecursion', 'ManyEmpty', 'Spin', 'Hog'];
 const CEILING_MS = { warmMedian: 6000, exampleEditMedian: 3000, input1kMedian: 4000, coldToFirst: 15000 };
 
 const [benchFile, runawayFile, smokeDir] = process.argv.slice(2);
@@ -30,7 +33,9 @@ function check(name, ok, detail) {
 }
 const ms = (x) => (typeof x === 'number' ? Math.round(x) : NaN);
 
-check('bench ran at least one grammar', bench.grammars.length > 0, 'no grammars in ' + benchFile);
+const same = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+const ran = bench.grammars.map((g) => g.grammar);
+check(`bench ran exactly ${GRAMMARS.join(', ')}`, same(ran, GRAMMARS), 'ran ' + ran.join(', '));
 for (const g of bench.grammars) {
   const ghcOut = fs.readFileSync(path.join(smokeDir, g.grammar, 'ghc.out'), 'utf8').trim();
   const expected = ghcOut.replace(/^@@BEGIN@@/, '').replace(/@@END@@$/, '');
@@ -50,7 +55,8 @@ for (const g of bench.grammars) {
 }
 
 const cases = runaway.results.filter((r) => 'phase' in r);
-check('runaway cases ran', cases.length > 0, 'no runaway results');
+const ranCases = cases.map((r) => r.name);
+check(`runaway ran exactly ${RUNAWAY_CASES.join(', ')}`, same(ranCases, RUNAWAY_CASES), 'ran ' + ranCases.join(', '));
 for (const r of cases) {
   check(`runaway ${r.name}: stopped (${r.phase})`, ['timeout', 'oom', 'crash', 'runtime-error'].includes(r.phase), r.phase);
   check(`runaway ${r.name}: next run on the new worker works`, r.nextRunPhase === 'run', r.nextRunPhase);

@@ -8,13 +8,31 @@
 # Today that is the Phase 0 spike: each grammar with the harness and the
 # QuickCheck differential test for each of its generators, and the runaway
 # programs. Extend this script when a cabal project lands.
-# Usage: ci/haskell-check.sh   (needs ghc with parsec and QuickCheck, and hlint)
+# Modules are checked as Haskell2010 (plus their own LANGUAGE pragmas), not
+# GHC's default GHC2021, because the same modules must build under MicroHs.
+# With PARSEC_SRC set to an unpacked parsec source tree (the version MicroHs
+# uses, from spike/toolchain.env), that parsec is built once into a private
+# package database and used instead of GHC's bundled one.
+# Usage: [PARSEC_SRC=.../parsec-X/src] ci/haskell-check.sh   (needs ghc with QuickCheck, and hlint)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 WARN=(-Wall -Wcompat -Widentities -Wincomplete-record-updates -Wincomplete-uni-patterns
       -Wpartial-fields -Wredundant-constraints -Wunused-packages -Werror)
 out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT
 status=0
+GHCFLAGS=(-XHaskell2010)
+if [ -n "${PARSEC_SRC:-}" ]; then
+  src="$(cd "$PARSEC_SRC/.." && pwd)"
+  echo "== building $(basename "$src") into a private package database"
+  db="$out/package.db"; ghc-pkg init "$db"
+  cp -r "$src" "$out/parsec-build"
+  (cd "$out/parsec-build" &&
+    runghc Setup.hs configure -v0 --package-db="$db" --prefix="$out/parsec-inst" --disable-library-profiling &&
+    runghc Setup.hs build -v0 && runghc Setup.hs install -v0)
+  bundled="$(ghc-pkg --global field parsec version --simple-output | head -1)"
+  # Hide only the bundled version; the private one stays exposed.
+  GHCFLAGS+=(-package-db "$db" -hide-package "parsec-$bundled")
+fi
 
 # listed FILE PATTERN-FILE: is FILE matched by a glob line in PATTERN-FILE?
 listed() {
@@ -39,7 +57,7 @@ echo "== hlint (${#lint[@]} files)"
 compiled=()
 tc() { # NAME GHC-ARGS... : type-check without code generation
   local name="$1"; shift
-  if ghc -fno-code -v0 "${WARN[@]}" -outputdir "$out/$name" "$@"; then echo "ok   $name"; else echo "FAIL $name"; status=1; fi
+  if ghc -fno-code -v0 "${GHCFLAGS[@]}" "${WARN[@]}" -outputdir "$out/$name" "$@"; then echo "ok   $name"; else echo "FAIL $name"; status=1; fi
 }
 
 if [ -f spike/test/Differential.hs ]; then
@@ -48,8 +66,7 @@ if [ -f spike/test/Differential.hs ]; then
     g=$(basename "$gdir")
     for gen in spike/test/gen/"$g" spike/test/gen/"$g"-*; do
       [ -f "$gen/Gen.hs" ] || continue
-      tc "$(basename "$gen")" -package parsec -package QuickCheck -package process \
-        -i"$gdir" -ispike/hs -i"$gen" spike/test/Differential.hs
+      tc "$(basename "$gen")" -i"$gdir" -ispike/hs -i"$gen" spike/test/Differential.hs
       compiled+=("$gdir"UserParser.hs spike/hs/Harness.hs "$gen/Gen.hs" spike/test/Differential.hs)
     done
   done
@@ -59,6 +76,6 @@ fi
 for f in "${hs[@]}"; do
   if printf '%s\n' "${compiled[@]}" | grep -qxF -- "$f"; then continue; fi
   if listed "$f" ci/ghc-skip.txt; then echo "skip $f (ci/ghc-skip.txt)"; continue; fi
-  tc "$(echo "$f" | tr '/.' '__')" -package parsec -i"$(dirname "$f")" "$f"
+  tc "$(echo "$f" | tr '/.' '__')" -i"$(dirname "$f")" "$f"
 done
 exit "$status"

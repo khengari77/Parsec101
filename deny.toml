@@ -5,8 +5,11 @@
 all-features = true
 
 [advisories]
-# Every RustSec advisory (vulnerable, unmaintained, unsound, yanked) fails CI.
-unmaintained = "all"
+# Every RustSec advisory (vulnerable, unsound, yanked) fails. "Unmaintained"
+# fails only for crates we depend on directly: deep ones (paste, under Leptos)
+# are for their parents to replace. CI checks advisories on main and weekly,
+# not on pull requests, so a PR can't go red on an advisory published that day.
+unmaintained = "workspace"
 yanked = "deny"
 ignore = []
 
@@ -20,6 +23,8 @@ allow = [
   "ISC",
   "Unicode-3.0",
   "Zlib",
+  "CC0-1.0",     # public domain dedication (base16, under Leptos)
+  "BSL-1.0",     # Boost licence, permissive (xxhash-rust, under Leptos)
 ]
 confidence-threshold = 0.9
 unused-allowed-license = "allow"
@@ -42,8 +47,28 @@ deny = [
   { crate = "salvo", reason = "the app has no server" },
   { crate = "tide", reason = "the app has no server" },
   { crate = "tower-http", reason = "the app has no server" },
-  { crate = "server_fn", reason = "Leptos server functions need a server" },
+  { crate = "tiny_http", reason = "the app has no server" },
+  { crate = "rouille", reason = "the app has no server" },
 ]
+
+# Leptos always pulls in server_fn and leptos_server; only their server-side
+# features are banned. The client side of server functions (`browser`) is fine.
+[[bans.features]]
+crate = "server_fn"
+deny = ["ssr", "axum", "axum-no-default", "actix", "actix-no-default", "generic"]
+
+[[bans.features]]
+crate = "leptos_server"
+deny = ["ssr"]
+
+# A server written directly on hyper.
+[[bans.features]]
+crate = "hyper"
+deny = ["server"]
+
+[[bans.features]]
+crate = "hyper-util"
+deny = ["server", "server-auto", "server-graceful"]
 
 # Leptos must be built for client-side rendering only.
 [[bans.features]]

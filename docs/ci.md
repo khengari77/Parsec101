@@ -4,24 +4,40 @@ Every pull request runs `.github/workflows/ci.yml`. The one check to require on 
 
 Inside a job, every check runs even when an earlier one failed, so one run lists all the failures instead of one per push.
 
+## Parts, and why a job can't be skipped by accident
+
+`ci/detect.sh` decides which parts exist, and `ci/required-parts` lists the parts that must exist:
+
+| Part | Present when | Job |
+| --- | --- | --- |
+| `rust` | any `Cargo.toml` | Rust |
+| `haskell` | any `.hs` file | Haskell |
+| `microhs` | `spike/toolchain.env` | MicroHs |
+| `nodetests` | any `*.test.cjs` or `*.test.mjs` | Node unit tests in Lint |
+| `app` | a `Trunk.toml` | App |
+
+`detect.sh` fails, and with it `ci-ok`, when a listed part is missing, when a part exists but isn't listed, or when git itself fails. So a pull request that adds a part adds its line in the same change, and one that moves or deletes a marker file (say `spike/toolchain.env`) fails instead of quietly skipping that part's job. Removing a part on purpose means removing its line, which shows in the diff. In the Rust job, `ci/check-workspace.sh` also fails when a `Cargo.toml` isn't in the root workspace, so a crate in its own folder can't escape clippy, the tests and cargo-deny.
+
 ## Jobs
 
-| Job | Runs when | Checks |
-| --- | --- | --- |
-| Lint | always | Repository hygiene (no file over 1 MiB, no binaries, no conflict markers, no CRLF, `.sh` files executable and nothing else); actionlint on the workflows; shellcheck on every script; ESLint and `tsc --checkJs --strict` on the JavaScript; Node unit tests under `spike/web/test`; markdownlint; relative links and `#anchors` in Markdown |
-| Rust | `Cargo.toml` exists | rustfmt; clippy with warnings as errors, with and without features; extra lints on library code (truncating casts, since `usize` is 32 bits on wasm32, `dbg!`, `todo!`, printing, `mem::forget`, unsafe blocks without a `SAFETY:` comment); rustdoc with warnings as errors; cargo-deny; tests in debug, then in release with debug assertions and overflow checks; the wasm32 build of `parse-check` against its size budget |
-| Haskell | any `.hs` file exists | hlint (every hint fails); GHC 9.4 `-Wall -Wcompat` and more, as errors, on every module GHC can compile: each grammar with the harness and the QuickCheck test for each of its generators, and the runaway programs |
-| MicroHs | `spike/toolchain.env` exists | The web build from the pins; size budgets; the build is static files only; the native smoke test (mhs and GHC print the same JSON); the session tests in Node; headless Chrome: each grammar's output equals GHC's, 1k and 100k inputs parse, runaway programs are stopped and the next run works; QuickCheck of the browser build against GHC |
-| App | a `Trunk.toml` exists | Exactly one app; `trunk build --release`; the bundle is static files only and fits its size budget |
+| Job | Checks |
+| --- | --- |
+| Lint | Repository hygiene (no symlinks or submodules, no file over 1 MiB, no binaries judged by NUL bytes or invalid UTF-8, no conflict markers, no CRLF, `.sh` files executable and nothing else); actionlint on the workflows; shellcheck on every script; ESLint and `tsc --checkJs` (strict, except that implicit `any` is allowed) on the JavaScript; Node unit tests; markdownlint; relative links and `#anchors` in Markdown |
+| Rust | Every `Cargo.toml` in the root workspace; rustfmt; clippy with warnings as errors, with and without features; extra lints on library code (truncating casts, since `usize` is 32 bits on wasm32, `dbg!`, `todo!`, printing, `mem::forget`, unsafe blocks without a `SAFETY:` comment); rustdoc with warnings as errors; cargo-deny; tests in release with debug assertions and overflow checks; the wasm32 build of `parse-check` against its size budget |
+| Haskell | hlint (every hint fails); GHC 9.4 `-Wall -Wcompat` and more, as errors, as Haskell2010 (the modules must also build under MicroHs), against the parsec version pinned in `spike/toolchain.env`, on every module GHC can compile |
+| MicroHs | The web build from the pins; size budgets; the build is static files only; the native smoke test (mhs and GHC print the same JSON); the session tests in Node; headless Chrome: each grammar's output equals GHC's, 1k and 100k inputs parse, the four runaway programs are stopped and the next run works; QuickCheck of the browser build against GHC |
+| App | Exactly one app; `trunk build --release`; the bundle is static files only and fits its size budget |
 
-All Rust builds use `--locked`, so a stale `Cargo.lock` fails. Rust is pinned to the version in `RUST_TOOLCHAIN` in the workflow; GHC, QuickCheck and hlint are the Ubuntu 24.04 packages, as in `spike/toolchain.env`.
+All Rust builds use `--locked`, so a stale `Cargo.lock` fails. Rust is pinned to `RUST_TOOLCHAIN` and Node to `NODE_VERSION` in the workflow; GHC, QuickCheck and hlint are the Ubuntu 24.04 packages (GHC 9.4.7), as in `spike/toolchain.env`.
 
 ## One static app, no server
 
 The app is one client-side bundle with one deployment. CI holds that line in two places:
 
-- `deny.toml` bans web-server crates (axum, actix-web, `leptos_axum`, `leptos_actix`, `server_fn` and others) and the `ssr` and `islands` features of Leptos, so server code can't enter the Rust build.
+- `deny.toml` bans web-server crates (axum, actix-web, `leptos_axum`, `leptos_actix`, `tiny_http` and others), the server features of Leptos (`ssr`, `islands`), of `server_fn` and `leptos_server` (which Leptos always pulls in), and the server features of `hyper` and `hyper-util`. A minimal Leptos 0.8 app with the `csr` feature passes; the same app with `ssr` fails.
 - `ci/check-static-bundle.sh` fails on anything in a built bundle that isn't a static web asset: executables, scripts, `_worker.js`, `functions/` and other folders that make a static host run code, or `server.*` files.
+
+cargo-deny checks licences, bans and sources on every pull request. It checks RustSec advisories on `main` and in the weekly run only, so a pull request can't go red on an advisory published that day.
 
 ## Size budgets
 
@@ -29,49 +45,59 @@ The app is one client-side bundle with one deployment. CI holds that line in two
 
 ## QuickCheck
 
-The property tests use random seeds, so each run tries new cases. A failure prints how to replay it: the differential test prints `Replay with: replay = Just (...)`, and the Rust `quickcheck` crate prints the failing input. Pull requests run 40 differential cases per grammar and the Rust properties at their default counts, twice (debug and release). The weekly run uses 300 differential cases per grammar and `QUICKCHECK_TESTS=20000` for Rust.
+Pull requests and pushes use a fixed seed (`P101_QC_SEED` in the workflow), so a result never changes on a re-run and an unrelated pull request can't turn red by chance. The weekly run uses random seeds and multiplies every property's case count by `P101_QC_SCALE` (5). The differential test and the Rust property tests read both variables. A failure prints how to replay it: the differential test prints `Replay with: replay = Just (...)`, and the Rust tests print the seed.
 
-The plain `json` and `expr` generators and the `ints` grammar are left out of CI on purpose: they show the known MicroHs differences (Double rounding, 32-bit `Int`), issue #17. Add them back when that is fixed.
+Pull requests run 40 differential cases per grammar; the weekly run 300. The plain `json` and `expr` generators and the `ints` grammar are left out on purpose: they show the known MicroHs differences (Double rounding, 32-bit `Int`), issue #17. Add them back when that is fixed.
 
-## Caches and cost
+## Caches, reuse and cost
 
 The repository is private, so runs use the account's Actions minutes. Only `main` writes caches; pull requests read them.
 
-- The MicroHs job caches native `mhs` with its packages and the finished web build (about 15 MB), keyed on the pins and the build scripts. On a hit it skips the toolchain and the build. On a miss it rebuilds both from the pins (about 4 minutes).
-- Chrome for Testing is cached by version.
+- **Reuse of passing results.** For the Rust, Haskell and MicroHs jobs, `detect` hashes everything the job reads (its part's files, `ci/` and the workflow). After a job passes on `main`, that hash is recorded. A pull request whose inputs for that job are byte-for-byte the same doesn't run the job again; the run's summary says which jobs were reused. Pushes to `main` and the weekly run always run everything.
+- The MicroHs job caches native `mhs` with its packages and the finished web build (about 15 MB), keyed on the pins and the build scripts. On a miss it rebuilds both from the pins (about 3 minutes).
+- Chrome for Testing is cached as the downloaded zip, which is checked against its sha256 every run before it is unzipped.
 - Rust builds are cached with `Swatinem/rust-cache`.
 
-Every Sunday, and on request (Actions, CI, Run workflow, with "deep"), the workflow builds MicroHs fresh with no caches and runs many more QuickCheck cases.
+Every Sunday, and on request, the workflow builds MicroHs fresh with no caches and runs the deep QuickCheck counts. A weekly run for a commit whose deep run already passed is skipped, so a quiet week costs almost nothing.
 
-On GitHub's runners in December 2026, in billed minutes (each job is rounded up to a whole minute). The first two rows were measured; the last two are estimates from the measured steps:
+On GitHub's runners in December 2026, in billed minutes (each job is rounded up to a whole minute):
 
-| Run | Wall time | Billed minutes |
-| --- | --- | --- |
-| Pull request that only touches docs or CI (today's `main`) | under 1 minute | about 3 |
-| Pull request with the Phase 0 code, no caches yet | about 9 minutes | about 18 |
-| Same, once `main` has written the caches | about 6 minutes | about 13 |
-| Weekly deep run | about 35 minutes | about 45 |
+| Run | Billed minutes |
+| --- | --- |
+| Pull request that only touches docs, before the Phase 0 code lands | about 3 (measured) |
+| Pull request that only touches docs, after it lands (Rust, Haskell and MicroHs reused) | about 3 to 4 (estimate) |
+| Pull request that changes the spike, no caches yet | about 17 (measured: 18 with the debug test run, since dropped) |
+| Pull request that changes the spike, warm caches | about 12 (estimate) |
+| Push to `main` after a merge | same as the pull request |
+| Weekly deep run, when `main` moved | about 55 (estimate) |
 
 To stop the weekly run, delete the `schedule:` lines in the workflow.
 
 ## Supply chain
 
-Every action is pinned to a full commit hash. The CI's own tools (actionlint, lychee, cargo-deny, trunk) are downloaded at pinned versions and checked against their sha256 in `ci/install-tools.sh`; the JavaScript tools are pinned in `ci/js/package-lock.json`. The workflow's token can only read the repository.
+Every action is pinned to a full commit hash. The CI's own tools (actionlint, lychee, cargo-deny, trunk) are downloaded at pinned versions and checked against their sha256 in `ci/install-tools.sh`; the JavaScript tools are pinned in `ci/js/package-lock.json`, and Playwright in `spike/bench/package-lock.json`. The workflow's token can only read the repository.
+
+## Known gaps
+
+- `spike/hs/P101Driver.hs` uses MicroHs internals, so GHC skips it (`ci/ghc-skip.txt`), and CI only builds the `parsec` web variant, so nothing compiles it.
+- The App job has not run yet (there is no `Trunk.toml`). trunk downloads `wasm-bindgen` and `wasm-opt` itself; pin their versions in `Trunk.toml` when the app lands.
+- A pull request runs its own copy of the workflow, so a pull request can loosen its own gate. Read every change under `.github/`, `ci/` and `deny.toml` as closely as code.
 
 ## Running the checks locally
 
 ```sh
 ci/install-tools.sh actionlint lychee cargo-deny   # into ~/.local/bin
 npm ci --prefix ci/js
-ci/check-repo.sh
+ci/detect.sh && ci/check-repo.sh
 actionlint
 shellcheck $(git ls-files '*.sh')
 npx --prefix ci/js eslint --max-warnings 0 -c ci/js/eslint.config.mjs $(git ls-files '*.js' '*.cjs' '*.mjs')
 npx --prefix ci/js tsc -p ci/js/tsconfig.json
 npx --prefix ci/js markdownlint-cli2 --config ci/js/.markdownlint-cli2.jsonc
+ci/check-workspace.sh
 cargo fmt --all -- --check && cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo deny --all-features --locked check
-ci/haskell-check.sh                                 # needs ghc, QuickCheck and hlint
+PARSEC_SRC=path/to/parsec-3.1.18.0/src ci/haskell-check.sh   # needs ghc, QuickCheck and hlint
 ```
 
 The MicroHs job's steps are the commands in `spike/README.md`, plus `node ci/check-browser.cjs` on the benchmark output.
