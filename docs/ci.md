@@ -29,7 +29,7 @@ The app is one client-side bundle with one deployment. CI holds that line in two
 
 ## QuickCheck
 
-The property tests use random seeds, so each run tries new cases. A failure prints how to replay it: the differential test prints `Replay with: replay = Just (...)`, and the Rust `quickcheck` crate prints the failing input. Pull requests run 40 differential cases per grammar and the Rust properties at their default counts, twice (debug and release). The weekly run uses 500 differential cases per grammar and `QUICKCHECK_TESTS=20000` for Rust.
+The property tests use random seeds, so each run tries new cases. A failure prints how to replay it: the differential test prints `Replay with: replay = Just (...)`, and the Rust `quickcheck` crate prints the failing input. Pull requests run 40 differential cases per grammar and the Rust properties at their default counts, twice (debug and release). The weekly run uses 300 differential cases per grammar and `QUICKCHECK_TESTS=20000` for Rust.
 
 The plain `json` and `expr` generators and the `ints` grammar are left out of CI on purpose: they show the known MicroHs differences (Double rounding, 32-bit `Int`), issue #17. Add them back when that is fixed.
 
@@ -42,6 +42,17 @@ The repository is private, so runs use the account's Actions minutes. Only `main
 - Rust builds are cached with `Swatinem/rust-cache`.
 
 Every Sunday, and on request (Actions, CI, Run workflow, with "deep"), the workflow builds MicroHs fresh with no caches and runs many more QuickCheck cases.
+
+On GitHub's runners in December 2026, in billed minutes (each job is rounded up to a whole minute). The first two rows were measured; the last two are estimates from the measured steps:
+
+| Run | Wall time | Billed minutes |
+| --- | --- | --- |
+| Pull request that only touches docs or CI (today's `main`) | under 1 minute | about 3 |
+| Pull request with the Phase 0 code, no caches yet | about 9 minutes | about 18 |
+| Same, once `main` has written the caches | about 6 minutes | about 13 |
+| Weekly deep run | about 35 minutes | about 45 |
+
+To stop the weekly run, delete the `schedule:` lines in the workflow.
 
 ## Supply chain
 
