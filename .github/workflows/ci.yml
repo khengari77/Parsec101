@@ -1,0 +1,370 @@
+# Strict CI for Parsec101. Every pull request must pass the `ci-ok` job, which
+# fails if any job below failed or was cancelled. Jobs for parts of the
+# repository that don't exist yet are skipped (a skipped job counts as passed),
+# so this workflow is the same before and after the Phase 0 code lands.
+# What each job checks, and how to run it locally: docs/ci.md.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+  schedule:
+    # Sundays 03:17 UTC: fresh MicroHs build with no caches, and many more QuickCheck cases.
+    - cron: "17 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      deep:
+        description: "Fresh MicroHs build with no caches, and many more QuickCheck cases"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # A new push to a pull request cancels the run for the old commit.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RUST_TOOLCHAIN: "1.100.1"
+  NODE_VERSION: "22"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # Weekly or on request: no caches for the MicroHs build, more QuickCheck cases.
+  DEEP: ${{ github.event_name == 'schedule' || inputs.deep == true }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  detect:
+    name: Which parts exist
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.parts.outputs.rust }}
+      haskell: ${{ steps.parts.outputs.haskell }}
+      microhs: ${{ steps.parts.outputs.microhs }}
+      app: ${{ steps.parts.outputs.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: parts
+        run: ci/detect.sh
+
+  lint:
+    name: Lint (workflows, shell, JS, docs, repo hygiene)
+    needs: detect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: ci/js/package-lock.json
+      - name: Install CI tools (pinned, checksums verified)
+        run: |
+          ci/install-tools.sh actionlint lychee
+          npm ci --prefix ci/js --no-audit --no-fund
+      - name: Repository hygiene (large or binary files, conflict markers, CRLF, file modes)
+        run: ci/check-repo.sh
+      - name: actionlint (workflows, with shellcheck on their run steps)
+        run: actionlint -color
+      - name: shellcheck (all shell scripts)
+        run: |
+          mapfile -t scripts < <(git ls-files '*.sh')
+          shellcheck --version | head -2
+          shellcheck --external-sources --source-path=SCRIPTDIR "${scripts[@]}"
+      - name: ESLint
+        # Tracked files only, so build output (target/, dist/) is never linted.
+        run: |
+          mapfile -t js < <(git ls-files '*.js' '*.cjs' '*.mjs')
+          npx --prefix ci/js eslint --max-warnings 0 -c ci/js/eslint.config.mjs "${js[@]}"
+      - name: TypeScript check of the JavaScript (tsc --checkJs, strict)
+        run: npx --prefix ci/js tsc -p ci/js/tsconfig.json
+      - name: Node unit tests (no wasm needed)
+        if: hashFiles('spike/web/test/**/*.test.cjs') != ''
+        run: node --test 'spike/web/test/**/*.test.cjs'
+      - name: markdownlint
+        run: npx --prefix ci/js markdownlint-cli2 --config ci/js/.markdownlint-cli2.jsonc
+      - name: Links in Markdown (relative links and #anchors; no network)
+        run: |
+          mapfile -t docs < <(git ls-files '*.md')
+          lychee --offline --include-fragments --no-progress --root-dir "$PWD" "${docs[@]}"
+
+  rust:
+    name: Rust (fmt, clippy, docs, tests, cargo-deny, wasm32)
+    needs: detect
+    if: needs.detect.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: -D warnings
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust ${{ env.RUST_TOOLCHAIN }}
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal \
+            --component rustfmt,clippy --target wasm32-unknown-unknown
+          rustup default "$RUST_TOOLCHAIN"
+          rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Only main writes the cache; pull requests read it.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-deny (pinned, checksum verified)
+        run: ci/install-tools.sh cargo-deny
+      - name: rustfmt
+        run: cargo fmt --all -- --check
+      - name: clippy, all targets, warnings are errors
+        run: |
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: clippy, library code, extra bug-catching lints
+        # Truncating casts matter here: usize is 32 bits on wasm32.
+        run: >
+          cargo clippy --workspace --lib --bins --all-features --locked --
+          -D warnings
+          -D clippy::cast_possible_truncation -D clippy::cast_possible_wrap
+          -D clippy::cast_sign_loss -D clippy::cast_lossless
+          -D clippy::dbg_macro -D clippy::todo -D clippy::unimplemented
+          -D clippy::print_stdout -D clippy::print_stderr -D clippy::exit
+          -D clippy::mem_forget -D clippy::undocumented_unsafe_blocks
+      - name: rustdoc, warnings are errors
+        run: cargo doc --workspace --no-deps --all-features --locked
+      - name: cargo-deny (advisories, licences, banned server crates, sources)
+        run: cargo deny --all-features --locked check
+      - name: Tests (debug)
+        run: cargo test --workspace --all-features --locked
+      - name: Tests (release, with debug assertions and overflow checks)
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"
+          CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
+        run: |
+          # The property tests read QUICKCHECK_TESTS; the weekly run raises it.
+          if [ "$DEEP" = true ]; then export QUICKCHECK_TESTS=20000; fi
+          cargo test --workspace --all-features --release --locked
+      - name: Build for wasm32-unknown-unknown
+        run: |
+          source ci/budgets.env
+          if [ -x crates/parse-check/build-wasm.sh ]; then
+            crates/parse-check/build-wasm.sh
+            ci/check-size.sh target/wasm32-unknown-unknown/release/parse_check.wasm "$PARSE_CHECK_WASM_BROTLI_MAX"
+          else
+            cargo build --workspace --lib --release --locked --target wasm32-unknown-unknown
+          fi
+
+  haskell:
+    name: Haskell (GHC -Wall -Werror, hlint)
+    needs: detect
+    if: needs.detect.outputs.haskell == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: GHC 9.4.7, QuickCheck 2.14.3 and hlint 3.5 (Ubuntu 24.04 packages)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ghc libghc-quickcheck2-dev hlint
+          ghc --version && hlint --version
+      - name: Type-check with warnings as errors, and hlint
+        run: ci/haskell-check.sh
+
+  microhs:
+    name: MicroHs web build, size budget, native smoke, session and Chrome tests, QuickCheck vs GHC
+    needs: detect
+    if: needs.detect.outputs.microhs == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      DEPS: ${{ github.workspace }}/../p101-deps
+      BUILD: ${{ github.workspace }}/../p101-build
+      CHROME_DIR: ${{ github.workspace }}/../chrome
+      # QuickCheck cases per grammar against GHC; the weekly run uses more.
+      QC_CASES: ${{ (github.event_name == 'schedule' || inputs.deep == true) && '500' || '40' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: GHC with QuickCheck, brotli, bc
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ghc libghc-quickcheck2-dev brotli bc
+      - name: Cache keys
+        id: keys
+        run: |
+          source spike/toolchain.env
+          # The native toolchain depends on the pins and the setup script; the web
+          # build also on the build script and the header it force-includes.
+          {
+            echo "chrome=$CHROME_FOR_TESTING_VERSION"
+            echo "native=mhs-native-v1-${{ hashFiles('spike/toolchain.env', 'spike/scripts/setup-native.sh') }}"
+            echo "web=mhs-web-v1-${{ hashFiles('spike/toolchain.env', 'spike/scripts/setup-native.sh', 'spike/scripts/build-web.sh', 'spike/web/emcc-compat.h') }}"
+          } >> "$GITHUB_OUTPUT"
+      # Two small caches (about 15 MB together) instead of the 1.6 GB emsdk:
+      # native mhs with the installed packages, and the finished web build.
+      # On a miss, both are rebuilt from the pins in about 3 to 4 minutes.
+      - name: Restore native MicroHs (~/.mcabal) and the Hackage sources
+        id: native
+        if: env.DEEP != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.mcabal
+            ${{ env.DEPS }}/hackage
+          key: ${{ steps.keys.outputs.native }}
+      - name: Restore the MicroHs web build
+        id: web
+        if: env.DEEP != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.BUILD }}/parsec
+          key: ${{ steps.keys.outputs.web }}
+      - name: Build the toolchain from the pins (MicroHs, Hackage packages, emsdk)
+        if: steps.native.outputs.cache-hit != 'true' || steps.web.outputs.cache-hit != 'true'
+        run: spike/scripts/setup-native.sh "$DEPS"
+      - name: Build MicroHs for the browser (parsec variant, 512 MB cap)
+        if: steps.web.outputs.cache-hit != 'true'
+        run: spike/scripts/build-web.sh "$DEPS" "$BUILD" parsec 512MB
+      - name: Save native MicroHs
+        if: github.ref == 'refs/heads/main' && steps.native.outputs.cache-hit != 'true' && env.DEEP != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.mcabal
+            ${{ env.DEPS }}/hackage
+          key: ${{ steps.keys.outputs.native }}
+      - name: Save the web build
+        if: github.ref == 'refs/heads/main' && steps.web.outputs.cache-hit != 'true' && env.DEEP != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.BUILD }}/parsec
+          key: ${{ steps.keys.outputs.web }}
+      - name: Size budget and static-only check of the web build
+        run: |
+          source ci/budgets.env
+          ci/check-size.sh "$BUILD/parsec/mhs-embed.wasm" "$MHS_WASM_BROTLI_MAX"
+          ci/check-size.sh "$BUILD/parsec/mhs-embed.js" "$MHS_JS_BROTLI_MAX"
+          ci/check-static-bundle.sh "$BUILD/parsec"
+      - name: Native smoke test (mhs and GHC print the same JSON)
+        run: |
+          PARSEC_SRC="$DEPS/hackage/parsec-3.1.18.0/src" spike/scripts/smoke-native.sh "$RUNNER_TEMP/smoke"
+      - name: Session tests of the web build in Node
+        run: node spike/web/session-test.cjs "$BUILD/parsec"
+      - name: Restore Chrome for Testing
+        id: chrome
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.CHROME_DIR }}
+          key: chrome-for-testing-${{ steps.keys.outputs.chrome }}
+      - name: Download Chrome for Testing ${{ steps.keys.outputs.chrome }}
+        if: steps.chrome.outputs.cache-hit != 'true'
+        env:
+          # sha256 of the zip, taken when the version was pinned (Chrome for Testing publishes none)
+          CHROME_SHA256: 8aac35011c18f6e2d10696154af89a5728ac2ddd6dc6fad24ffdf243c3fcfd5a
+          CHROME_VERSION: ${{ steps.keys.outputs.chrome }}
+        run: |
+          mkdir -p "$CHROME_DIR" && cd "$CHROME_DIR"
+          curl -sSfL --retry 3 -o chrome.zip \
+            "https://storage.googleapis.com/chrome-for-testing-public/$CHROME_VERSION/linux64/chrome-linux64.zip"
+          echo "$CHROME_SHA256  chrome.zip" | sha256sum -c --quiet
+          unzip -q chrome.zip && rm chrome.zip
+      - name: Save Chrome for Testing
+        if: github.ref == 'refs/heads/main' && steps.chrome.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.CHROME_DIR }}
+          key: chrome-for-testing-${{ steps.keys.outputs.chrome }}
+      - name: "Headless Chrome: each grammar, big inputs, runaway programs"
+        run: |
+          sudo apt-get install -y -qq --no-install-recommends libnss3 libgbm1 libasound2t64 > /dev/null
+          npm install --prefix spike/bench --no-audit --no-fund --no-save
+          spike/scripts/serve-site.sh "$BUILD" "$RUNNER_TEMP/site" 8101 > "$RUNNER_TEMP/serve.log" 2>&1 &
+          for _ in $(seq 50); do curl -sf http://127.0.0.1:8101/bench/index.html > /dev/null && break; sleep 0.2; done
+          chrome="$CHROME_DIR/chrome-linux64/chrome"
+          node spike/bench/bench.cjs http://127.0.0.1:8101 "$chrome" "$RUNNER_TEMP/bench.json" 32M 3 /build/parsec/ date,json,expr
+          node spike/bench/runaway.cjs http://127.0.0.1:8101 "$chrome" "$RUNNER_TEMP/runaway.json" 32M 5000 > /dev/null
+          node ci/check-browser.cjs "$RUNNER_TEMP/bench.json" "$RUNNER_TEMP/runaway.json" "$RUNNER_TEMP/smoke"
+      - name: QuickCheck, browser build against GHC (${{ env.QC_CASES }} cases per grammar)
+        # The plain json and expr generators and the ints grammar are left out on
+        # purpose: they show the known MicroHs differences (Double rounding,
+        # 32-bit Int), issue #17. Add them back when that is fixed.
+        run: |
+          PARSEC_SRC="$DEPS/hackage/parsec-3.1.18.0/src" \
+            spike/scripts/quickcheck.sh "$BUILD/parsec" "$QC_CASES" date json:json-exact expr:expr-exact
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: microhs-results
+          path: |
+            ${{ runner.temp }}/bench.json
+            ${{ runner.temp }}/runaway.json
+            ${{ env.BUILD }}/parsec/sizes.txt
+          if-no-files-found: ignore
+          retention-days: 14
+
+  app:
+    name: App bundle (trunk build, static-only, size budget)
+    needs: detect
+    if: needs.detect.outputs.app == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust ${{ env.RUST_TOOLCHAIN }} with wasm32
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$RUST_TOOLCHAIN"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          key: app
+      - name: Install trunk (pinned, checksum verified)
+        run: ci/install-tools.sh trunk
+      - name: trunk build --release, then check the bundle
+        run: |
+          source ci/budgets.env
+          mapfile -t trunks < <(git ls-files '**/Trunk.toml' 'Trunk.toml')
+          if [ "${#trunks[@]}" -ne 1 ]; then
+            echo "::error::expected exactly one Trunk.toml (one app, one deployment), found ${#trunks[@]}: ${trunks[*]}"
+            exit 1
+          fi
+          dir="$(dirname "${trunks[0]}")"
+          (cd "$dir" && trunk build --release --locked --dist "$RUNNER_TEMP/dist")
+          ci/check-static-bundle.sh "$RUNNER_TEMP/dist" "$APP_BUNDLE_BROTLI_MAX"
+
+  ci-ok:
+    name: ci-ok
+    # The one check to require on main: it fails if any job failed or was cancelled.
+    if: always()
+    needs: [detect, lint, rust, haskell, microhs, app]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: All jobs passed or were skipped
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          bad=$(echo "$RESULTS" | jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key] | join(", ")')
+          if [ -n "$bad" ]; then echo "::error::failed or cancelled: $bad"; exit 1; fi

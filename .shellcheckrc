@@ -1,0 +1,4 @@
+# shellcheck settings for CI and editors.
+# Scripts source files by computed paths ("$here/toolchain.env"), which shellcheck cannot follow.
+external-sources=true
+disable=SC1091

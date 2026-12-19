@@ -1,0 +1,65 @@
+# cargo-deny policy, checked in CI by `cargo deny --all-features check`.
+# https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+all-features = true
+
+[advisories]
+# Every RustSec advisory (vulnerable, unmaintained, unsound, yanked) fails CI.
+unmaintained = "all"
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Licences allowed in the dependency tree. Add one here only after reading it.
+allow = [
+  "Apache-2.0",
+  "MIT",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Zlib",
+]
+confidence-threshold = 0.9
+unused-allowed-license = "allow"
+# Our own crates are `publish = false` and the project licence is not chosen yet.
+private = { ignore = true }
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# The app is one static, client-side bundle with no server part. These crates
+# exist to run a web server, so none of them may enter the build.
+deny = [
+  { crate = "axum", reason = "the app has no server" },
+  { crate = "actix-web", reason = "the app has no server" },
+  { crate = "leptos_axum", reason = "the app has no server" },
+  { crate = "leptos_actix", reason = "the app has no server" },
+  { crate = "rocket", reason = "the app has no server" },
+  { crate = "warp", reason = "the app has no server" },
+  { crate = "poem", reason = "the app has no server" },
+  { crate = "salvo", reason = "the app has no server" },
+  { crate = "tide", reason = "the app has no server" },
+  { crate = "tower-http", reason = "the app has no server" },
+  { crate = "server_fn", reason = "Leptos server functions need a server" },
+]
+
+# Leptos must be built for client-side rendering only.
+[[bans.features]]
+crate = "leptos"
+deny = ["ssr", "islands"]
+
+[[bans.features]]
+crate = "leptos_router"
+deny = ["ssr"]
+
+[[bans.features]]
+crate = "leptos_meta"
+deny = ["ssr"]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
