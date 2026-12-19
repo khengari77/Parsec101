@@ -197,6 +197,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends ghc libghc-quickcheck2-dev hlint
+          ci/use-ubuntu-ghc.sh
           ghc --version && hlint --version
       - name: Type-check with warnings as errors, and hlint
         run: ci/haskell-check.sh
@@ -224,6 +225,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends ghc libghc-quickcheck2-dev brotli bc
+          ci/use-ubuntu-ghc.sh
       - name: Cache keys
         id: keys
         run: |
