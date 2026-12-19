@@ -1,7 +1,8 @@
 //! QuickCheck properties of the parse check.
 //!
-//! Set QUICKCHECK_TESTS to run more cases than the defaults below, for example
-//! `QUICKCHECK_TESTS=20000 cargo test -p parse-check --release`.
+//! Set P101_QC_SCALE to multiply every property's case count (for example
+//! `P101_QC_SCALE=5 cargo test -p parse-check --release`), P101_QC_SEED to replay a
+//! seed, or QUICKCHECK_TESTS to run a fixed number of cases.
 
 mod common;
 
@@ -10,8 +11,29 @@ use parse_check::{Checker, Syntax, edit_between};
 use quickcheck::{Arbitrary, Gen, QuickCheck, TestResult};
 use tree_sitter::{Node, Parser};
 
+/// Case count: `QUICKCHECK_TESTS` if set, otherwise the property's default
+/// times `P101_QC_SCALE` (CI's weekly run sets 5).
 fn tests(default: u64) -> u64 {
-    std::env::var("QUICKCHECK_TESTS").ok().and_then(|s| s.parse().ok()).unwrap_or(default)
+    let env = |name: &str| std::env::var(name).ok().and_then(|s| s.parse::<u64>().ok());
+    env("QUICKCHECK_TESTS").unwrap_or_else(|| default * env("P101_QC_SCALE").unwrap_or(1).max(1))
+}
+
+/// A runner for `tests` passing cases, seeded from `P101_QC_SEED` when set
+/// (CI's fixed seed, so a re-run gives the same result), otherwise from a
+/// random seed. The seed is printed, so a failure can be replayed with
+/// `P101_QC_SEED=<seed>`. `max_tests` is raised with `tests`: quickcheck fixes
+/// it at 10,000 in `QuickCheck::new`, which would silently cap a larger count.
+fn qc(size: usize, tests: u64) -> QuickCheck {
+    use std::hash::{BuildHasher, RandomState};
+    let seed = std::env::var("P101_QC_SEED")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| RandomState::new().hash_one(0u8));
+    eprintln!("P101_QC_SEED={seed}");
+    QuickCheck::new()
+        .rng(Gen::from_size_and_seed(size, seed))
+        .tests(tests)
+        .max_tests(tests.saturating_mul(10))
 }
 
 /// Text that is likely to matter to a Haskell parser: brackets, layout,
@@ -144,10 +166,7 @@ fn incremental_matches_fresh() {
         }
         TestResult::passed()
     }
-    QuickCheck::new()
-        .tests(tests(300))
-        .rng(Gen::new(40))
-        .quickcheck(prop as fn(usize, Vec<Edit>) -> TestResult);
+    qc(40, tests(300)).quickcheck(prop as fn(usize, Vec<Edit>) -> TestResult);
 }
 
 /// Delete a stretch of a clean module and type it back one character at a
@@ -180,7 +199,7 @@ fn retyping_returns_to_the_clean_tree() {
                 && inc.last_sexp() == fresh.check_fresh(src).is_clean().then(|| fresh.last_sexp()).flatten(),
         )
     }
-    QuickCheck::new().tests(tests(300)).quickcheck(prop as fn(usize, usize, u8) -> TestResult);
+    qc(100, tests(300)).quickcheck(prop as fn(usize, usize, u8) -> TestResult);
 }
 
 /// Leaf tokens of `src` that are real syntax: not inside a comment, a pragma
@@ -224,7 +243,7 @@ fn dropping_a_closing_bracket_is_caught() {
         let broken = format!("{}{}", &src[..*s], &src[*e..]);
         TestResult::from_bool(!Checker::new().check_fresh(&broken).is_clean())
     }
-    QuickCheck::new().tests(tests(500)).quickcheck(prop as fn(usize, usize) -> TestResult);
+    qc(100, tests(500)).quickcheck(prop as fn(usize, usize) -> TestResult);
 }
 
 /// Inserting an opening bracket before any token that is real syntax makes
@@ -241,7 +260,7 @@ fn inserting_an_open_bracket_is_caught() {
         let broken = format!("{}{}{}", &src[..*s], if square { "[" } else { "(" }, &src[*s..]);
         TestResult::from_bool(!Checker::new().check_fresh(&broken).is_clean())
     }
-    QuickCheck::new().tests(tests(500)).quickcheck(prop as fn(usize, usize, bool) -> TestResult);
+    qc(100, tests(500)).quickcheck(prop as fn(usize, usize, bool) -> TestResult);
 }
 
 /// Any text, however odd, gets an answer, the same answer twice, and the
@@ -257,7 +276,7 @@ fn any_text_gets_a_stable_answer() {
         let r3 = b.check(&s);
         r1 == r2 && r1 == r3 && a.last_sexp() == b.last_sexp()
     }
-    QuickCheck::new().tests(tests(1000)).quickcheck(prop as fn(usize, String) -> bool);
+    qc(100, tests(1000)).quickcheck(prop as fn(usize, String) -> bool);
 }
 
 /// Every reported problem lies inside the text, and a clean answer means no
@@ -279,7 +298,7 @@ fn problems_are_inside_the_text() {
             }),
         }
     }
-    QuickCheck::new().tests(tests(300)).quickcheck(prop as fn(usize, Vec<Edit>) -> bool);
+    qc(100, tests(300)).quickcheck(prop as fn(usize, Vec<Edit>) -> bool);
 }
 
 /// The edit found between two texts rebuilds the new text from the old one,
@@ -318,6 +337,6 @@ fn edit_between_rebuilds_the_new_text() {
         }
         check(old, &new)
     }
-    QuickCheck::new().tests(tests(2000)).quickcheck(random_pair as fn(String, String) -> bool);
-    QuickCheck::new().tests(tests(1000)).quickcheck(edited_pair as fn(usize, Vec<Edit>) -> bool);
+    qc(100, tests(2000)).quickcheck(random_pair as fn(String, String) -> bool);
+    qc(100, tests(1000)).quickcheck(edited_pair as fn(usize, Vec<Edit>) -> bool);
 }

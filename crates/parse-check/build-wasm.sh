@@ -19,6 +19,7 @@ export CFLAGS_wasm32_unknown_unknown="-I$lang_dir/wasm/include"
 export CC_wasm32_unknown_unknown="${CC_wasm32_unknown_unknown:-clang}"
 cargo build -q --release --target wasm32-unknown-unknown -p parse-check --features ffi
 wasm=target/wasm32-unknown-unknown/release/parse_check.wasm
+# shellcheck disable=SC2016  # JavaScript in single quotes, not shell
 node -e '
 const fs = require("fs"), zlib = require("zlib");
 const b = fs.readFileSync(process.argv[1]);
