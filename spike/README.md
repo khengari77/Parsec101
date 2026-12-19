@@ -18,6 +18,7 @@ Nothing here is product code; Phase 2 rewrites the runtime properly.
 | `web/emcc-compat.h` | Header the web build force-includes so ghc-compat's `waitpid` stub compiles | #3 |
 | `bench/` | Playwright benchmark (`bench.cjs`), runaway cases (`runaway.cjs`, `runaway/*.hs`), input generator | #5, #6 |
 | `test/Differential.hs`, `test/gen/*/Gen.hs` | QuickCheck: the browser build must print exactly what GHC prints | all |
+| `web/test/` | `node --test spike/web/test/*.test.cjs`: the early `compiled` message, against a fake REPL | #14 |
 | `results/` | Raw JSON from the runs reported in `docs/phase0-results.md` | #5, #6 |
 
 ## Reproducing

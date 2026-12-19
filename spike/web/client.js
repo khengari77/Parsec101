@@ -23,6 +23,10 @@
         w.addEventListener('message', (e) => {
           const m = e.data;
           if (m.type === 'ready') { h.bootMs = performance.now() - t0; resolve(h); }
+          else if (m.type === 'compiled') {
+            const p = h.pending.get(m.runId);
+            if (p && p.onCompiled) p.onCompiled(m.ok);
+          }
           else if (m.type === 'result') {
             const p = h.pending.get(m.runId);
             if (p) { h.pending.delete(m.runId); p.resolve(m); }
@@ -46,13 +50,15 @@
       this.events.push({ why, swapMs: performance.now() - t0 });
     }
 
-    async run({ source, harness, examples }) {
+    // onCompiled(ok) is called when the worker has finished compiling, before
+    // the result, if this run recompiles the module.
+    async run({ source, harness, examples }, onCompiled) {
       const h = await this.active.ready;
       const runId = this.nextId++;
       const t0 = performance.now();
       const result = await new Promise((resolve) => {
         const timer = setTimeout(() => { h.pending.delete(runId); resolve({ phase: 'timeout' }); }, this.timeoutMs);
-        h.pending.set(runId, { resolve: (m) => { clearTimeout(timer); resolve(m); } });
+        h.pending.set(runId, { resolve: (m) => { clearTimeout(timer); resolve(m); }, onCompiled });
         h.worker.postMessage({ type: 'run', runId, source, harness, examples });
       });
       result.wallMs = performance.now() - t0;

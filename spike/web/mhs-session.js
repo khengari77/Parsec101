@@ -72,7 +72,10 @@
 
     // One run: write the user's module and the examples, (re)compile the
     // harness, run it. Returns { phase, json | diagnostics, timings }.
-    async run({ source, harness, examples }) {
+    // onCompiled(ok), if given, is called as soon as compiling ends, before
+    // the harness runs, so the UI can show whether the module type-checks
+    // early. It isn't called when only the examples changed.
+    async run({ source, harness, examples }, onCompiled) {
       const t0 = now();
       const files = { 'UserParser.hs': source, 'ex/n': String(examples.length) };
       if (harness) files['Harness.hs'] = harness;
@@ -90,11 +93,13 @@
         const compileOut = await this.command('import Harness');
         const errors = compileOut.filter((l) => /error/i.test(l));
         if (errors.length) {
+          if (onCompiled) onCompiled(false);
           return { phase: 'compile', diagnostics: compileOut, timings: { write: t1 - t0, compile: now() - t1 } };
         }
         this.lastOk = true;
         this.lastSource = source;
         if (harness) this.lastHarness = harness;
+        if (onCompiled) onCompiled(true);
       }
       const t2 = now();
       const runOut = await this.command('Harness.main');

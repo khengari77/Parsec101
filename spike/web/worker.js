@@ -2,6 +2,7 @@
 // URL parameters: build=<dir with mhs-embed.js/.wasm>, heap=<cells, e.g. 32M>.
 // Messages in:  { type: 'run', runId, source, harness?, examples }
 // Messages out: { type: 'ready', bootMs }
+//               { type: 'compiled', runId, ok }   (compiling ended; only when the module was recompiled)
 //               { type: 'result', runId, phase, json | diagnostics | output, timings }
 //               { type: 'crash', reason }   (the runtime exited or aborted)
 importScripts('mhs-session.js');
@@ -37,7 +38,7 @@ self.onmessage = (e) => {
   const m = e.data;
   if (m.type !== 'run') return;
   chain = chain.then(async () => {
-    const r = await session.run(m);
+    const r = await session.run(m, (ok) => postMessage({ type: 'compiled', runId: m.runId, ok }));
     postMessage(Object.assign({ type: 'result', runId: m.runId }, r));
   });
 };
