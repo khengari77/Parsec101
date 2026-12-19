@@ -1,0 +1,15 @@
+{
+  // markdownlint for README.md and docs/. Run from the repository root:
+  // npx --prefix ci/js markdownlint-cli2 --config ci/js/.markdownlint-cli2.jsonc
+  "config": {
+    "default": true,
+    // Prose is written one paragraph per line; tables and links make long lines normal.
+    "MD013": false,
+    // Allow inline HTML such as <details> and <br>.
+    "MD033": false,
+    // The docs use bold lines as small labels inside a section.
+    "MD036": false
+  },
+  "globs": ["**/*.md"],
+  "ignores": ["**/node_modules/**", "target/**", "**/dist/**", ".task-notes/**"]
+}

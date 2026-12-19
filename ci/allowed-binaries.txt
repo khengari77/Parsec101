@@ -1,0 +1,2 @@
+# Paths (one per line, from the repository root) of binary or large files that may be committed.
+# Lines starting with # are ignored.
