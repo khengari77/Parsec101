@@ -1,0 +1,10 @@
+# Console output of the first 30-edit Chrome run at 32M (bench.cjs ... 32M 30),
+# Dec 19, 2026, about 09:25 UTC. Copied from the terminal: the run's JSON file
+# was overwritten by the second 30-edit run (bench-chrome-32M.json), so this
+# console summary is the only record. It has no per-edit samples. The expr
+# 1k and 100k numbers are from the invalid expr input that was fixed later
+# (the parse failed early), so they don't measure a full parse.
+date {"boot":656.7999999998137,"cold":1530.6999999997206,"warm":{"n":30,"min":762.5999999996275,"median":998.7999999998137,"p95":1262.2999999998137,"max":1345.1000000000931},"in1k":1152.3000000002794,"in100k":2397.3000000002794}
+json {"boot":672.1999999997206,"cold":1866.0999999996275,"warm":{"n":30,"min":1003.2000000001863,"median":1162.6000000000931,"p95":1534.4000000003725,"max":1551.2000000001863},"in1k":1161.3999999999069,"in100k":3143.899999999907}
+expr {"boot":658.6000000000931,"cold":2143.8000000002794,"warm":{"n":30,"min":1068.1999999997206,"median":1201.7999999998137,"p95":1444.7000000001863,"max":1550.7999999998137},"in1k":839.7999999998137,"in100k":921.7000000001863}
+throttled {"network":"50 Mbit/s down, 20 ms latency, no cache, uncompressed files","bootMs":1223.7000000001863,"coldToFirstMs":2361.7000000001863}

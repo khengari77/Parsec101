@@ -56,7 +56,10 @@
         h.worker.postMessage({ type: 'run', runId, source, harness, examples });
       });
       result.wallMs = performance.now() - t0;
-      if (result.phase === 'timeout' || result.phase === 'crash') this.replace(result.phase);
+      // Replace the worker that ran this request, and only if it is still the
+      // active one: a late timeout from an earlier run must not kill the
+      // healthy replacement (found in review 1 of PR 13).
+      if ((result.phase === 'timeout' || result.phase === 'crash') && h === this.active) this.replace(result.phase);
       return result;
     }
   }

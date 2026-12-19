@@ -1,9 +1,10 @@
-module Harness (main, render, jstr) where
+module Harness (main, render, renderWith, jstr) where
 
 -- Phase 0 harness: runs the user's `parser` on every example in ex/
 -- and prints one JSON line between markers. The real trace contract
 -- (docs/build-plan.md) replaces this in Phase 1.
 
+import System.Directory (doesFileExist)
 import Text.Parsec (parse)
 import UserParser (parser)
 
@@ -12,23 +13,33 @@ main = do
   n <- readFile "ex/n"
   let count = read n :: Int
   inputs <- mapM readInput [0 .. count - 1]
-  putStrLn ("@@BEGIN@@" ++ render inputs ++ "@@END@@")
+  -- ex/limit, if present, is how many characters of each value to keep
+  -- (0 keeps all of it). The UI default is 200; the QuickCheck oracle uses 0.
+  hasLimit <- doesFileExist "ex/limit"
+  limit <- if hasLimit then fmap read (readFile "ex/limit") else return 200
+  let lim = if limit <= 0 then Nothing else Just (limit :: Int)
+  putStrLn ("@@BEGIN@@" ++ renderWith lim inputs ++ "@@END@@")
 
 readInput :: Int -> IO String
 readInput i = do
   input <- readFile ("ex/" ++ show i)
   length input `seq` return input
 
--- The JSON for a batch of inputs. The QuickCheck tests call this directly
--- under GHC and compare it with what the browser build prints.
+-- The JSON for a batch of inputs, each value's show cut to 200 characters.
 render :: [String] -> String
-render inputs =
-  "{\"version\":0,\"phase\":\"run\",\"examples\":[" ++ joinWith "," (map runOne inputs) ++ "]}"
+render = renderWith (Just 200)
 
-runOne :: String -> String
-runOne input = case parse parser "" input of
+-- The JSON for a batch of inputs, each value's show cut to the given number
+-- of characters, or whole with Nothing. The QuickCheck tests call this under
+-- GHC with Nothing and compare it with what the browser build prints.
+renderWith :: Maybe Int -> [String] -> String
+renderWith lim inputs =
+  "{\"version\":0,\"phase\":\"run\",\"examples\":[" ++ joinWith "," (map (runOne lim) inputs) ++ "]}"
+
+runOne :: Maybe Int -> String -> String
+runOne lim input = case parse parser "" input of
   Left err -> obj [("status", jstr "fail"), ("error", jstr (show err))]
-  Right v  -> obj [("status", jstr "ok"), ("value", jstr (cut 200 (show v)))]
+  Right v  -> obj [("status", jstr "ok"), ("value", jstr (maybe id cut lim (show v)))]
 
 cut :: Int -> String -> String
 cut n s = case splitAt n s of

@@ -1,0 +1,89 @@
+{
+ "browser": "Chrome for Testing 153.0.8010.12",
+ "heap": "8M",
+ "build": "/build/parsec/",
+ "startedAt": "2026-12-19T12:09:18.214Z",
+ "grammars": [
+  {
+   "grammar": "json",
+   "heap": "8M",
+   "bootMs": 841.5,
+   "coldToFirstMs": 3594.9000000001397,
+   "first": {
+    "wallMs": 2753.3000000000466,
+    "timings": {
+     "write": 1.2999999998137355,
+     "compile": 901.4000000001397,
+     "run": 1849.1999999999534,
+     "total": 2751.899999999907
+    },
+    "phase": "run"
+   },
+   "firstJson": "{\"version\":0,\"phase\":\"run\",\"examples\":[{\"status\":\"ok\",\"value\":\"JObject [(\\\"a\\\",JNumber 1.0),(\\\"b\\\",JArray [JBool True,JBool False,JNull])]\"},{\"status\":\"ok\",\"value\":\"JArray [JNumber 1.0,JNumber 2.5,JNumber (-300.0),JString \\\"x\\\\ny\\\"]\"},{\"status\":\"ok\",\"value\":\"JObject [(\\\"name\\\",JString \\\"Parsec101\\\"),(\\\"tags\\\",JArray [JString \\\"haskell\\\",JString \\\"parsec\\\"]),(\\\"stars\\\",JNumber 0.0)]\"},{\"status\":\"fail\",\"error\":\"(line 1, column 13):\\nunexpected \\\"]\\\"\\nexpecting white space or value\"},{\"status\":\"ok\",\"value\":\"JString \\\"A\\\\1576\\\"\"}]}",
+   "warm": {
+    "n": 20,
+    "min": 3006.7000000001863,
+    "median": 3706.399999999907,
+    "p95": 5035.5,
+    "max": 5234.199999999953
+   },
+   "warmCompile": {
+    "n": 20,
+    "min": 916.4000000001397,
+    "median": 1245.7000000001863,
+    "p95": 1585.7999999998137,
+    "max": 1617.6000000000931
+   },
+   "warmRun": {
+    "n": 20,
+    "min": 1868,
+    "median": 2466.5,
+    "p95": 3449,
+    "max": 3616
+   },
+   "exampleEdit": {
+    "n": 20,
+    "min": 1433.3000000000466,
+    "median": 1651.1000000000931,
+    "p95": 2102.100000000093,
+    "max": 2235.1999999999534
+   },
+   "input1k": {
+    "bytes": 1025,
+    "wallMs": {
+     "n": 3,
+     "min": 1583.8000000000466,
+     "median": 1722,
+     "p95": 1794.5,
+     "max": 1794.5
+    },
+    "lastTimings": {
+     "write": 0.09999999986030161,
+     "compile": 0,
+     "run": 1721.3000000000466,
+     "total": 1721.3999999999069
+    },
+    "parsedOk": true,
+    "status": "{\"version\":0,\"phase\":\"run\",\"examples\":[{\"status\":\"ok\",\"value\":\"JArray [JNumber 391.0,JNumber 65.0,JBool False,JArray [JN"
+   },
+   "input100k": {
+    "bytes": 102499,
+    "wallMs": {
+     "n": 3,
+     "min": 8728.40000000014,
+     "median": 9323.699999999953,
+     "p95": 9832.59999999986,
+     "max": 9832.59999999986
+    },
+    "lastTimings": {
+     "write": 1.5,
+     "compile": 0,
+     "run": 9830.40000000014,
+     "total": 9831.90000000014
+    },
+    "parsedOk": true,
+    "status": "{\"version\":0,\"phase\":\"run\",\"examples\":[{\"status\":\"ok\",\"value\":\"JArray [JNumber 253.3,JBool True,JNumber 24.49,JBool Fals"
+   }
+  }
+ ]
+}

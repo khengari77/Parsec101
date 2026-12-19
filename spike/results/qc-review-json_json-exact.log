@@ -1,0 +1,15 @@
+
+
+
+
+
+== json (generators: test/gen/json-exact)
++++ OK, passed 200 tests:
+79.5% some input parses
+61.0% non-ASCII input
+20.5% module unchanged (no re-import)
+10.0% broken module first
+
+inputs (614 in total):
+51.8% parse ok
+48.2% parse fails

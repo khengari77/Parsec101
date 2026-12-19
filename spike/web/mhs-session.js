@@ -13,6 +13,19 @@
   const BEGIN = '@@BEGIN@@', END = '@@END@@';
   const MARKER = ':set -s';
 
+  // The harness prints @@BEGIN@@<json>@@END@@ on one line. If the user's
+  // parser throws while that line is being printed (undefined, error,
+  // head []), the line has @@BEGIN@@ but no @@END@@: that is a runtime
+  // error, not a result, and the partial JSON must not be returned.
+  function harnessResult(lines, timings) {
+    const line = lines.find((l) => l.includes(BEGIN));
+    if (!line) return { phase: 'runtime-error', output: lines, timings };
+    const start = line.indexOf(BEGIN) + BEGIN.length;
+    const end = line.indexOf(END, start);
+    if (end < 0) return { phase: 'runtime-error', output: lines, timings };
+    return { phase: 'run', json: line.slice(start, end), timings };
+  }
+
   class MhsSession {
     constructor() {
       this.lines = [];
@@ -72,9 +85,9 @@
 
     // One run: write the user's module and the examples, (re)compile the
     // harness, run it. Returns { phase, json | diagnostics, timings }.
-    async run({ source, harness, examples }) {
+    async run({ source, harness, examples, limit }) {
       const t0 = now();
-      const files = { 'UserParser.hs': source, 'ex/n': String(examples.length) };
+      const files = { 'UserParser.hs': source, 'ex/n': String(examples.length), 'ex/limit': String(limit ?? 200) };
       if (harness) files['Harness.hs'] = harness;
       examples.forEach((e, i) => { files['ex/' + i] = e; });
       this.writeFiles(files);
@@ -99,13 +112,7 @@
       const t2 = now();
       const runOut = await this.command('Harness.main');
       const t3 = now();
-      const line = runOut.find((l) => l.includes(BEGIN));
-      const timings = { write: t1 - t0, compile: t2 - t1, run: t3 - t2, total: t3 - t0 };
-      // No harness output but the REPL is still alive: the program threw
-      // (for example parsec's "many applied to a parser that accepts an empty string").
-      if (!line) return { phase: 'runtime-error', output: runOut, timings };
-      const json = line.slice(line.indexOf(BEGIN) + BEGIN.length, line.lastIndexOf(END));
-      return { phase: 'run', json, timings };
+      return harnessResult(runOut, { write: t1 - t0, compile: t2 - t1, run: t3 - t2, total: t3 - t0 });
     }
   }
 
@@ -117,9 +124,9 @@
       this.readyPromise = this.waitFor((l) => l === '@@READY@@');
     }
 
-    async run({ source, harness, examples }) {
+    async run({ source, harness, examples, limit }) {
       const t0 = now();
-      const files = { 'UserParser.hs': source, 'ex/n': String(examples.length) };
+      const files = { 'UserParser.hs': source, 'ex/n': String(examples.length), 'ex/limit': String(limit ?? 200) };
       if (harness) files['Harness.hs'] = harness;
       examples.forEach((e, i) => { files['ex/' + i] = e; });
       this.writeFiles(files);
@@ -135,9 +142,7 @@
       const timings = { write: t1 - t0, compile: c, run: r, total: t2 - t0 };
       const body = out.filter((l) => !l.startsWith('@@TIMES@@'));
       if (body[0] === '@@COMPILE-ERROR@@') return { phase: 'compile', diagnostics: body.slice(1), timings };
-      const line = body.find((l) => l.includes(BEGIN));
-      if (!line) return { phase: 'runtime-error', output: body, timings };
-      return { phase: 'run', json: line.slice(line.indexOf(BEGIN) + BEGIN.length, line.lastIndexOf(END)), timings };
+      return harnessResult(body, timings);
     }
   }
 
