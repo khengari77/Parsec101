@@ -57,6 +57,8 @@ jstr s = "\"" ++ concatMap esc s ++ "\""
     esc '\n' = "\\n"
     esc '\r' = "\\r"
     esc '\t' = "\\t"
+    -- '@' is escaped so no string can contain the @@BEGIN@@/@@END@@ markers.
+    esc '@'  = "\\u0040"
     esc c | c < ' '   = "\\u" ++ pad4 (hex (fromEnum c))
           | otherwise = [c]
     pad4 h = replicate (4 - length h) '0' ++ h

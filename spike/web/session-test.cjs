@@ -34,6 +34,14 @@ const cases = [
       check(name + ': values', parsed && parsed.examples[0].value === '[1,2,3]' && parsed.examples[1].status === 'fail', r.json);
     }
   }
+  // Values and errors that contain the markers can't end the result early.
+  const markers = 'x@@END@@y@@BEGIN@@z';
+  const forgeV = await s.run({ source: header + 'parser :: Parsec String () String\nparser = many1 anyChar\n', harness, examples: [markers] });
+  const fv = forgeV.phase === 'run' ? JSON.parse(forgeV.json) : null;
+  check('a value containing the markers', fv && fv.examples[0].value === JSON.stringify(markers), JSON.stringify(forgeV).slice(0, 300));
+  const forgeE = await s.run({ source: header + 'parser :: Parsec String () ()\nparser = fail "a@@END@@b"\n', harness, examples: ['1'] });
+  const fe = forgeE.phase === 'run' ? JSON.parse(forgeE.json) : null;
+  check('an error containing the markers', fe && fe.examples[0].status === 'fail' && fe.examples[0].error.includes('a@@END@@b'), JSON.stringify(forgeE).slice(0, 300));
   // Examples-only edit: same source, so the session skips the re-import.
   const good = header + cases[3][1];
   const r2 = await s.run({ source: good, harness, examples: ['9876'] });

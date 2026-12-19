@@ -20,17 +20,22 @@
   const BEGIN = '@@BEGIN@@', END = '@@END@@';
   const MARKER = ':set -s';
 
-  // The harness prints @@BEGIN@@<json>@@END@@ on one line. If the user's
-  // parser throws while that line is being printed (undefined, error,
-  // head []), the line has @@BEGIN@@ but no @@END@@: that is a runtime
-  // error, not a result, and the partial JSON must not be returned.
+  // The harness prints @@BEGIN@@<json>@@END@@ on one line, and escapes every
+  // '@' inside the JSON, so the JSON can't contain either marker. The result
+  // is the last line that ends with @@END@@, from its last @@BEGIN@@: text
+  // the parser prints (Debug.Trace) comes before it. If the user's parser
+  // throws while that line is being printed (undefined, error, head []), the
+  // line has @@BEGIN@@ but no @@END@@: that is a runtime error, not a result,
+  // and the partial JSON must not be returned.
   function harnessResult(lines, timings) {
-    const line = lines.find((l) => l.includes(BEGIN));
-    if (!line) return { phase: 'runtime-error', output: lines, timings };
-    const start = line.indexOf(BEGIN) + BEGIN.length;
-    const end = line.indexOf(END, start);
-    if (end < 0) return { phase: 'runtime-error', output: lines, timings };
-    return { phase: 'run', json: line.slice(start, end), timings };
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i];
+      const start = line.lastIndexOf(BEGIN);
+      if (start >= 0 && line.endsWith(END) && start + BEGIN.length <= line.length - END.length) {
+        return { phase: 'run', json: line.slice(start + BEGIN.length, line.length - END.length), timings };
+      }
+    }
+    return { phase: 'runtime-error', output: lines, timings };
   }
 
   class MhsSession {
