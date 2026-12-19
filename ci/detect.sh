@@ -36,7 +36,7 @@ part[nodetests]=$(has '*.test.cjs' '*.test.mjs')
 part[app]=$(has '**/Trunk.toml' Trunk.toml)
 
 required=ci/required-parts
-mapfile -t listed < <(grep -vE '^[[:space:]]*(#|$)' "$required" | tr -d '[:space:]' | sort -u)
+mapfile -t listed < <(grep -vE '^[[:space:]]*(#|$)' "$required" | sed 's/[[:space:]]//g' | sort -u)
 status=0
 for name in "${listed[@]}"; do
   if [ -z "${part[$name]+x}" ]; then
