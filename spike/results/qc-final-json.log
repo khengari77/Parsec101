@@ -1,0 +1,4 @@
+== json (generators: test/gen/json-exact)
++++ OK, passed 300 tests:
+69.3% non-ASCII input
+10.0% broken module first

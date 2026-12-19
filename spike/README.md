@@ -14,6 +14,7 @@ Nothing here is product code; Phase 2 rewrites the runtime properly.
 | `hs/P101Driver.hs` | Custom entry point that replaces the REPL (tried, slower, see results) | #4 |
 | `web/mhs-session.js` | Drives the MicroHs REPL headlessly through `set_input_char` | #4 |
 | `web/worker.js`, `web/client.js` | The Web Worker and the main-thread client: spare worker, timeout, kill-and-replace | #4, #6 |
+| `web/oracle.cjs`, `web/node-run.cjs`, `web/leak-test.cjs` | The web build in Node: QuickCheck oracle, quick timing, memory over many runs | #4, #6 |
 | `web/emcc-compat.h` | Header the web build force-includes so ghc-compat's `waitpid` stub compiles | #3 |
 | `bench/` | Playwright benchmark (`bench.cjs`), runaway cases (`runaway.cjs`, `runaway/*.hs`), input generator | #5, #6 |
 | `test/Differential.hs`, `test/gen/*/Gen.hs` | QuickCheck: the browser build must print exactly what GHC prints | all |
@@ -39,8 +40,11 @@ spike/scripts/serve-site.sh ~/p101-build ~/p101-site 8101 &
 node spike/bench/bench.cjs http://127.0.0.1:8101 /path/to/chrome results.json 32M 30
 node spike/bench/runaway.cjs http://127.0.0.1:8101 /path/to/chrome runaway.json 32M 5000
 
-# 6. QuickCheck differential tests (needs ghc with parsec and QuickCheck, and node)
-spike/scripts/quickcheck.sh ~/p101-build/parsec 200
+# 6. QuickCheck differential tests (needs ghc with parsec and QuickCheck, and node).
+#    GRAMMAR:GENERATORS picks other generators; the -exact ones avoid the known
+#    MicroHs Double rounding difference. PARSEC_SRC makes GHC use the same parsec.
+PARSEC_SRC=~/p101-deps/hackage/parsec-3.1.18.0/src \
+  spike/scripts/quickcheck.sh ~/p101-build/parsec 300 date json json:json-exact expr expr:expr-exact
 ```
 
 The worker takes the MicroHs heap size in cells as a URL parameter (`heap=32M`),

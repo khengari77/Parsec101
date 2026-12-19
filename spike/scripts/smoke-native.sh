@@ -3,6 +3,9 @@
 # run both on the short examples and compare the JSON output.
 # Usage: scripts/smoke-native.sh [WORKDIR]
 set -euo pipefail
+# GHC uses its bundled parsec unless PARSEC_SRC points at a parsec source tree
+# (e.g. the unpacked parsec-3.1.18.0/src), to match the version MicroHs uses.
+if [ -n "${PARSEC_SRC:-}" ]; then ghc_parsec="-XCPP -hide-package parsec -i$PARSEC_SRC"; else ghc_parsec="-package parsec"; fi
 here="$(cd "$(dirname "$0")/.." && pwd)"
 work="${1:-/tmp/parsec101-smoke}"
 export PATH="$HOME/.mcabal/bin:$PATH"
@@ -17,7 +20,7 @@ open(os.path.join(d,"n"),"w").write(str(len(ex)))' "$here/grammars/$g/examples.j
   ( cd "$d"
     t0=$(date +%s.%N); mhs -i. Harness -omhs-harness >/dev/null; t1=$(date +%s.%N)
     ./mhs-harness > mhs.out
-    ghc -O0 -v0 -package parsec -main-is Harness Harness.hs -outputdir ghc-out -o ghc-harness
+    ghc -O0 -v0 $ghc_parsec -main-is Harness Harness.hs -outputdir ghc-out -o ghc-harness
     ./ghc-harness > ghc.out
     printf '%-5s mhs compile %.2fs  ' "$g" "$(echo "$t1 - $t0" | bc)"
     if cmp -s mhs.out ghc.out; then echo "same output as GHC"; else echo "DIFFERS from GHC"; diff mhs.out ghc.out || true; status=1; fi )
