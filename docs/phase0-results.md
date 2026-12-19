@@ -10,7 +10,7 @@ A warm edit of the JSON grammar takes 1.16 to 1.57 s median and 1.53 to 2.15 s a
 
 Two findings soften the decision:
 
-- **Editing a test string is already live.** When only the examples change, nothing recompiles, and a result comes back in 0.34 to 0.6 s. The UI can run on every test-string edit and keep the Run button for source edits.
+- **Editing a test string is already live.** When only the examples change, nothing recompiles, and a result comes back in 0.34 to 0.65 s. The UI can run on every test-string edit and keep the Run button for source edits.
 - **Most of a warm edit is REPL overhead, not compilation.** Compiling the user's module takes 0.36 to 0.47 s. The rest (0.8 to 0.9 s) is the REPL rebuilding its type-checking state for the next expression and running it. A purpose-built driver that keeps that state could plausibly reach the go zone; my first attempt at one was slower (see "Ways into the worker"), so this stays a Phase 2 task, not a result.
 
 ## Budget against measurements
