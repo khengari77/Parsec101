@@ -312,6 +312,7 @@ jobs:
           ci/check-size.sh "$BUILD/parsec/mhs-embed.wasm" "$MHS_WASM_BROTLI_MAX"
           ci/check-size.sh "$BUILD/parsec/mhs-embed.js" "$MHS_JS_BROTLI_MAX"
           ci/check-static-bundle.sh "$BUILD/parsec"
+          cp "$BUILD/parsec/sizes.txt" "$RUNNER_TEMP/sizes.txt"
       - name: Native smoke test (mhs and GHC print the same JSON)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
@@ -323,7 +324,13 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
           spike/scripts/serve-site.sh "$BUILD" "$RUNNER_TEMP/site" 8101 > "$RUNNER_TEMP/serve.log" 2>&1 &
-          for _ in $(seq 50); do curl -sf http://127.0.0.1:8101/bench/index.html > /dev/null && break; sleep 0.2; done
+          # serve-site.sh first generates the big test inputs, then serves
+          up=false
+          for _ in $(seq 120); do
+            if curl -sf http://127.0.0.1:8101/bench/index.html > /dev/null; then up=true; break; fi
+            sleep 1
+          done
+          if [ "$up" != true ]; then cat "$RUNNER_TEMP/serve.log"; echo "::error::the spike site did not start"; exit 1; fi
           chrome="$CHROME_DIR/chrome-linux64/chrome"
           node spike/bench/bench.cjs http://127.0.0.1:8101 "$chrome" "$RUNNER_TEMP/bench.json" 32M 3 /build/parsec/ date,json,expr
           node spike/bench/runaway.cjs http://127.0.0.1:8101 "$chrome" "$RUNNER_TEMP/runaway.json" 32M 5000 > /dev/null
@@ -344,7 +351,7 @@ jobs:
           path: |
             ${{ runner.temp }}/bench.json
             ${{ runner.temp }}/runaway.json
-            ${{ env.BUILD }}/parsec/sizes.txt
+            ${{ runner.temp }}/sizes.txt
           if-no-files-found: ignore
           retention-days: 14
 
