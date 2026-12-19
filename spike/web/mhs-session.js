@@ -17,25 +17,61 @@
    */
 
   const BANNER = "Type ':quit' to quit";
-  const BEGIN = '@@BEGIN@@', END = '@@END@@';
   const MARKER = ':set -s';
+  // How the REPL reports a failed import, from MicroHs at the pinned commit:
+  // every MhsError is printed by formatMhsError as "[<file>: <line>:<col>: ]
+  // error: <message>" (src/MicroHs/Error.hs; that includes "undefined value",
+  // "undefined module" and type and syntax errors), or "mhs: error: <message>"
+  // without a location; any other exception as "*** Exception: <message>"
+  // (src/MicroHs/Interactive.hs, err).
+  // eslint-disable-next-line no-control-regex -- the escape of a colour code
+  const COMPILE_ERROR = /(?:^|: |\x1b\[[0-9;]*m)error: |^\*\*\* Exception: /;
 
-  // The harness prints @@BEGIN@@<json>@@END@@ on one line, and escapes every
-  // '@' inside the JSON, so the JSON can't contain either marker. The result
-  // is the last line that ends with @@END@@, from its last @@BEGIN@@: text
-  // the parser prints (Debug.Trace) comes before it. If the user's parser
-  // throws while that line is being printed (undefined, error, head []), the
-  // line has @@BEGIN@@ but no @@END@@: that is a runtime error, not a result,
-  // and the partial JSON must not be returned.
-  function harnessResult(lines, timings) {
+  // The harness prints @@BEGIN<nonce>@@<json>@@END<nonce>@@ on one line,
+  // where <nonce> is a random word written to ex/nonce for this run, and it
+  // escapes every '@' inside the JSON. So neither the JSON nor anything the
+  // parser prints itself (Debug.Trace) can contain this run's markers: a
+  // trace line can't pass for the result, even when the parser then throws
+  // and the harness's own line never ends (review A of PR 13). The result is
+  // the last line that ends with the end marker, from its last begin marker.
+  // If the user's parser throws while that line is being printed (undefined,
+  // error, head []), the line has the begin marker but no end marker: that
+  // is a runtime error, not a result, and the partial JSON must not be
+  // returned.
+  function harnessResult(lines, timings, nonce) {
+    const BEGIN = '@@BEGIN' + nonce + '@@', END = '@@END' + nonce + '@@';
     for (let i = lines.length - 1; i >= 0; i--) {
       const line = lines[i];
       const start = line.lastIndexOf(BEGIN);
       if (start >= 0 && line.endsWith(END) && start + BEGIN.length <= line.length - END.length) {
-        return { phase: 'run', json: line.slice(start + BEGIN.length, line.length - END.length), timings };
+        const json = line.slice(start + BEGIN.length, line.length - END.length);
+        // Text between the markers that isn't JSON can't be a result
+        // (review B of PR 13).
+        try { JSON.parse(json); } catch { return { phase: 'runtime-error', output: lines, timings }; }
+        return { phase: 'run', json, timings };
       }
     }
     return { phase: 'runtime-error', output: lines, timings };
+  }
+
+  // A fresh nonce: 16 hex digits, no '@'.
+  function newNonce() {
+    const b = new Uint8Array(8);
+    globalThis.crypto.getRandomValues(b);
+    return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  }
+
+  // The files one run writes into MEMFS.
+  /**
+   * @param {RunRequest} req
+   * @param {string} nonce
+   */
+  function runFiles({ source, harness, examples, limit }, nonce) {
+    /** @type {Record<string, string>} */
+    const files = { 'UserParser.hs': source, 'ex/n': String(examples.length), 'ex/limit': String(limit ?? 200), 'ex/nonce': nonce };
+    if (harness) files['Harness.hs'] = harness;
+    examples.forEach((e, i) => { files['ex/' + i] = e; });
+    return files;
   }
 
   class MhsSession {
@@ -98,12 +134,11 @@
     // One run: write the user's module and the examples, (re)compile the
     // harness, run it. Returns { phase, json | diagnostics, timings }.
     /** @param {RunRequest} req */
-    async run({ source, harness, examples, limit }) {
+    async run(req) {
+      const { source, harness } = req;
       const t0 = now();
-      const files = { 'UserParser.hs': source, 'ex/n': String(examples.length), 'ex/limit': String(limit ?? 200) };
-      if (harness) files['Harness.hs'] = harness;
-      examples.forEach((e, i) => { files['ex/' + i] = e; });
-      this.writeFiles(files);
+      const nonce = newNonce();
+      this.writeFiles(runFiles(req, nonce));
       const t1 = now();
       // Importing the same line again makes the REPL revalidate its cache by
       // MD5 and recompile only the modules that changed. It also makes the
@@ -114,7 +149,7 @@
       if (!unchanged) {
         this.lastOk = false;
         const compileOut = await this.command('import Harness');
-        const errors = compileOut.filter((l) => /error/i.test(l));
+        const errors = compileOut.filter((l) => COMPILE_ERROR.test(l));
         if (errors.length) {
           return { phase: 'compile', diagnostics: compileOut, timings: { write: t1 - t0, compile: now() - t1 } };
         }
@@ -125,7 +160,7 @@
       const t2 = now();
       const runOut = await this.command('Harness.main');
       const t3 = now();
-      return harnessResult(runOut, { write: t1 - t0, compile: t2 - t1, run: t3 - t2, total: t3 - t0 });
+      return harnessResult(runOut, { write: t1 - t0, compile: t2 - t1, run: t3 - t2, total: t3 - t0 }, nonce);
     }
   }
 
@@ -138,12 +173,10 @@
     }
 
     /** @param {RunRequest} req */
-    async run({ source, harness, examples, limit }) {
+    async run(req) {
       const t0 = now();
-      const files = { 'UserParser.hs': source, 'ex/n': String(examples.length), 'ex/limit': String(limit ?? 200) };
-      if (harness) files['Harness.hs'] = harness;
-      examples.forEach((e, i) => { files['ex/' + i] = e; });
-      this.writeFiles(files);
+      const nonce = newNonce();
+      this.writeFiles(runFiles(req, nonce));
       const t1 = now();
       const start = this.lines.length;
       const done = this.waitFor((l) => l === '@@DONE@@');
@@ -156,7 +189,7 @@
       const timings = { write: t1 - t0, compile: c, run: r, total: t2 - t0 };
       const body = out.filter((l) => !l.startsWith('@@TIMES@@'));
       if (body[0] === '@@COMPILE-ERROR@@') return { phase: 'compile', diagnostics: body.slice(1), timings };
-      return harnessResult(body, timings);
+      return harnessResult(body, timings, nonce);
     }
   }
 

@@ -7,7 +7,16 @@
 set -euo pipefail
 # GHC uses its bundled parsec unless PARSEC_SRC points at a parsec source tree
 # (e.g. the unpacked parsec-3.1.18.0/src), to match the version MicroHs uses.
-if [ -n "${PARSEC_SRC:-}" ]; then ghc_parsec=(-XCPP -hide-package parsec -i"$PARSEC_SRC"); else ghc_parsec=(-package parsec); fi
+# Without it GHC and MicroHs may run different parsec versions, and a
+# difference found then may be parsec's, not MicroHs's: say so loudly.
+if [ -n "${PARSEC_SRC:-}" ]; then
+  ghc_parsec=(-XCPP -hide-package parsec -i"$PARSEC_SRC")
+  parsec_key="$(cd "$PARSEC_SRC" && pwd | cksum | cut -d' ' -f1)"
+else
+  ghc_parsec=(-package parsec)
+  parsec_key=bundled
+  echo "WARNING: PARSEC_SRC is unset, so GHC uses its bundled parsec, which may not be the version MicroHs uses." >&2
+fi
 here="$(cd "$(dirname "$0")/.." && pwd)"
 build="$(cd "${1:?build dir, e.g. build/parsec}" && pwd)"; shift
 cases=100
@@ -19,7 +28,9 @@ status=0
 # A grammar can be given as GRAMMAR:GENERATORS, e.g. json:json-exact.
 for spec in "${grammars[@]}"; do
   g="${spec%%:*}"; gen="${spec#*:}"
-  out="/tmp/parsec101-qc/$gen"; mkdir -p "$out"
+  # One build dir per generator set and parsec source, so object files built
+  # against one parsec are never reused against another.
+  out="/tmp/parsec101-qc/$gen-$parsec_key"; mkdir -p "$out"
   ghc -O0 -v0 "${ghc_parsec[@]}" -package QuickCheck -i"grammars/$g" -ihs -i"test/gen/$gen" \
       -outputdir "$out" -o "$out/differential" test/Differential.hs
   echo "== $g (generators: test/gen/$gen)"

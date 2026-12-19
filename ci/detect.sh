@@ -20,10 +20,13 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 # has PATHSPEC...: true if any tracked file matches. The CI's own files under
-# ci/ don't count. A git error ends the script (set -e), it never reads as "absent".
+# ci/ don't count. They are filtered here rather than with an exclude pathspec
+# (':!ci/'): git 2.54 lists nothing for a literal path plus an exclude, which
+# would read as "absent". A git error ends the script (set -e), it never reads
+# as "absent".
 has() {
-  git ls-files -- "$@" ':!ci/' > "$tmp/files" || { echo "::error::git ls-files failed" >&2; exit 1; }
-  if [ -s "$tmp/files" ]; then echo true; else echo false; fi
+  git ls-files -- "$@" > "$tmp/files" || { echo "::error::git ls-files failed" >&2; exit 1; }
+  if grep -qv '^ci/' "$tmp/files"; then echo true; else echo false; fi
 }
 
 # Each part and the pathspecs whose presence marks it. Plain assignments, so a
