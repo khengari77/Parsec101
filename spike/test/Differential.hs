@@ -161,11 +161,11 @@ main = do
   lastGood <- newIORef Nothing
   -- CI sets P101_QC_SEED (a fixed seed, so a re-run gives the same result)
   -- and P101_QC_SCALE (a multiplier on CASES for the weekly run).
-  seed <- (>>= readMaybe) <$> lookupEnv "P101_QC_SEED"
-  scale <- maybe 1 (max 1) . (>>= readMaybe) <$> lookupEnv "P101_QC_SCALE"
-  mapM_ (\s -> putStrLn ("P101_QC_SEED=" ++ show (s :: Int))) seed
-  r <- quickCheckWithResult stdArgs { maxSuccess = read cases * scale, maxShrinks = 50
-                                    , replay = fmap (\s -> (mkQCGen s, 0)) seed }
+  qcSeed <- (>>= readMaybe) <$> lookupEnv "P101_QC_SEED"
+  qcScale <- maybe 1 (max 1) . (>>= readMaybe) <$> lookupEnv "P101_QC_SCALE"
+  mapM_ (\s -> putStrLn ("P101_QC_SEED=" ++ show (s :: Int))) qcSeed
+  r <- quickCheckWithResult stdArgs { maxSuccess = read cases * qcScale, maxShrinks = 50
+                                    , replay = fmap (\s -> (mkQCGen s, 0)) qcSeed }
          (prop_sameAsGhc oracle counter lastGood)
   stopOracle oracle
   unless (isSuccess r) $ do
