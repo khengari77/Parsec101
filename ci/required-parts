@@ -1,0 +1,11 @@
+# Parts of the repository that CI must check. One name per line.
+# ci/detect.sh fails when a listed part is missing, or when a part exists but is
+# not listed, so a pull request can't switch a CI job off by moving a file.
+#   rust       a Cargo.toml          -> Rust job
+#   haskell    any .hs file          -> Haskell job
+#   microhs    spike/toolchain.env   -> MicroHs job
+#   nodetests  any *.test.cjs/.mjs   -> Node unit tests in the Lint job
+#   app        a Trunk.toml          -> App job
+# A pull request that adds a part adds its line here in the same change.
+haskell
+microhs

@@ -6,24 +6,36 @@
 // writes files into MEMFS, then types commands followed by a marker
 // expression whose output differs from its echo, so we know when the REPL
 // has finished a command.
+/* global module */
 (function (root) {
   'use strict';
+
+  /**
+   * One run: the user's module, the harness (left out when unchanged), the
+   * test strings, and the cut for long values (default 200, 0 keeps all).
+   * @typedef {{ source: string, harness?: string, examples: string[], limit?: number }} RunRequest
+   */
 
   const BANNER = "Type ':quit' to quit";
   const BEGIN = '@@BEGIN@@', END = '@@END@@';
   const MARKER = ':set -s';
 
-  // The harness prints @@BEGIN@@<json>@@END@@ on one line. If the user's
-  // parser throws while that line is being printed (undefined, error,
-  // head []), the line has @@BEGIN@@ but no @@END@@: that is a runtime
-  // error, not a result, and the partial JSON must not be returned.
+  // The harness prints @@BEGIN@@<json>@@END@@ on one line, and escapes every
+  // '@' inside the JSON, so the JSON can't contain either marker. The result
+  // is the last line that ends with @@END@@, from its last @@BEGIN@@: text
+  // the parser prints (Debug.Trace) comes before it. If the user's parser
+  // throws while that line is being printed (undefined, error, head []), the
+  // line has @@BEGIN@@ but no @@END@@: that is a runtime error, not a result,
+  // and the partial JSON must not be returned.
   function harnessResult(lines, timings) {
-    const line = lines.find((l) => l.includes(BEGIN));
-    if (!line) return { phase: 'runtime-error', output: lines, timings };
-    const start = line.indexOf(BEGIN) + BEGIN.length;
-    const end = line.indexOf(END, start);
-    if (end < 0) return { phase: 'runtime-error', output: lines, timings };
-    return { phase: 'run', json: line.slice(start, end), timings };
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i];
+      const start = line.lastIndexOf(BEGIN);
+      if (start >= 0 && line.endsWith(END) && start + BEGIN.length <= line.length - END.length) {
+        return { phase: 'run', json: line.slice(start + BEGIN.length, line.length - END.length), timings };
+      }
+    }
+    return { phase: 'runtime-error', output: lines, timings };
   }
 
   class MhsSession {
@@ -52,7 +64,7 @@
       }
     }
 
-    waitFor(pred) { return new Promise((resolve) => this.waiters.push({ pred, resolve })); }
+    waitFor(pred) { return new Promise((resolve) => { this.waiters.push({ pred, resolve }); }); }
 
     ready() { return this.readyPromise; }
 
@@ -88,6 +100,10 @@
     // onCompiled(ok), if given, is called as soon as compiling ends, before
     // the harness runs, so the UI can show whether the module type-checks
     // early. It isn't called when only the examples changed.
+    /**
+     * @param {RunRequest} req
+     * @param {(ok: boolean) => void} [onCompiled]
+     */
     async run({ source, harness, examples, limit }, onCompiled) {
       const t0 = now();
       const files = { 'UserParser.hs': source, 'ex/n': String(examples.length), 'ex/limit': String(limit ?? 200) };
@@ -129,6 +145,7 @@
       this.readyPromise = this.waitFor((l) => l === '@@READY@@');
     }
 
+    /** @param {RunRequest} req */
     async run({ source, harness, examples, limit }) {
       const t0 = now();
       const files = { 'UserParser.hs': source, 'ex/n': String(examples.length), 'ex/limit': String(limit ?? 200) };
@@ -151,7 +168,8 @@
     }
   }
 
-  function now() { return (typeof performance !== 'undefined' ? performance : require('perf_hooks').performance).now(); }
+  // performance is a global in browsers, workers and Node 16 and later.
+  function now() { return performance.now(); }
 
   if (typeof module !== 'undefined' && module.exports) module.exports = { MhsSession, DriverSession };
   else { root.MhsSession = MhsSession; root.DriverSession = DriverSession; }

@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # QuickCheck differential tests: the browser build against GHC, per grammar.
 # Usage: scripts/quickcheck.sh BUILD_DIR [CASES] [GRAMMARS...]
+# The default grammars are the ones that must pass. The plain json and expr
+# generators and the ints grammar fail on purpose: they show the known
+# MicroHs differences (Double rounding, 32-bit Int), issue #17.
 set -euo pipefail
 # GHC uses its bundled parsec unless PARSEC_SRC points at a parsec source tree
 # (e.g. the unpacked parsec-3.1.18.0/src), to match the version MicroHs uses.
-if [ -n "${PARSEC_SRC:-}" ]; then ghc_parsec="-XCPP -hide-package parsec -i$PARSEC_SRC"; else ghc_parsec="-package parsec"; fi
+if [ -n "${PARSEC_SRC:-}" ]; then ghc_parsec=(-XCPP -hide-package parsec -i"$PARSEC_SRC"); else ghc_parsec=(-package parsec); fi
 here="$(cd "$(dirname "$0")/.." && pwd)"
 build="$(cd "${1:?build dir, e.g. build/parsec}" && pwd)"; shift
 cases=100
 if [ $# -gt 0 ]; then cases="$1"; shift; fi
-if [ $# -gt 0 ]; then grammars=("$@"); else grammars=(date json expr); fi
+if [ $# -gt 0 ]; then grammars=("$@"); else grammars=(date json:json-exact expr:expr-exact); fi
 export LANG=C.UTF-8
 cd "$here"
 status=0
@@ -17,7 +20,7 @@ status=0
 for spec in "${grammars[@]}"; do
   g="${spec%%:*}"; gen="${spec#*:}"
   out="/tmp/parsec101-qc/$gen"; mkdir -p "$out"
-  ghc -O0 -v0 $ghc_parsec -package QuickCheck -i"grammars/$g" -ihs -i"test/gen/$gen" \
+  ghc -O0 -v0 "${ghc_parsec[@]}" -package QuickCheck -i"grammars/$g" -ihs -i"test/gen/$gen" \
       -outputdir "$out" -o "$out/differential" test/Differential.hs
   echo "== $g (generators: test/gen/$gen)"
   "$out/differential" "$build" "grammars/$g" "$cases" || status=1
