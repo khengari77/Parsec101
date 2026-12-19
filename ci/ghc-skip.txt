@@ -1,0 +1,4 @@
+# Haskell files GHC should not type-check, as globs, one per line:
+# modules that only MicroHs can compile, and test inputs that are not programs.
+spike/hs/P101Driver.hs
+crates/*/tests/corpus/*

@@ -1,0 +1,24 @@
+{
+  // Type-checks the hand-written JavaScript with tsc (no emit).
+  // Run from the repository root: npx --prefix ci/js tsc -p ci/js/tsconfig.json
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": true,
+    "noImplicitAny": false,
+    "noUnusedLocals": true,
+    "noUnusedParameters": false,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitReturns": true,
+    "target": "es2023",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "lib": ["es2023", "dom", "webworker"],
+    "types": ["node"],
+    "typeRoots": ["./node_modules/@types"],
+    "skipLibCheck": true
+  },
+  "include": ["../*.cjs", "../../spike/**/*.js", "../../spike/**/*.cjs", "../../spike/**/*.mjs", "../../app/**/*.js"],
+  "exclude": ["../../**/node_modules/**", "../../**/dist/**", "../../target/**"]
+}

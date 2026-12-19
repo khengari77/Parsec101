@@ -1,0 +1,530 @@
+# Strict CI for Parsec101. Every pull request must pass the `ci-ok` job, which
+# fails if any job below failed or was cancelled. Jobs for parts of the
+# repository that don't exist yet are skipped (a skipped job counts as passed),
+# so this workflow is the same before and after the Phase 0 code lands.
+# ci/required-parts lists the parts that must exist, so a pull request can't
+# skip a job by moving its marker file. On a pull request, a job whose inputs
+# are byte-for-byte the same as a run that passed on main is not run again.
+# What each job checks, and how to run it locally: docs/ci.md.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Sundays 03:17 UTC: fresh MicroHs build with no caches, and many more QuickCheck cases.
+    - cron: "17 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      deep:
+        description: "Fresh MicroHs build with no caches, and many more QuickCheck cases"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  # The event name keeps a queued weekly run from being cancelled by a push to main.
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  # A new push to a pull request cancels the run for the old commit.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RUST_TOOLCHAIN: "1.100.1"
+  NODE_VERSION: "22.24.0"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # Weekly or on request: no caches for the MicroHs build, more QuickCheck cases.
+  DEEP: ${{ github.event_name == 'schedule' || inputs.deep == true }}
+  # QuickCheck: pull requests and pushes use a fixed seed, so a result never
+  # changes on a re-run; the deep run uses random seeds and scales every
+  # property's case count. The tests read these (see docs/ci.md).
+  P101_QC_SEED: ${{ (github.event_name == 'schedule' || inputs.deep == true) && '' || '20261219' }}
+  P101_QC_SCALE: ${{ (github.event_name == 'schedule' || inputs.deep == true) && '5' || '1' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  detect:
+    name: Which parts exist
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.parts.outputs.rust }}
+      haskell: ${{ steps.parts.outputs.haskell }}
+      microhs: ${{ steps.parts.outputs.microhs }}
+      nodetests: ${{ steps.parts.outputs.nodetests }}
+      app: ${{ steps.parts.outputs.app }}
+      rust-key: ${{ steps.keys.outputs.rust }}
+      haskell-key: ${{ steps.keys.outputs.haskell }}
+      microhs-key: ${{ steps.keys.outputs.microhs }}
+      # true: this job's inputs equal those of a run that passed on main (pull requests only)
+      rust-passed: ${{ github.event_name == 'pull_request' && steps.rust-passed.outputs.cache-hit == 'true' }}
+      haskell-passed: ${{ github.event_name == 'pull_request' && steps.haskell-passed.outputs.cache-hit == 'true' }}
+      microhs-passed: ${{ github.event_name == 'pull_request' && steps.microhs-passed.outputs.cache-hit == 'true' }}
+      # true: a weekly run for a commit whose deep run already passed
+      deep-idle: ${{ github.event_name == 'schedule' && steps.deep-done.outputs.cache-hit == 'true' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: parts
+        run: ci/detect.sh
+      - id: keys
+        name: Input hashes of each job
+        # Everything a job reads: its part's files, the CI scripts and this workflow.
+        # Rust: every crate wherever it lives, plus Cargo, toolchain, clippy, rustfmt and deny config.
+        # Haskell: also spike/toolchain.env, which pins the parsec source the type-check builds against.
+        env:
+          RUST_HASH: ${{ hashFiles('**/Cargo.toml', 'Cargo.lock', '**/*.rs', 'crates/**', '.cargo/**', 'rust-toolchain', 'rust-toolchain.toml', 'clippy.toml', '.clippy.toml', 'rustfmt.toml', '.rustfmt.toml', 'deny.toml', 'ci/**', '.github/workflows/ci.yml') }}
+          HASKELL_HASH: ${{ hashFiles('**/*.hs', 'spike/toolchain.env', 'ci/**', '.github/workflows/ci.yml') }}
+          MICROHS_HASH: ${{ hashFiles('spike/**', 'ci/**', '.github/workflows/ci.yml') }}
+        run: |
+          {
+            echo "rust=passed-rust-v1-$RUST_HASH"
+            echo "haskell=passed-haskell-v1-$HASKELL_HASH"
+            echo "microhs=passed-microhs-v1-$MICROHS_HASH"
+          } | tee -a "$GITHUB_OUTPUT"
+      - id: rust-passed
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/passed
+          key: ${{ steps.keys.outputs.rust }}
+          lookup-only: true
+      - id: haskell-passed
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/passed
+          key: ${{ steps.keys.outputs.haskell }}
+          lookup-only: true
+      - id: microhs-passed
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/passed
+          key: ${{ steps.keys.outputs.microhs }}
+          lookup-only: true
+      - id: deep-done
+        if: github.event_name == 'schedule'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/passed
+          key: deep-passed-v1-${{ github.sha }}
+          lookup-only: true
+      - name: Summary
+        env:
+          REUSED: >-
+            ${{ steps.rust-passed.outputs.cache-hit == 'true' && 'Rust ' || '' }}${{ steps.haskell-passed.outputs.cache-hit == 'true' && 'Haskell ' || '' }}${{ steps.microhs-passed.outputs.cache-hit == 'true' && 'MicroHs' || '' }}
+        run: |
+          if [ -n "${REUSED// /}" ]; then
+            echo "Not run again, inputs identical to a passing run on main: $REUSED" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+  lint:
+    name: Lint (workflows, shell, JS, docs, repo hygiene)
+    needs: detect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: ci/js/package-lock.json
+      - id: setup
+        name: Install CI tools (pinned, checksums verified)
+        run: |
+          ci/install-tools.sh actionlint lychee
+          npm ci --prefix ci/js --no-audit --no-fund
+      - name: Repository hygiene (large or binary files, conflict markers, CRLF, file modes)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: ci/check-repo.sh
+      - name: actionlint (workflows, with shellcheck on their run steps)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: actionlint -color
+      - name: shellcheck (all shell scripts)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          mapfile -t scripts < <(git ls-files '*.sh')
+          shellcheck --version | head -2
+          shellcheck --external-sources --source-path=SCRIPTDIR "${scripts[@]}"
+      - name: ESLint
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        # Tracked files only, so build output (target/, dist/) is never linted.
+        run: |
+          mapfile -t js < <(git ls-files '*.js' '*.cjs' '*.mjs')
+          npx --prefix ci/js eslint --max-warnings 0 -c ci/js/eslint.config.mjs "${js[@]}"
+      - name: TypeScript check of the JavaScript (tsc --checkJs, strict)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: npx --prefix ci/js tsc -p ci/js/tsconfig.json
+      - name: Node unit tests (every tracked *.test.cjs and *.test.mjs)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && needs.detect.outputs.nodetests == 'true' }}
+        run: |
+          mapfile -t tests < <(git ls-files '*.test.cjs' '*.test.mjs')
+          node --test "${tests[@]}"
+      - name: markdownlint
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: npx --prefix ci/js markdownlint-cli2 --config ci/js/.markdownlint-cli2.jsonc
+      - name: Links in Markdown (relative links and #anchors; no network)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          mapfile -t docs < <(git ls-files '*.md')
+          lychee --offline --include-fragments --no-progress --root-dir "$PWD" "${docs[@]}"
+
+  rust:
+    name: Rust (fmt, clippy, docs, tests, cargo-deny, wasm32)
+    needs: detect
+    if: needs.detect.outputs.rust == 'true' && needs.detect.outputs.rust-passed != 'true' && needs.detect.outputs.deep-idle != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: -D warnings
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust ${{ env.RUST_TOOLCHAIN }}
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal \
+            --component rustfmt,clippy --target wasm32-unknown-unknown
+          rustup default "$RUST_TOOLCHAIN"
+          rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Only main writes the cache; pull requests read it.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - id: setup
+        name: Install cargo-deny (pinned, checksum verified)
+        run: ci/install-tools.sh cargo-deny
+      - name: Every Cargo.toml is in the root workspace
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: ci/check-workspace.sh
+      - name: rustfmt
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: cargo fmt --all -- --check
+      - name: clippy, all targets, warnings are errors
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: clippy, library code, extra bug-catching lints
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        # Truncating casts matter here: usize is 32 bits on wasm32.
+        run: >
+          cargo clippy --workspace --lib --bins --all-features --locked --
+          -D warnings
+          -D clippy::cast_possible_truncation -D clippy::cast_possible_wrap
+          -D clippy::cast_sign_loss -D clippy::cast_lossless
+          -D clippy::dbg_macro -D clippy::todo -D clippy::unimplemented
+          -D clippy::print_stdout -D clippy::print_stderr -D clippy::exit
+          -D clippy::mem_forget -D clippy::undocumented_unsafe_blocks
+      - name: rustdoc, warnings are errors
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: cargo doc --workspace --no-deps --all-features --locked
+      - name: cargo-deny (licences, banned server crates and features, sources)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: cargo deny --all-features --locked check bans licenses sources
+      - name: cargo-deny advisories (main and weekly only, so a PR can't fail on a new advisory)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && github.event_name != 'pull_request' }}
+        run: cargo deny --all-features --locked check advisories
+      - name: Tests (release, with debug assertions and overflow checks)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"
+          CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
+        # Debug assertions and overflow checks on, so this also covers a debug build.
+        # The property tests read P101_QC_SEED and P101_QC_SCALE (workflow env).
+        run: cargo test --workspace --all-features --release --locked
+      - name: Build for wasm32-unknown-unknown
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          source ci/budgets.env
+          if [ -x crates/parse-check/build-wasm.sh ]; then
+            crates/parse-check/build-wasm.sh
+            ci/check-size.sh target/wasm32-unknown-unknown/release/parse_check.wasm "$PARSE_CHECK_WASM_BROTLI_MAX"
+          else
+            cargo build --workspace --lib --release --locked --target wasm32-unknown-unknown
+          fi
+      - name: Remember that these inputs passed (main only)
+        if: success() && github.ref == 'refs/heads/main'
+        run: mkdir -p "$RUNNER_TEMP/passed" && date -u > "$RUNNER_TEMP/passed/at"
+      - if: success() && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/passed
+          key: ${{ needs.detect.outputs.rust-key }}
+
+  haskell:
+    name: Haskell (GHC -Wall -Werror, hlint)
+    needs: detect
+    if: needs.detect.outputs.haskell == 'true' && needs.detect.outputs.haskell-passed != 'true' && needs.detect.outputs.deep-idle != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: GHC 9.4.7, QuickCheck 2.14.3 and hlint 3.5 (Ubuntu 24.04 packages)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ghc libghc-quickcheck2-dev hlint
+          ci/use-ubuntu-ghc.sh
+          ghc --version && hlint --version
+      - name: parsec source pinned in spike/toolchain.env (the version MicroHs uses)
+        if: hashFiles('spike/toolchain.env') != ''
+        run: |
+          source spike/toolchain.env
+          pv=$(tr ' ' '\n' <<< "$HACKAGE_PKGS" | grep '^parsec-')
+          var="SHA256_$(tr '.-' '__' <<< "$pv")"
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/$pv.tar.gz" "https://hackage.haskell.org/package/$pv/$pv.tar.gz"
+          echo "${!var}  $RUNNER_TEMP/$pv.tar.gz" | sha256sum -c --quiet
+          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/$pv.tar.gz"
+          echo "PARSEC_SRC=$RUNNER_TEMP/$pv/src" >> "$GITHUB_ENV"
+      - name: Type-check with warnings as errors, and hlint
+        run: ci/haskell-check.sh
+      - name: Remember that these inputs passed (main only)
+        if: success() && github.ref == 'refs/heads/main'
+        run: mkdir -p "$RUNNER_TEMP/passed" && date -u > "$RUNNER_TEMP/passed/at"
+      - if: success() && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/passed
+          key: ${{ needs.detect.outputs.haskell-key }}
+
+  microhs:
+    name: MicroHs web build, size budget, native smoke, session and Chrome tests, QuickCheck vs GHC
+    needs: detect
+    if: needs.detect.outputs.microhs == 'true' && needs.detect.outputs.microhs-passed != 'true' && needs.detect.outputs.deep-idle != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # Outside the checkout, so the build never shows up as repository files.
+      # Absolute paths with no '..': actions/cache rejects those and saves nothing.
+      DEPS: /home/runner/p101/deps
+      BUILD: /home/runner/p101/build
+      CHROME_DIR: /home/runner/p101/chrome
+      # QuickCheck cases per grammar against GHC; the weekly run uses more.
+      QC_CASES: ${{ (github.event_name == 'schedule' || inputs.deep == true) && '300' || '40' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: GHC with QuickCheck, brotli, bc
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ghc libghc-quickcheck2-dev brotli bc
+          ci/use-ubuntu-ghc.sh
+      - name: Cache keys
+        id: keys
+        env:
+          # The native toolchain depends on the pins and the setup script; the web
+          # build also on the build script and the header it force-includes.
+          NATIVE_HASH: ${{ hashFiles('spike/toolchain.env', 'spike/scripts/setup-native.sh') }}
+          # build-web.sh puts spike/hs on mhs's search path, so it is part of the key.
+          WEB_HASH: ${{ hashFiles('spike/toolchain.env', 'spike/scripts/setup-native.sh', 'spike/scripts/build-web.sh', 'spike/web/emcc-compat.h', 'spike/hs/**') }}
+        run: |
+          source spike/toolchain.env
+          {
+            echo "chrome=$CHROME_FOR_TESTING_VERSION"
+            echo "native=mhs-native-v1-$NATIVE_HASH"
+            echo "web=mhs-web-v1-$WEB_HASH"
+          } >> "$GITHUB_OUTPUT"
+      # Two small caches (about 15 MB together) instead of the 1.6 GB emsdk:
+      # native mhs with the installed packages, and the finished web build.
+      # On a miss, both are rebuilt from the pins in about 3 to 4 minutes.
+      - name: Restore native MicroHs (~/.mcabal) and the Hackage sources
+        id: native
+        if: env.DEEP != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.mcabal
+            ${{ env.DEPS }}/hackage
+          key: ${{ steps.keys.outputs.native }}
+      - name: Restore the MicroHs web build
+        id: web
+        if: env.DEEP != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.BUILD }}/parsec
+          key: ${{ steps.keys.outputs.web }}
+      - name: Build the toolchain from the pins (MicroHs, Hackage packages, emsdk)
+        if: steps.native.outputs.cache-hit != 'true' || steps.web.outputs.cache-hit != 'true'
+        run: spike/scripts/setup-native.sh "$DEPS"
+      - name: Build MicroHs for the browser (parsec variant, 512 MB cap)
+        if: steps.web.outputs.cache-hit != 'true'
+        run: spike/scripts/build-web.sh "$DEPS" "$BUILD" parsec 512MB
+      - name: Save native MicroHs
+        if: github.ref == 'refs/heads/main' && steps.native.outputs.cache-hit != 'true' && env.DEEP != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.mcabal
+            ${{ env.DEPS }}/hackage
+          key: ${{ steps.keys.outputs.native }}
+      - name: Save the web build
+        if: github.ref == 'refs/heads/main' && steps.web.outputs.cache-hit != 'true' && env.DEEP != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.BUILD }}/parsec
+          key: ${{ steps.keys.outputs.web }}
+      # The zip is cached, and checked against its sha256 every run before unzipping.
+      - name: Restore Chrome for Testing
+        id: chrome
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.CHROME_DIR }}/chrome.zip
+          key: chrome-for-testing-zip-${{ steps.keys.outputs.chrome }}
+      - name: Download Chrome for Testing ${{ steps.keys.outputs.chrome }}
+        if: steps.chrome.outputs.cache-hit != 'true'
+        env:
+          CHROME_VERSION: ${{ steps.keys.outputs.chrome }}
+        run: |
+          mkdir -p "$CHROME_DIR"
+          curl -sSfL --retry 3 -o "$CHROME_DIR/chrome.zip" \
+            "https://storage.googleapis.com/chrome-for-testing-public/$CHROME_VERSION/linux64/chrome-linux64.zip"
+      - name: Check and unzip Chrome for Testing
+        # The sha256 is pinned next to the version in spike/toolchain.env.
+        run: |
+          source spike/toolchain.env
+          echo "$CHROME_FOR_TESTING_SHA256  $CHROME_DIR/chrome.zip" | sha256sum -c --quiet
+          unzip -q -o "$CHROME_DIR/chrome.zip" -d "$CHROME_DIR"
+      - name: Save Chrome for Testing
+        if: github.ref == 'refs/heads/main' && steps.chrome.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.CHROME_DIR }}/chrome.zip
+          key: chrome-for-testing-zip-${{ steps.keys.outputs.chrome }}
+      - id: setup
+        name: Playwright for the Chrome tests
+        run: |
+          sudo apt-get install -y -qq --no-install-recommends libnss3 libgbm1 libasound2t64 > /dev/null
+          npm ci --prefix spike/bench --no-audit --no-fund
+      - name: Size budget and static-only check of the web build
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          source ci/budgets.env
+          ci/check-size.sh "$BUILD/parsec/mhs-embed.wasm" "$MHS_WASM_BROTLI_MAX"
+          ci/check-size.sh "$BUILD/parsec/mhs-embed.js" "$MHS_JS_BROTLI_MAX"
+          ci/check-static-bundle.sh "$BUILD/parsec"
+          cp "$BUILD/parsec/sizes.txt" "$RUNNER_TEMP/sizes.txt"
+      - name: Native smoke test (mhs and GHC print the same JSON)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          PARSEC_SRC="$DEPS/hackage/parsec-3.1.18.0/src" spike/scripts/smoke-native.sh "$RUNNER_TEMP/smoke"
+      - name: Session tests of the web build in Node
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: node spike/web/session-test.cjs "$BUILD/parsec"
+      - name: "Headless Chrome: each grammar, big inputs, runaway programs"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          spike/scripts/serve-site.sh "$BUILD" "$RUNNER_TEMP/site" 8101 > "$RUNNER_TEMP/serve.log" 2>&1 &
+          # serve-site.sh first generates the big test inputs, then serves
+          up=false
+          for _ in $(seq 120); do
+            if curl -sf http://127.0.0.1:8101/bench/index.html > /dev/null; then up=true; break; fi
+            sleep 1
+          done
+          if [ "$up" != true ]; then cat "$RUNNER_TEMP/serve.log"; echo "::error::the spike site did not start"; exit 1; fi
+          chrome="$CHROME_DIR/chrome-linux64/chrome"
+          node spike/bench/bench.cjs http://127.0.0.1:8101 "$chrome" "$RUNNER_TEMP/bench.json" 32M 3 /build/parsec/ date,json,expr
+          node spike/bench/runaway.cjs http://127.0.0.1:8101 "$chrome" "$RUNNER_TEMP/runaway.json" 32M 5000 > /dev/null
+          node ci/check-browser.cjs "$RUNNER_TEMP/bench.json" "$RUNNER_TEMP/runaway.json" "$RUNNER_TEMP/smoke"
+      - name: QuickCheck, browser build against GHC (${{ env.QC_CASES }} cases per grammar)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        # The plain json and expr generators and the ints grammar are left out on
+        # purpose: they show the known MicroHs differences (Double rounding,
+        # 32-bit Int), issue #17. Add them back when that is fixed.
+        # The differential test reads P101_QC_SEED (fixed on pull requests).
+        run: |
+          PARSEC_SRC="$DEPS/hackage/parsec-3.1.18.0/src" \
+            spike/scripts/quickcheck.sh "$BUILD/parsec" "$QC_CASES" date json:json-exact expr:expr-exact
+      - name: Remember that these inputs passed (main only)
+        if: success() && github.ref == 'refs/heads/main'
+        run: mkdir -p "$RUNNER_TEMP/passed" && date -u > "$RUNNER_TEMP/passed/at"
+      - if: success() && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/passed
+          key: ${{ needs.detect.outputs.microhs-key }}
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: microhs-results
+          path: |
+            ${{ runner.temp }}/bench.json
+            ${{ runner.temp }}/runaway.json
+            ${{ runner.temp }}/sizes.txt
+          if-no-files-found: ignore
+          retention-days: 14
+
+  app:
+    name: App bundle (trunk build, static-only, size budget)
+    needs: detect
+    if: needs.detect.outputs.app == 'true' && needs.detect.outputs.deep-idle != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust ${{ env.RUST_TOOLCHAIN }} with wasm32
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$RUST_TOOLCHAIN"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          key: app
+      - name: Install trunk (pinned, checksum verified)
+        run: ci/install-tools.sh trunk
+      - name: trunk build --release, then check the bundle
+        run: |
+          source ci/budgets.env
+          mapfile -t trunks < <(git ls-files '**/Trunk.toml' 'Trunk.toml')
+          if [ "${#trunks[@]}" -ne 1 ]; then
+            echo "::error::expected exactly one Trunk.toml (one app, one deployment), found ${#trunks[@]}: ${trunks[*]}"
+            exit 1
+          fi
+          dir="$(dirname "${trunks[0]}")"
+          (cd "$dir" && trunk build --release --locked --dist "$RUNNER_TEMP/dist")
+          ci/check-static-bundle.sh "$RUNNER_TEMP/dist" "$APP_BUNDLE_BROTLI_MAX"
+
+  ci-ok:
+    name: ci-ok
+    # The one check to require on main: it fails if any job failed or was cancelled.
+    if: always()
+    needs: [detect, lint, rust, haskell, microhs, app]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: All jobs passed or were skipped
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          bad=$(echo "$RESULTS" | jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key] | join(", ")')
+          if [ -n "$bad" ]; then echo "::error::failed or cancelled: $bad"; exit 1; fi
+          mkdir -p "$RUNNER_TEMP/passed" && date -u > "$RUNNER_TEMP/passed/at"
+      - name: Remember that this commit's deep run passed
+        if: success() && github.ref == 'refs/heads/main' && env.DEEP == 'true' && needs.detect.outputs.deep-idle != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/passed
+          key: deep-passed-v1-${{ github.sha }}

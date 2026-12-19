@@ -1,0 +1,13 @@
+{
+  "name": "parsec101-ci-js",
+  "private": true,
+  "description": "Lint and type-check tools for the CI (eslint, tsc --checkJs, markdownlint). Not part of the app.",
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.8",
+    "eslint": "10.17.0",
+    "globals": "17.15.0",
+    "markdownlint-cli2": "0.25.0",
+    "typescript": "7.1.2"
+  }
+}
