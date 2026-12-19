@@ -306,9 +306,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      DEPS: ${{ github.workspace }}/../p101-deps
-      BUILD: ${{ github.workspace }}/../p101-build
-      CHROME_DIR: ${{ github.workspace }}/../chrome
+      # Outside the checkout, so the build never shows up as repository files.
+      # Absolute paths with no '..': actions/cache rejects those and saves nothing.
+      DEPS: /home/runner/p101/deps
+      BUILD: /home/runner/p101/build
+      CHROME_DIR: /home/runner/p101/chrome
       # QuickCheck cases per grammar against GHC; the weekly run uses more.
       QC_CASES: ${{ (github.event_name == 'schedule' || inputs.deep == true) && '300' || '40' }}
     steps:
