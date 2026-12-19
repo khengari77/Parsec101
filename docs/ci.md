@@ -2,6 +2,8 @@
 
 Every pull request runs `.github/workflows/ci.yml`. The one check to require on `main` is **ci-ok**: it fails when any other job failed or was cancelled. A job for a part of the repository that doesn't exist yet is skipped, and a skipped job counts as passed, so the same workflow gates `main` before and after the Phase 0 code lands.
 
+Inside a job, every check runs even when an earlier one failed, so one run lists all the failures instead of one per push.
+
 ## Jobs
 
 | Job | Runs when | Checks |

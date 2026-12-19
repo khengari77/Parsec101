@@ -71,32 +71,40 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: ci/js/package-lock.json
-      - name: Install CI tools (pinned, checksums verified)
+      - id: setup
+        name: Install CI tools (pinned, checksums verified)
         run: |
           ci/install-tools.sh actionlint lychee
           npm ci --prefix ci/js --no-audit --no-fund
       - name: Repository hygiene (large or binary files, conflict markers, CRLF, file modes)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: ci/check-repo.sh
       - name: actionlint (workflows, with shellcheck on their run steps)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: actionlint -color
       - name: shellcheck (all shell scripts)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
           mapfile -t scripts < <(git ls-files '*.sh')
           shellcheck --version | head -2
           shellcheck --external-sources --source-path=SCRIPTDIR "${scripts[@]}"
       - name: ESLint
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         # Tracked files only, so build output (target/, dist/) is never linted.
         run: |
           mapfile -t js < <(git ls-files '*.js' '*.cjs' '*.mjs')
           npx --prefix ci/js eslint --max-warnings 0 -c ci/js/eslint.config.mjs "${js[@]}"
       - name: TypeScript check of the JavaScript (tsc --checkJs, strict)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: npx --prefix ci/js tsc -p ci/js/tsconfig.json
       - name: Node unit tests (no wasm needed)
-        if: hashFiles('spike/web/test/**/*.test.cjs') != ''
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && hashFiles('spike/web/test/**/*.test.cjs') != '' }}
         run: node --test 'spike/web/test/**/*.test.cjs'
       - name: markdownlint
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: npx --prefix ci/js markdownlint-cli2 --config ci/js/.markdownlint-cli2.jsonc
       - name: Links in Markdown (relative links and #anchors; no network)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
           mapfile -t docs < <(git ls-files '*.md')
           lychee --offline --include-fragments --no-progress --root-dir "$PWD" "${docs[@]}"
@@ -124,15 +132,19 @@ jobs:
         with:
           # Only main writes the cache; pull requests read it.
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install cargo-deny (pinned, checksum verified)
+      - id: setup
+        name: Install cargo-deny (pinned, checksum verified)
         run: ci/install-tools.sh cargo-deny
       - name: rustfmt
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: cargo fmt --all -- --check
       - name: clippy, all targets, warnings are errors
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: clippy, library code, extra bug-catching lints
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         # Truncating casts matter here: usize is 32 bits on wasm32.
         run: >
           cargo clippy --workspace --lib --bins --all-features --locked --
@@ -143,12 +155,16 @@ jobs:
           -D clippy::print_stdout -D clippy::print_stderr -D clippy::exit
           -D clippy::mem_forget -D clippy::undocumented_unsafe_blocks
       - name: rustdoc, warnings are errors
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: cargo doc --workspace --no-deps --all-features --locked
       - name: cargo-deny (advisories, licences, banned server crates, sources)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: cargo deny --all-features --locked check
       - name: Tests (debug)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: cargo test --workspace --all-features --locked
       - name: Tests (release, with debug assertions and overflow checks)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         env:
           CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"
           CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
@@ -157,6 +173,7 @@ jobs:
           if [ "$DEEP" = true ]; then export QUICKCHECK_TESTS=20000; fi
           cargo test --workspace --all-features --release --locked
       - name: Build for wasm32-unknown-unknown
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
           source ci/budgets.env
           if [ -x crates/parse-check/build-wasm.sh ]; then
@@ -257,17 +274,6 @@ jobs:
         with:
           path: ${{ env.BUILD }}/parsec
           key: ${{ steps.keys.outputs.web }}
-      - name: Size budget and static-only check of the web build
-        run: |
-          source ci/budgets.env
-          ci/check-size.sh "$BUILD/parsec/mhs-embed.wasm" "$MHS_WASM_BROTLI_MAX"
-          ci/check-size.sh "$BUILD/parsec/mhs-embed.js" "$MHS_JS_BROTLI_MAX"
-          ci/check-static-bundle.sh "$BUILD/parsec"
-      - name: Native smoke test (mhs and GHC print the same JSON)
-        run: |
-          PARSEC_SRC="$DEPS/hackage/parsec-3.1.18.0/src" spike/scripts/smoke-native.sh "$RUNNER_TEMP/smoke"
-      - name: Session tests of the web build in Node
-        run: node spike/web/session-test.cjs "$BUILD/parsec"
       - name: Restore Chrome for Testing
         id: chrome
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -292,10 +298,28 @@ jobs:
         with:
           path: ${{ env.CHROME_DIR }}
           key: chrome-for-testing-${{ steps.keys.outputs.chrome }}
-      - name: "Headless Chrome: each grammar, big inputs, runaway programs"
+      - id: setup
+        name: Playwright for the Chrome tests
         run: |
           sudo apt-get install -y -qq --no-install-recommends libnss3 libgbm1 libasound2t64 > /dev/null
           npm install --prefix spike/bench --no-audit --no-fund --no-save
+      - name: Size budget and static-only check of the web build
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          source ci/budgets.env
+          ci/check-size.sh "$BUILD/parsec/mhs-embed.wasm" "$MHS_WASM_BROTLI_MAX"
+          ci/check-size.sh "$BUILD/parsec/mhs-embed.js" "$MHS_JS_BROTLI_MAX"
+          ci/check-static-bundle.sh "$BUILD/parsec"
+      - name: Native smoke test (mhs and GHC print the same JSON)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          PARSEC_SRC="$DEPS/hackage/parsec-3.1.18.0/src" spike/scripts/smoke-native.sh "$RUNNER_TEMP/smoke"
+      - name: Session tests of the web build in Node
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: node spike/web/session-test.cjs "$BUILD/parsec"
+      - name: "Headless Chrome: each grammar, big inputs, runaway programs"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
           spike/scripts/serve-site.sh "$BUILD" "$RUNNER_TEMP/site" 8101 > "$RUNNER_TEMP/serve.log" 2>&1 &
           for _ in $(seq 50); do curl -sf http://127.0.0.1:8101/bench/index.html > /dev/null && break; sleep 0.2; done
           chrome="$CHROME_DIR/chrome-linux64/chrome"
@@ -303,6 +327,7 @@ jobs:
           node spike/bench/runaway.cjs http://127.0.0.1:8101 "$chrome" "$RUNNER_TEMP/runaway.json" 32M 5000 > /dev/null
           node ci/check-browser.cjs "$RUNNER_TEMP/bench.json" "$RUNNER_TEMP/runaway.json" "$RUNNER_TEMP/smoke"
       - name: QuickCheck, browser build against GHC (${{ env.QC_CASES }} cases per grammar)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         # The plain json and expr generators and the ints grammar are left out on
         # purpose: they show the known MicroHs differences (Double rounding,
         # 32-bit Int), issue #17. Add them back when that is fixed.
