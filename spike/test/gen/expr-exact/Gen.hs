@@ -1,4 +1,4 @@
--- As test/gen/expr, but float literals have at most two fraction digits and
+-- As test/gen/expr, but float literals have exactly one fraction digit and
 -- no exponent, which MicroHs b71de37 computes to the same Double as GHC.
 -- This lets the rest of the grammar be checked past the known Double
 -- difference (docs/phase0-results.md).
@@ -14,7 +14,8 @@ genValid = do
   k <- choose (0, 4)
   ss <- vectorOf k (sized (\n -> stmt (min n 4)))
   w <- ws
-  trailing <- elements ["", ";"]
+  -- A trailing ';' only after at least one statement: ";" alone doesn't parse.
+  trailing <- if k > 0 then elements ["", ";"] else return ""
   return (w ++ intercalate (";" ++ w) ss ++ trailing ++ w)
 
 stmt :: Int -> Gen String
@@ -80,7 +81,7 @@ str = do
 ws :: Gen String
 ws = do
   k <- choose (0, 2)
-  parts <- vectorOf k (frequency [(6, elements [" ", "\n", "\t"]), (1, return "-- note\n"), (1, return "{- a {- nested -} block -}")])
+  parts <- vectorOf k (frequency [(6, elements [" ", "\n", "\t"]), (1, return " -- note\n"), (1, return "{- a {- nested -} block -}")])
   return (concat parts)
 
 listOf', listOf1' :: Gen a -> Gen [a]

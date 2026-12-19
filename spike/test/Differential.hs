@@ -6,8 +6,10 @@
 -- that the same Harness and grammar print when compiled with GHC.
 --
 -- Each case also edits the user module (a random trailing comment, so the
--- runtime recompiles it), and some cases break the module first, to check
--- that the runtime reports a compile error and then recovers.
+-- runtime recompiles it), keeps it unchanged (so the runtime skips the
+-- re-import, the path test-string edits take), or breaks it first, to check
+-- that the runtime reports a compile error and then recovers. Values are
+-- compared whole: the oracle turns off the harness's 200-character cut.
 --
 -- Built once per grammar: ghc -i<grammar> -ihs -itest/gen/<grammar> test/Differential.hs
 -- Usage: differential BUILD_DIR GRAMMAR_DIR CASES
@@ -24,9 +26,11 @@ import Test.QuickCheck
 import Test.QuickCheck.Monadic
 
 import Gen (genValid, alphabet)
-import Harness (render, jstr)
+import Harness (renderWith, jstr)
+import Text.Parsec (parse)
+import UserParser (parser)
 
-data Edit = Comment String | Break String
+data Edit = Comment String | Same | Break String
   deriving Show
 
 data Case = Case Edit [String]
@@ -52,13 +56,20 @@ genInput = frequency [(3, genValid), (3, genValid >>= mutate), (1, listOf (eleme
 
 genEdit :: Gen Edit
 genEdit = frequency
-  [ (9, Comment <$> listOf (elements (['a' .. 'z'] ++ " \x0628")))
+  [ (7, Comment <$> listOf (elements (['a' .. 'z'] ++ " \x0628")))
+  , (2, return Same)
   , (1, Break <$> elements ["\nbroken = (\n", "\nimport Nowhere.At.All\n", "\nx :: Int\nx = \"not an int\"\n"]) ]
 
 instance Arbitrary Case where
   arbitrary = Case <$> genEdit <*> (choose (1, 5) >>= \n -> vectorOf n genInput)
-  shrink (Case e xs) = [ Case e ys | ys <- shrinkList shrinkInput xs, not (null ys) ]
-    where shrinkInput s = [ take i s ++ drop (i + 1) s | i <- [0 .. length s - 1] ] ++ [take (length s `div` 2) s | length s > 1]
+  shrink (Case e xs) =
+    [ Case e' xs | e' <- shrinkEdit e ] ++
+    [ Case e ys | ys <- shrinkList shrinkInput xs, not (null ys) ]
+    where
+      shrinkEdit (Break _) = [Comment ""]
+      shrinkEdit (Comment c) | not (null c) = [Comment ""]
+      shrinkEdit _ = []
+      shrinkInput s = [ take i s ++ drop (i + 1) s | i <- [0 .. length s - 1] ] ++ [take (length s `div` 2) s | length s > 1]
 
 -- The oracle process. If the browser build crashes (the Node process dies),
 -- the case fails with phase "crash" and the next request starts a new oracle,
@@ -110,8 +121,9 @@ ask oracle suffix inputs = do
   where commaSep [] = ""
         commaSep xs = foldr1 (\a b -> a ++ "," ++ b) xs
 
-prop_sameAsGhc :: Oracle -> IORef Int -> Case -> Property
-prop_sameAsGhc oracle counter (Case edit inputs) = monadicIO $ do
+-- The suffix of the last module that compiled, for the Same edit.
+prop_sameAsGhc :: Oracle -> IORef Int -> IORef (Maybe String) -> Case -> Property
+prop_sameAsGhc oracle counter lastGood (Case edit inputs) = monadicIO $ do
   n <- run (atomicModifyIORef' counter (\k -> (k + 1, k)))
   -- A broken module must give a compile error, and the next request must recover.
   case edit of
@@ -119,15 +131,22 @@ prop_sameAsGhc oracle counter (Case edit inputs) = monadicIO $ do
       (phase, _) <- run (ask oracle b inputs)
       monitor (counterexample ("broken module gave phase " ++ phase))
       assert (phase == "compile")
-    Comment _ -> return ()
+    _ -> return ()
+  prev <- run (readIORef lastGood)
   let suffix = case edit of
         Comment c -> "\n-- edit " ++ show n ++ " " ++ c ++ "\n"
+        Same -> maybe "\n-- same\n" id prev
         Break _ -> "\n-- recovered " ++ show n ++ "\n"
   (phase, json) <- run (ask oracle suffix inputs)
-  let expected = render inputs
+  run (writeIORef lastGood (if phase == "run" then Just suffix else Nothing))
+  let expected = renderWith Nothing inputs
+      oks = [ either (const False) (const True) (parse parser "" i) | i <- inputs ]
   monitor (counterexample ("phase: " ++ phase ++ "\nbrowser build: " ++ json ++ "\nGHC:           " ++ expected))
   monitor (classify (any (elem '\x0628') inputs || any (elem '\x1F600') inputs) "non-ASCII input")
   monitor (classify (case edit of Break _ -> True; _ -> False) "broken module first")
+  monitor (classify (case edit of Same -> True; _ -> False) "module unchanged (no re-import)")
+  monitor (tabulate "inputs" [ if ok then "parse ok" else "parse fails" | ok <- oks ])
+  monitor (cover 20 (or oks) "some input parses")
   assert (phase == "run" && json == expected)
 
 main :: IO ()
@@ -136,7 +155,13 @@ main = do
   hSetEncoding stdout utf8
   oracle <- newOracle build gdir
   counter <- newIORef 0
+  lastGood <- newIORef Nothing
   r <- quickCheckWithResult stdArgs { maxSuccess = read cases, maxShrinks = 50 }
-         (prop_sameAsGhc oracle counter)
+         (prop_sameAsGhc oracle counter lastGood)
   stopOracle oracle
-  unless (isSuccess r) exitFailure
+  unless (isSuccess r) $ do
+    case r of
+      Failure { usedSeed = seed, usedSize = size } ->
+        putStrLn ("Replay with: replay = Just (" ++ show seed ++ ", " ++ show size ++ ")")
+      _ -> return ()
+    exitFailure

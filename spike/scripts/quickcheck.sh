@@ -6,8 +6,10 @@ set -euo pipefail
 # (e.g. the unpacked parsec-3.1.18.0/src), to match the version MicroHs uses.
 if [ -n "${PARSEC_SRC:-}" ]; then ghc_parsec="-XCPP -hide-package parsec -i$PARSEC_SRC"; else ghc_parsec="-package parsec"; fi
 here="$(cd "$(dirname "$0")/.." && pwd)"
-build="$(cd "${1:?build dir, e.g. build/parsec}" && pwd)"; cases="${2:-100}"; shift 2 || true
-grammars=("${@:-date json expr}"); [ $# -eq 0 ] && grammars=(date json expr)
+build="$(cd "${1:?build dir, e.g. build/parsec}" && pwd)"; shift
+cases=100
+if [ $# -gt 0 ]; then cases="$1"; shift; fi
+if [ $# -gt 0 ]; then grammars=("$@"); else grammars=(date json expr); fi
 export LANG=C.UTF-8
 cd "$here"
 status=0
