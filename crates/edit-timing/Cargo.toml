@@ -3,6 +3,7 @@ name = "edit-timing"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 description = "Decides when an edit in the playground starts a run; pure, no I/O, time is passed in"
 
 [dependencies]
