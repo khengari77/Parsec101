@@ -93,7 +93,7 @@
   --p101-span-selected-ring: light-dark(#1f1a26, #ffffff);
   --p101-span-hover-ring: var(--p101-accent);
   /* While a span is selected, the fills of spans outside it keep only this share of their colour. */
-  --p101-span-dim-mix: 35%;
+  --p101-span-dim-mix: 40%;
   /* The parse-error position in a test string: caret and the wavy underline after it. */
   --p101-error-mark: var(--p101-fail-line);
 

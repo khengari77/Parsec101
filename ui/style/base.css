@@ -65,6 +65,10 @@ textarea {
   color: inherit;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 :focus-visible {
   outline: var(--p101-focus-width) solid var(--p101-focus-ring);
   outline-offset: 1px;
@@ -227,6 +231,7 @@ textarea {
   background: var(--p101-surface-2);
   font-family: var(--p101-font-mono);
   font-size: var(--p101-text-sm);
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -247,6 +252,13 @@ textarea {
   display: flex;
   align-items: center;
   gap: var(--p101-space-2);
+  white-space: nowrap;
+}
+
+@media (max-width: 1279px) {
+  .p101-header .p101-hint {
+    display: none;
+  }
 }
 
 /* ======================================================================== rails */
@@ -861,6 +873,11 @@ textarea {
   background: var(--p101-surface);
 }
 
+/* The main test string editor keeps room for three lines. */
+.p101-teststring--editor {
+  min-height: calc(var(--p101-text-lg) * var(--p101-leading-code) * 3 + 2 * var(--p101-space-4));
+}
+
 .p101-teststring-layer,
 .p101-teststring-input {
   grid-area: 1 / 1;
@@ -1020,6 +1037,10 @@ textarea {
   font-size: var(--p101-text-md);
 }
 
+.p101-tree [aria-expanded="false"] > ul {
+  display: none;
+}
+
 .p101-tree-row {
   --p101-tree-level: 0;
   display: flex;
@@ -1077,6 +1098,56 @@ textarea {
   text-overflow: ellipsis;
   white-space: pre;
   unicode-bidi: isolate;
+}
+
+/* Path from the root to the selected span, under the test string: value › object › array  14–33 */
+.p101-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--p101-space-1);
+  padding: var(--p101-space-2) var(--p101-space-4);
+  border-top: var(--p101-hairline);
+  background: var(--p101-surface-2);
+  font-family: var(--p101-font-mono);
+  font-size: var(--p101-text-sm);
+}
+
+.p101-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--p101-space-1);
+  padding: var(--p101-space-0) var(--p101-space-2);
+  border: 0;
+  border-radius: var(--p101-radius-sm);
+  background: transparent;
+  color: var(--p101-text-muted);
+  cursor: pointer;
+}
+
+.p101-crumb:hover {
+  background: var(--p101-surface-3);
+  color: var(--p101-text);
+}
+
+.p101-crumb[aria-current="true"] {
+  color: var(--p101-text);
+  font-weight: var(--p101-weight-bold);
+}
+
+.p101-crumb-sep {
+  color: var(--p101-text-faint);
+}
+
+.p101-crumbs-range {
+  margin-inline-start: auto;
+  color: var(--p101-text-faint);
+}
+
+/* A source token linked to the selected span (its <?> label): drawn as a span of the same depth. */
+.p101-span.is-linked {
+  outline: 2px solid var(--p101-span-border);
+  outline-offset: 0;
 }
 
 /* The parsed value (show output), wrapped and selectable. */

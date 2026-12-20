@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parsec101 · layout prototype</title>
+<link rel="stylesheet" href="../style/theme.css">
+<link rel="stylesheet" href="../style/base.css">
+<link rel="icon" href="logo.svg">
+<script>
+  // Apply a saved theme before first paint. No saved choice: follow the OS.
+  (function () {
+    var q = new URLSearchParams(location.search).get("theme");
+    var t = q || localStorage.getItem("p101-theme");
+    if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+    // ?view=sheet shows only the component sheet (for screenshots).
+    if (new URLSearchParams(location.search).get("view") === "sheet") document.documentElement.dataset.view = "sheet";
+  })();
+</script>
+<style>
+  /* Prototype-only: the component sheet under the app. Tokens only. */
+  [data-view="sheet"] #app { display: none; }
+  .sheet { max-width: 1180px; margin: 0 auto; padding: var(--p101-space-7) var(--p101-space-5); }
+  .sheet h2 { font-size: var(--p101-text-xl); margin: var(--p101-space-7) 0 var(--p101-space-3); }
+  .sheet h3 { font-size: var(--p101-text-md); color: var(--p101-text-muted); margin: var(--p101-space-5) 0 var(--p101-space-2); }
+  .sheet p { color: var(--p101-text-muted); max-width: 70ch; line-height: 1.5; }
+  .sheet-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: var(--p101-space-5); }
+  .sheet-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--p101-space-3); }
+  .sheet-swatches { display: grid; grid-template-columns: repeat(8, 1fr); gap: var(--p101-space-2); }
+  .sheet-swatch { padding: var(--p101-space-3); border-radius: var(--p101-radius-md); background: var(--p101-span-bg); box-shadow: inset 0 -3px 0 var(--p101-span-border); font-family: var(--p101-font-mono); font-size: var(--p101-text-sm); }
+  .sheet-bar { grid-area: auto; position: static; border: var(--p101-hairline); border-radius: var(--p101-radius-md); height: var(--p101-statusbar-height); }
+  .demo-tooltip { position: static; display: inline-grid; }
+  .rail-foot { display: flex; gap: var(--p101-space-4); padding: var(--p101-space-4); font-size: var(--p101-text-sm); }
+</style>
+</head>
+<body>
+
+<!-- Icon sprite: our own simple strokes, 16px grid. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-match" viewBox="0 0 16 16"><path d="M2 12.5h12M3.5 9.5h4M9 9.5h3.5M3.5 4.5h9"/></symbol>
+  <symbol id="i-debug" viewBox="0 0 16 16"><path d="M3 3.5l3 4.5-3 4.5M8 12.5h5"/></symbol>
+  <symbol id="i-tests" viewBox="0 0 16 16"><path d="M2.5 4.5l1.5 1.5 2.5-3M2.5 11l1.5 1.5 2.5-3M8.5 4.5h5M8.5 11h5"/></symbol>
+  <symbol id="i-share" viewBox="0 0 16 16"><path d="M6.5 9.5l3-3M5 7l-1.5 1.5a2.5 2.5 0 003.5 3.5L8.5 10.5M11 9l1.5-1.5A2.5 2.5 0 009 4L7.5 5.5"/></symbol>
+  <symbol id="i-export" viewBox="0 0 16 16"><path d="M8 2.5v7.5M5 7l3 3 3-3M3 12.5h10"/></symbol>
+  <symbol id="i-theme" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5"/><path d="M8 3a5 5 0 000 10z" fill="currentColor"/></symbol>
+  <symbol id="i-rail" viewBox="0 0 16 16"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M10 3v10"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4"/><path d="M10 10l3 3"/></symbol>
+  <symbol id="i-lambda" viewBox="0 0 16 16"><path d="M4 2.5h1.5L12 13.5M8 7.5L4 13.5"/></symbol>
+</svg>
+
+<div class="p101-app" id="app">
+
+  <!-- ============================================================ header -->
+  <header class="p101-header">
+    <a class="p101-brand" href="#" aria-label="Parsec101 home">
+      <svg class="p101-brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="8" fill="var(--p101-accent)"/>
+        <path d="M9 6.5H11.6L23 23.5M16.6 14.4L9.4 23.5" fill="none" stroke="var(--p101-text-on-accent)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M8 27.2H24" stroke="var(--p101-span-1-border)" stroke-width="2.4" stroke-linecap="round"/>
+      </svg>
+      <span>Parsec<span class="p101-brand-num">101</span></span>
+    </a>
+    <button class="p101-engine" title="Choose the parser library and stream type">
+      <span class="p101-engine-label">engine</span>
+      parsec-traced 3.1.18.0 · String
+      <span aria-hidden="true">▾</span>
+    </button>
+    <span class="p101-header-spacer"></span>
+    <div class="p101-header-actions">
+      <span class="p101-hint">runs as you type · <kbd class="p101-kbd">Ctrl</kbd> <kbd class="p101-kbd">S</kbd> saves</span>
+      <button class="p101-btn p101-btn--primary"><svg class="p101-icon"><use href="#i-share"/></svg>Share</button>
+      <button class="p101-btn"><svg class="p101-icon"><use href="#i-export"/></svg>Export ▾</button>
+      <button class="p101-btn p101-btn--icon p101-btn--ghost" id="theme-toggle" title="Switch theme"><svg class="p101-icon"><use href="#i-theme"/></svg><span class="p101-sr-only">Switch theme</span></button>
+      <button class="p101-btn p101-btn--icon p101-btn--ghost" id="rail-toggle" title="Show or hide the right rail" aria-pressed="true"><svg class="p101-icon"><use href="#i-rail"/></svg><span class="p101-sr-only">Toggle right rail</span></button>
+    </div>
+  </header>
+
+  <!-- ========================================================= left rail -->
+  <nav class="p101-left-rail" aria-label="Tools">
+    <section class="p101-rail-section">
+      <button class="p101-rail-header" aria-expanded="true"><span class="p101-rail-label">Mode</span></button>
+      <div class="p101-rail-body">
+        <div class="p101-segmented p101-segmented--vertical" role="group" aria-label="Mode">
+          <button class="p101-segment" aria-pressed="true"><svg class="p101-icon"><use href="#i-match"/></svg><span class="p101-rail-label">Match</span></button>
+          <button class="p101-segment" aria-pressed="false"><svg class="p101-icon"><use href="#i-debug"/></svg><span class="p101-rail-label">Debugger</span></button>
+          <button class="p101-segment" aria-pressed="false"><svg class="p101-icon"><use href="#i-tests"/></svg><span class="p101-rail-label">Unit tests</span></button>
+        </div>
+      </div>
+    </section>
+
+    <section class="p101-rail-section">
+      <button class="p101-rail-header" aria-expanded="true"><span class="p101-rail-label">Examples</span><span class="p101-rail-header-meta p101-rail-label">7</span></button>
+      <div class="p101-rail-body">
+        <ul class="p101-list">
+          <li><a class="p101-list-item" href="#" aria-current="true"><svg class="p101-icon"><use href="#i-lambda"/></svg><span class="p101-rail-label">JSON value</span><span class="p101-list-item-meta p101-rail-label">json</span></a></li>
+          <li><a class="p101-list-item" href="#"><svg class="p101-icon"><use href="#i-lambda"/></svg><span class="p101-rail-label">Arithmetic</span><span class="p101-list-item-meta p101-rail-label">expr</span></a></li>
+          <li><a class="p101-list-item" href="#"><svg class="p101-icon"><use href="#i-lambda"/></svg><span class="p101-rail-label">ISO date</span><span class="p101-list-item-meta p101-rail-label">date</span></a></li>
+          <li><a class="p101-list-item" href="#"><svg class="p101-icon"><use href="#i-lambda"/></svg><span class="p101-rail-label">Integer list</span><span class="p101-list-item-meta p101-rail-label">ints</span></a></li>
+          <li><a class="p101-list-item" href="#"><svg class="p101-icon"><use href="#i-lambda"/></svg><span class="p101-rail-label">Choice and try</span><span class="p101-list-item-meta p101-rail-label">choice</span></a></li>
+          <li><a class="p101-list-item" href="#"><svg class="p101-icon"><use href="#i-lambda"/></svg><span class="p101-rail-label">Arabic and emoji</span><span class="p101-list-item-meta p101-rail-label">unicode</span></a></li>
+          <li><a class="p101-list-item" href="#"><svg class="p101-icon"><use href="#i-lambda"/></svg><span class="p101-rail-label">A capped trace</span><span class="p101-list-item-meta p101-rail-label">capped</span></a></li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="p101-rail-section">
+      <button class="p101-rail-header" aria-expanded="true"><span class="p101-rail-label">Settings</span></button>
+      <div class="p101-rail-body p101-rail-label">
+        <label class="p101-field">
+          <span class="p101-label">Entry point</span>
+          <input class="p101-input p101-input--mono" value="parser" spellcheck="false">
+          <span class="p101-hint">the top-level name to run</span>
+        </label>
+        <label class="p101-field">
+          <span class="p101-label">Trace detail</span>
+          <select class="p101-select">
+            <option>Labels</option>
+            <option>Labels and tokens</option>
+          </select>
+        </label>
+        <label class="p101-field">
+          <span class="p101-label">Event cap</span>
+          <input class="p101-input p101-input--mono" value="2000" inputmode="numeric">
+          <span class="p101-hint">events kept per test string</span>
+        </label>
+        <label class="p101-field">
+          <span class="p101-label">Quiet labels</span>
+          <input class="p101-input p101-input--mono" value="white space, space" spellcheck="false">
+          <span class="p101-hint">hidden in highlights; children still show</span>
+        </label>
+      </div>
+    </section>
+    <div class="rail-foot p101-rail-label"><a href="#">Docs</a><a href="#">Shortcuts</a><a href="#">About</a></div>
+  </nav>
+
+  <!-- ============================================================== main -->
+  <main class="p101-main">
+    <section class="p101-panel" aria-label="Grammar" style="flex: 1 1 55%">
+      <header class="p101-panel-header">
+        <h2 class="p101-panel-title">Grammar</h2>
+        <span class="p101-sig"><span class="p101-sig-name">parser</span> <span class="p101-sig-op">::</span> <span class="p101-sig-type">P JSON</span></span>
+        <div class="p101-panel-meta">
+          <span>UserParser.hs</span>
+          <span class="p101-badge" data-status="ok">compiled · 0.9 s</span>
+        </div>
+      </header>
+      <div class="p101-panel-body">
+        <div class="p101-editor">
+          <div class="p101-gutter" aria-hidden="true"><!-- gen:source-gutter --><span class="p101-gutter-line">1</span><span class="p101-gutter-line">2</span><span class="p101-gutter-line">3</span><span class="p101-gutter-line">4</span><span class="p101-gutter-line">5</span><span class="p101-gutter-line">6</span><span class="p101-gutter-line">7</span><span class="p101-gutter-line">8</span><span class="p101-gutter-line">9</span><span class="p101-gutter-line">10</span><span class="p101-gutter-line">11</span><span class="p101-gutter-line">12</span><span class="p101-gutter-line">13</span><span class="p101-gutter-line">14</span><span class="p101-gutter-line">15</span><span class="p101-gutter-line">16</span><span class="p101-gutter-line">17</span><span class="p101-gutter-line">18</span><span class="p101-gutter-line">19</span><span class="p101-gutter-line">20</span><span class="p101-gutter-line">21</span><span class="p101-gutter-line">22</span><span class="p101-gutter-line">23</span><span class="p101-gutter-line">24</span><span class="p101-gutter-line">25</span><span class="p101-gutter-line">26</span><span class="p101-gutter-line">27</span><span class="p101-gutter-line">28</span><span class="p101-gutter-line">29</span><span class="p101-gutter-line">30</span><span class="p101-gutter-line">31</span><span class="p101-gutter-line">32</span><span class="p101-gutter-line">33</span><span class="p101-gutter-line">34</span><span class="p101-gutter-line">35</span><span class="p101-gutter-line">36</span><span class="p101-gutter-line">37</span><span class="p101-gutter-line">38</span><span class="p101-gutter-line">39</span><span class="p101-gutter-line">40</span><span class="p101-gutter-line">41</span><span class="p101-gutter-line">42</span><span class="p101-gutter-line">43</span><span class="p101-gutter-line">44</span><span class="p101-gutter-line">45</span><span class="p101-gutter-line">46</span><span class="p101-gutter-line">47</span><span class="p101-gutter-line">48</span><span class="p101-gutter-line">49</span><span class="p101-gutter-line">50</span><span class="p101-gutter-line">51</span><span class="p101-gutter-line">52</span><span class="p101-gutter-line">53</span><span class="p101-gutter-line">54</span><span class="p101-gutter-line">55</span><span class="p101-gutter-line">56</span><span class="p101-gutter-line">57</span><span class="p101-gutter-line">58</span><span class="p101-gutter-line">59</span><span class="p101-gutter-line">60</span><span class="p101-gutter-line">61</span><span class="p101-gutter-line">62</span><span class="p101-gutter-line">63</span><span class="p101-gutter-line">64</span><span class="p101-gutter-line">65</span><span class="p101-gutter-line">66</span><span class="p101-gutter-line">67</span><span class="p101-gutter-line">68</span><span class="p101-gutter-line">69</span><span class="p101-gutter-line">70</span><span class="p101-gutter-line">71</span><!-- /gen:source-gutter --></div>
+          <pre class="p101-code"><code><!-- gen:source-code --><span class="p101-code-line"><span class="p101-tok-kw">module</span> <span class="p101-tok-ty">UserParser</span> (parser) <span class="p101-tok-kw">where</span></span><span class="p101-code-line"></span><span class="p101-code-line"><span class="p101-tok-kw">import</span> <span class="p101-tok-ty">Text</span><span class="p101-tok-op">.</span><span class="p101-tok-ty">Parsec</span></span><span class="p101-code-line"><span class="p101-tok-kw">import</span> <span class="p101-tok-ty">Data</span><span class="p101-tok-op">.</span><span class="p101-tok-ty">Char</span> (chr, digitToInt)</span><span class="p101-code-line"><span class="p101-tok-kw">import</span> <span class="p101-tok-ty">Data</span><span class="p101-tok-op">.</span><span class="p101-tok-ty">List</span> (foldl&#x27;)</span><span class="p101-code-line"></span><span class="p101-code-line"><span class="p101-tok-kw">data</span> <span class="p101-tok-ty">JSON</span></span><span class="p101-code-line">  <span class="p101-tok-op">=</span> <span class="p101-tok-ty">JNull</span></span><span class="p101-code-line">  <span class="p101-tok-op">|</span> <span class="p101-tok-ty">JBool</span> <span class="p101-tok-ty">Bool</span></span><span class="p101-code-line">  <span class="p101-tok-op">|</span> <span class="p101-tok-ty">JNumber</span> <span class="p101-tok-ty">Double</span></span><span class="p101-code-line">  <span class="p101-tok-op">|</span> <span class="p101-tok-ty">JString</span> <span class="p101-tok-ty">String</span></span><span class="p101-code-line">  <span class="p101-tok-op">|</span> <span class="p101-tok-ty">JArray</span> [<span class="p101-tok-ty">JSON</span>]</span><span class="p101-code-line">  <span class="p101-tok-op">|</span> <span class="p101-tok-ty">JObject</span> [(<span class="p101-tok-ty">String</span>, <span class="p101-tok-ty">JSON</span>)]</span><span class="p101-code-line">  <span class="p101-tok-kw">deriving</span> <span class="p101-tok-ty">Show</span></span><span class="p101-code-line"></span><span class="p101-code-line"><span class="p101-tok-kw">type</span> <span class="p101-tok-ty">P</span> <span class="p101-tok-op">=</span> <span class="p101-tok-ty">Parsec</span> <span class="p101-tok-ty">String</span> ()</span><span class="p101-code-line"></span><span class="p101-code-line"><span class="p101-tok-def">lexeme</span> <span class="p101-tok-op">::</span> <span class="p101-tok-ty">P</span> a <span class="p101-tok-op">-&gt;</span> <span class="p101-tok-ty">P</span> a</span><span class="p101-code-line"><span class="p101-tok-def">lexeme</span> p <span class="p101-tok-op">=</span> p <span class="p101-tok-op">&lt;*</span> spaces</span><span class="p101-code-line"></span><span class="p101-code-line"><span class="p101-tok-def">symbol</span> <span class="p101-tok-op">::</span> <span class="p101-tok-ty">Char</span> <span class="p101-tok-op">-&gt;</span> <span class="p101-tok-ty">P</span> <span class="p101-tok-ty">Char</span></span><span class="p101-code-line"><span class="p101-tok-def">symbol</span> c <span class="p101-tok-op">=</span> lexeme (char c)</span><span class="p101-code-line"></span><span class="p101-code-line"><span class="p101-tok-def">keyword</span> <span class="p101-tok-op">::</span> <span class="p101-tok-ty">String</span> <span class="p101-tok-op">-&gt;</span> <span class="p101-tok-ty">P</span> <span class="p101-tok-ty">String</span></span><span class="p101-code-line"><span class="p101-tok-def">keyword</span> s <span class="p101-tok-op">=</span> lexeme (try (string s))</span><span class="p101-code-line"></span><span class="p101-code-line"><span class="p101-tok-def">value</span> <span class="p101-tok-op">::</span> <span class="p101-tok-ty">P</span> <span class="p101-tok-ty">JSON</span></span><span class="p101-code-line"><span class="p101-tok-def">value</span> <span class="p101-tok-op">=</span> choice</span><span class="p101-code-line">  [ <span class="p101-tok-ty">JNull</span> <span class="p101-tok-op">&lt;$</span> keyword <span class="p101-tok-str">&quot;null&quot;</span></span><span class="p101-code-line">  , <span class="p101-tok-ty">JBool</span> <span class="p101-tok-ty">True</span> <span class="p101-tok-op">&lt;$</span> keyword <span class="p101-tok-str">&quot;true&quot;</span></span><span class="p101-code-line">  , <span class="p101-tok-ty">JBool</span> <span class="p101-tok-ty">False</span> <span class="p101-tok-op">&lt;$</span> keyword <span class="p101-tok-str">&quot;false&quot;</span></span><span class="p101-code-line">  , <span class="p101-tok-ty">JNumber</span> <span class="p101-tok-op">&lt;$&gt;</span> number</span><span class="p101-code-line">  , <span class="p101-tok-ty">JString</span> <span class="p101-tok-op">&lt;$&gt;</span> stringLit</span><span class="p101-code-line">  , <span class="p101-tok-ty">JArray</span> <span class="p101-tok-op">&lt;$&gt;</span> array</span><span class="p101-code-line">  , <span class="p101-tok-ty">JObject</span> <span class="p101-tok-op">&lt;$&gt;</span> object</span><span class="p101-code-line">  ] <span class="p101-tok-op">&lt;?&gt;</span> <span class="p101-tok-str">&quot;value&quot;</span></span><span class="p101-code-line"></span><span class="p101-code-line"><span class="p101-tok-def">number</span> <span class="p101-tok-op">::</span> <span class="p101-tok-ty">P</span> <span class="p101-tok-ty">Double</span></span><span class="p101-code-line"><span class="p101-tok-def">number</span> <span class="p101-tok-op">=</span> lexeme (<span class="p101-tok-kw">do</span></span><span class="p101-code-line">  sign <span class="p101-tok-op">&lt;-</span> option <span class="p101-tok-str">&quot;&quot;</span> (string <span class="p101-tok-str">&quot;-&quot;</span>)</span><span class="p101-code-line">  int <span class="p101-tok-op">&lt;-</span> many1 digit</span><span class="p101-code-line">  frac <span class="p101-tok-op">&lt;-</span> option <span class="p101-tok-str">&quot;&quot;</span> ((<span class="p101-tok-op">:</span>) <span class="p101-tok-op">&lt;$&gt;</span> char <span class="p101-tok-str">&#x27;.&#x27;</span> <span class="p101-tok-op">&lt;*&gt;</span> many1 digit)</span><span class="p101-code-line">  ex <span class="p101-tok-op">&lt;-</span> option <span class="p101-tok-str">&quot;&quot;</span> expo</span><span class="p101-code-line">  return (read (sign <span class="p101-tok-op">++</span> int <span class="p101-tok-op">++</span> frac <span class="p101-tok-op">++</span> ex))) <span class="p101-tok-op">&lt;?&gt;</span> <span class="p101-tok-str">&quot;number&quot;</span></span><span class="p101-code-line">  <span class="p101-tok-kw">where</span></span><span class="p101-code-line">    expo <span class="p101-tok-op">=</span> <span class="p101-tok-kw">do</span></span><span class="p101-code-line">      e <span class="p101-tok-op">&lt;-</span> oneOf <span class="p101-tok-str">&quot;eE&quot;</span></span><span class="p101-code-line">      s <span class="p101-tok-op">&lt;-</span> option <span class="p101-tok-str">&quot;&quot;</span> (string <span class="p101-tok-str">&quot;-&quot;</span> <span class="p101-tok-op">&lt;|&gt;</span> (<span class="p101-tok-str">&quot;&quot;</span> <span class="p101-tok-op">&lt;$</span> char <span class="p101-tok-str">&#x27;+&#x27;</span>))</span><span class="p101-code-line">      ds <span class="p101-tok-op">&lt;-</span> many1 digit</span><span class="p101-code-line">      return (e <span class="p101-tok-op">:</span> s <span class="p101-tok-op">++</span> ds)</span><span class="p101-code-line"></span><span class="p101-code-line"><span class="p101-tok-def">stringLit</span> <span class="p101-tok-op">::</span> <span class="p101-tok-ty">P</span> <span class="p101-tok-ty">String</span></span><span class="p101-code-line"><span class="p101-tok-def">stringLit</span> <span class="p101-tok-op">=</span> lexeme (between (char <span class="p101-tok-str">&#x27;&quot;&#x27;</span>) (char <span class="p101-tok-str">&#x27;&quot;&#x27;</span>) (many strChar)) <span class="p101-tok-op">&lt;?&gt;</span> <span class="p101-tok-str">&quot;string&quot;</span></span><span class="p101-code-line">  <span class="p101-tok-kw">where</span></span><span class="p101-code-line">    strChar <span class="p101-tok-op">=</span> noneOf <span class="p101-tok-str">&quot;\&quot;\\&quot;</span> <span class="p101-tok-op">&lt;|&gt;</span> (char <span class="p101-tok-str">&#x27;\\&#x27;</span> <span class="p101-tok-op">*&gt;</span> escape)</span><span class="p101-code-line">    escape <span class="p101-tok-op">=</span> choice</span><span class="p101-code-line">      [ <span class="p101-tok-str">&#x27;&quot;&#x27;</span> <span class="p101-tok-op">&lt;$</span> char <span class="p101-tok-str">&#x27;&quot;&#x27;</span>, <span class="p101-tok-str">&#x27;\\&#x27;</span> <span class="p101-tok-op">&lt;$</span> char <span class="p101-tok-str">&#x27;\\&#x27;</span>, <span class="p101-tok-str">&#x27;/&#x27;</span> <span class="p101-tok-op">&lt;$</span> char <span class="p101-tok-str">&#x27;/&#x27;</span></span><span class="p101-code-line">      , <span class="p101-tok-str">&#x27;\b&#x27;</span> <span class="p101-tok-op">&lt;$</span> char <span class="p101-tok-str">&#x27;b&#x27;</span>, <span class="p101-tok-str">&#x27;\f&#x27;</span> <span class="p101-tok-op">&lt;$</span> char <span class="p101-tok-str">&#x27;f&#x27;</span>, <span class="p101-tok-str">&#x27;\n&#x27;</span> <span class="p101-tok-op">&lt;$</span> char <span class="p101-tok-str">&#x27;n&#x27;</span></span><span class="p101-code-line">      , <span class="p101-tok-str">&#x27;\r&#x27;</span> <span class="p101-tok-op">&lt;$</span> char <span class="p101-tok-str">&#x27;r&#x27;</span>, <span class="p101-tok-str">&#x27;\t&#x27;</span> <span class="p101-tok-op">&lt;$</span> char <span class="p101-tok-str">&#x27;t&#x27;</span></span><span class="p101-code-line">      , char <span class="p101-tok-str">&#x27;u&#x27;</span> <span class="p101-tok-op">*&gt;</span> (hex4 <span class="p101-tok-op">&lt;$&gt;</span> count <span class="p101-tok-num">4</span> hexDigit) ] <span class="p101-tok-op">&lt;?&gt;</span> <span class="p101-tok-str">&quot;escape&quot;</span></span><span class="p101-code-line">    hex4 <span class="p101-tok-op">=</span> chr <span class="p101-tok-op">.</span> foldl&#x27; (<span class="p101-tok-op">\</span>a c <span class="p101-tok-op">-&gt;</span> a <span class="p101-tok-op">*</span> <span class="p101-tok-num">16</span> <span class="p101-tok-op">+</span> digitToInt c) <span class="p101-tok-num">0</span></span><span class="p101-code-line"></span><span class="p101-code-line"><span class="p101-tok-def">array</span> <span class="p101-tok-op">::</span> <span class="p101-tok-ty">P</span> [<span class="p101-tok-ty">JSON</span>]</span><span class="p101-code-line"><span class="p101-tok-def">array</span> <span class="p101-tok-op">=</span> between (symbol <span class="p101-tok-str">&#x27;[&#x27;</span>) (symbol <span class="p101-tok-str">&#x27;]&#x27;</span>) (value <span class="p101-tok-op">`sepBy`</span> symbol <span class="p101-tok-str">&#x27;,&#x27;</span>) <span class="p101-tok-op">&lt;?&gt;</span> <span class="p101-tok-str p101-span is-linked" data-depth="5" title="label of the selected span">&quot;array&quot;</span></span><span class="p101-code-line"></span><span class="p101-code-line"><span class="p101-tok-def">object</span> <span class="p101-tok-op">::</span> <span class="p101-tok-ty">P</span> [(<span class="p101-tok-ty">String</span>, <span class="p101-tok-ty">JSON</span>)]</span><span class="p101-code-line"><span class="p101-tok-def">object</span> <span class="p101-tok-op">=</span> between (symbol <span class="p101-tok-str">&#x27;{&#x27;</span>) (symbol <span class="p101-tok-str">&#x27;}&#x27;</span>) (member <span class="p101-tok-op">`sepBy`</span> symbol <span class="p101-tok-str">&#x27;,&#x27;</span>) <span class="p101-tok-op">&lt;?&gt;</span> <span class="p101-tok-str">&quot;object&quot;</span></span><span class="p101-code-line">  <span class="p101-tok-kw">where</span> member <span class="p101-tok-op">=</span> ((,) <span class="p101-tok-op">&lt;$&gt;</span> (stringLit <span class="p101-tok-op">&lt;*</span> symbol <span class="p101-tok-str">&#x27;:&#x27;</span>) <span class="p101-tok-op">&lt;*&gt;</span> value) <span class="p101-tok-op">&lt;?&gt;</span> <span class="p101-tok-str">&quot;member&quot;</span></span><span class="p101-code-line"></span><span class="p101-code-line"><span class="p101-tok-def">parser</span> <span class="p101-tok-op">::</span> <span class="p101-tok-ty">P</span> <span class="p101-tok-ty">JSON</span></span><span class="p101-code-line"><span class="p101-tok-def">parser</span> <span class="p101-tok-op">=</span> spaces <span class="p101-tok-op">*&gt;</span> value <span class="p101-tok-op">&lt;*</span> eof</span><!-- /gen:source-code --></code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="p101-panel" aria-label="Test strings" style="flex: 0 0 auto">
+      <header class="p101-panel-header">
+        <h2 class="p101-panel-title">Test string</h2>
+        <div class="p101-panel-meta">
+          <span>34 code points</span>
+          <span>hover a span · click to select</span>
+        </div>
+      </header>
+      <div class="p101-tabs" role="tablist" aria-label="Test strings">
+        <button class="p101-tab" role="tab" aria-selected="true"><span class="p101-dot" data-status="ok"></span>#1 nested</button>
+        <button class="p101-tab" role="tab" aria-selected="false"><span class="p101-dot" data-status="ok"></span>#2 strings</button>
+        <button class="p101-tab" role="tab" aria-selected="false"><span class="p101-dot" data-status="fail"></span>#3 trailing comma</button>
+        <button class="p101-btn p101-btn--ghost p101-btn--sm p101-tab-add"><svg class="p101-icon"><use href="#i-plus"/></svg>Add test string</button>
+      </div>
+      <div class="p101-teststring p101-teststring--editor is-inspecting" style="position: relative">
+        <div class="p101-teststring-layer has-selection" id="layer" dir="auto"><!-- gen:json0-layer --><span class="p101-span" data-depth="1" data-span="2" data-label="value" data-range="0–34"><span class="p101-span" data-depth="2" data-span="3" data-label="object" data-range="0–34"><span class="p101-span" data-depth="3" data-span="4" data-label="&quot;{&quot;" data-range="0–1">{</span><span class="p101-span" data-depth="3" data-span="6" data-label="member" data-range="1–7"><span class="p101-span" data-depth="4" data-span="7" data-label="string" data-range="1–4"><span class="p101-span" data-depth="5" data-span="8" data-label="&quot;\&quot;&quot;" data-range="1–2">&quot;</span>a<span class="p101-span" data-depth="5" data-span="9" data-label="&quot;\&quot;&quot;" data-range="3–4">&quot;</span></span><span class="p101-span" data-depth="4" data-span="11" data-label="&quot;:&quot;" data-range="4–5">:</span> <span class="p101-span" data-depth="4" data-span="14" data-label="value" data-range="6–7"><span class="p101-span" data-depth="5" data-span="15" data-label="number" data-range="6–7"><span class="p101-span" data-depth="6" data-span="16" data-label="digit" data-range="6–7">1</span></span></span></span><span class="p101-span" data-depth="3" data-span="18" data-label="&quot;,&quot;" data-range="7–8">,</span> <span class="p101-span" data-depth="3" data-span="21" data-label="member" data-range="9–33"><span class="p101-span" data-depth="4" data-span="22" data-label="string" data-range="9–12"><span class="p101-span" data-depth="5" data-span="23" data-label="&quot;\&quot;&quot;" data-range="9–10">&quot;</span>b<span class="p101-span" data-depth="5" data-span="24" data-label="&quot;\&quot;&quot;" data-range="11–12">&quot;</span></span><span class="p101-span" data-depth="4" data-span="26" data-label="&quot;:&quot;" data-range="12–13">:</span> <span class="p101-span" data-depth="4" data-span="29" data-label="value" data-range="14–33"><span class="p101-span is-selected" data-depth="5" data-span="30" data-label="array" data-range="14–33"><span class="p101-span" data-depth="6" data-span="31" data-label="&quot;[&quot;" data-range="14–15">[</span><span class="p101-span" data-depth="6" data-span="33" data-label="value" data-range="15–19">true</span><span class="p101-span" data-depth="6" data-span="35" data-label="&quot;,&quot;" data-range="19–20">,</span> <span class="p101-span" data-depth="6" data-span="38" data-label="value" data-range="21–26">false</span><span class="p101-span" data-depth="6" data-span="40" data-label="&quot;,&quot;" data-range="26–27">,</span> <span class="p101-span" data-depth="6" data-span="43" data-label="value" data-range="28–32">null</span><span class="p101-span" data-depth="6" data-span="45" data-label="&quot;]&quot;" data-range="32–33">]</span></span></span></span><span class="p101-span" data-depth="3" data-span="47" data-label="&quot;}&quot;" data-range="33–34">}</span></span></span><!-- /gen:json0-layer --></div>
+        <div class="p101-tooltip" id="tip" hidden></div>
+      </div>
+      <div class="p101-crumbs" id="crumbs" aria-label="Selected span"><!-- gen:crumbs --><button class="p101-crumb" data-span="2"><span class="p101-swatch" data-depth="1"></span>value</button><span class="p101-crumb-sep" aria-hidden="true">›</span><button class="p101-crumb" data-span="3"><span class="p101-swatch" data-depth="2"></span>object</button><span class="p101-crumb-sep" aria-hidden="true">›</span><button class="p101-crumb" data-span="21"><span class="p101-swatch" data-depth="3"></span>member</button><span class="p101-crumb-sep" aria-hidden="true">›</span><button class="p101-crumb" data-span="29"><span class="p101-swatch" data-depth="4"></span>value</button><span class="p101-crumb-sep" aria-hidden="true">›</span><button class="p101-crumb" data-span="30" aria-current="true"><span class="p101-swatch" data-depth="5"></span>array</button><span class="p101-crumbs-range">14–33</span><!-- /gen:crumbs --></div>
+    </section>
+  </main>
+
+  <!-- ======================================================== right rail -->
+  <aside class="p101-right-rail" aria-label="Results">
+    <section class="p101-rail-section">
+      <button class="p101-rail-header" aria-expanded="true">Match information<span class="p101-rail-header-meta">test #1</span></button>
+      <div class="p101-rail-body">
+        <dl class="p101-facts">
+          <dt>status</dt><dd><span class="p101-badge" data-status="ok">ok</span></dd>
+          <dt>consumed</dt><dd>34 / 34</dd>
+          <dt>spans</dt><dd>49 <span class="p101-hint">(<!-- gen:json0-hidden -->22<!-- /gen:json0-hidden --> empty or quiet, hidden)</span></dd>
+          <dt>attempts</dt><dd>162</dd>
+          <dt>truncated</dt><dd>no</dd>
+        </dl>
+        <h3 class="p101-subhead">Span tree</h3>
+        <ul class="p101-tree" role="tree" id="tree" aria-label="Span tree">
+<!-- gen:json0-tree -->  <li role="treeitem" data-span="2" aria-expanded="true" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 0"><span class="p101-tree-toggle" aria-hidden="true">▾</span><span class="p101-swatch" data-depth="1"></span><span class="p101-tree-name">value</span><span class="p101-tree-range">0–34</span><span class="p101-tree-text" dir="auto">{&quot;a&quot;: 1, &quot;b&quot;: [true, …</span></div>
+    <ul role="group">
+      <li role="treeitem" data-span="3" aria-expanded="true" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 1"><span class="p101-tree-toggle" aria-hidden="true">▾</span><span class="p101-swatch" data-depth="2"></span><span class="p101-tree-name">object</span><span class="p101-tree-range">0–34</span><span class="p101-tree-text" dir="auto">{&quot;a&quot;: 1, &quot;b&quot;: [true, …</span></div>
+        <ul role="group">
+          <li role="treeitem" data-span="4" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 2"><span class="p101-tree-toggle" aria-hidden="true"></span><span class="p101-swatch" data-depth="3"></span><span class="p101-tree-name">&quot;{&quot;</span><span class="p101-tree-range">0–1</span><span class="p101-tree-text" dir="auto">{</span></div>
+          </li>
+          <li role="treeitem" data-span="6" aria-expanded="true" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 2"><span class="p101-tree-toggle" aria-hidden="true">▾</span><span class="p101-swatch" data-depth="3"></span><span class="p101-tree-name">member</span><span class="p101-tree-range">1–7</span><span class="p101-tree-text" dir="auto">&quot;a&quot;: 1</span></div>
+            <ul role="group">
+              <li role="treeitem" data-span="7" aria-expanded="false" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 3"><span class="p101-tree-toggle" aria-hidden="true">▸</span><span class="p101-swatch" data-depth="4"></span><span class="p101-tree-name">string</span><span class="p101-tree-range">1–4</span><span class="p101-tree-text" dir="auto">&quot;a&quot;</span></div>
+                <ul role="group">
+                  <li role="treeitem" data-span="8" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 4"><span class="p101-tree-toggle" aria-hidden="true"></span><span class="p101-swatch" data-depth="5"></span><span class="p101-tree-name">&quot;\&quot;&quot;</span><span class="p101-tree-range">1–2</span><span class="p101-tree-text" dir="auto">&quot;</span></div>
+                  </li>
+                  <li role="treeitem" data-span="9" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 4"><span class="p101-tree-toggle" aria-hidden="true"></span><span class="p101-swatch" data-depth="5"></span><span class="p101-tree-name">&quot;\&quot;&quot;</span><span class="p101-tree-range">3–4</span><span class="p101-tree-text" dir="auto">&quot;</span></div>
+                  </li>
+                </ul>
+              </li>
+              <li role="treeitem" data-span="11" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 3"><span class="p101-tree-toggle" aria-hidden="true"></span><span class="p101-swatch" data-depth="4"></span><span class="p101-tree-name">&quot;:&quot;</span><span class="p101-tree-range">4–5</span><span class="p101-tree-text" dir="auto">:</span></div>
+              </li>
+              <li role="treeitem" data-span="14" aria-expanded="true" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 3"><span class="p101-tree-toggle" aria-hidden="true">▾</span><span class="p101-swatch" data-depth="4"></span><span class="p101-tree-name">value</span><span class="p101-tree-range">6–7</span><span class="p101-tree-text" dir="auto">1</span></div>
+                <ul role="group">
+                  <li role="treeitem" data-span="15" aria-expanded="true" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 4"><span class="p101-tree-toggle" aria-hidden="true">▾</span><span class="p101-swatch" data-depth="5"></span><span class="p101-tree-name">number</span><span class="p101-tree-range">6–7</span><span class="p101-tree-text" dir="auto">1</span></div>
+                    <ul role="group">
+                      <li role="treeitem" data-span="16" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 5"><span class="p101-tree-toggle" aria-hidden="true"></span><span class="p101-swatch" data-depth="6"></span><span class="p101-tree-name">digit</span><span class="p101-tree-range">6–7</span><span class="p101-tree-text" dir="auto">1</span></div>
+                      </li>
+                    </ul>
+                  </li>
+                </ul>
+              </li>
+            </ul>
+          </li>
+          <li role="treeitem" data-span="18" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 2"><span class="p101-tree-toggle" aria-hidden="true"></span><span class="p101-swatch" data-depth="3"></span><span class="p101-tree-name">&quot;,&quot;</span><span class="p101-tree-range">7–8</span><span class="p101-tree-text" dir="auto">,</span></div>
+          </li>
+          <li role="treeitem" data-span="21" aria-expanded="true" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 2"><span class="p101-tree-toggle" aria-hidden="true">▾</span><span class="p101-swatch" data-depth="3"></span><span class="p101-tree-name">member</span><span class="p101-tree-range">9–33</span><span class="p101-tree-text" dir="auto">&quot;b&quot;: [true, false, nu…</span></div>
+            <ul role="group">
+              <li role="treeitem" data-span="22" aria-expanded="false" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 3"><span class="p101-tree-toggle" aria-hidden="true">▸</span><span class="p101-swatch" data-depth="4"></span><span class="p101-tree-name">string</span><span class="p101-tree-range">9–12</span><span class="p101-tree-text" dir="auto">&quot;b&quot;</span></div>
+                <ul role="group">
+                  <li role="treeitem" data-span="23" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 4"><span class="p101-tree-toggle" aria-hidden="true"></span><span class="p101-swatch" data-depth="5"></span><span class="p101-tree-name">&quot;\&quot;&quot;</span><span class="p101-tree-range">9–10</span><span class="p101-tree-text" dir="auto">&quot;</span></div>
+                  </li>
+                  <li role="treeitem" data-span="24" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 4"><span class="p101-tree-toggle" aria-hidden="true"></span><span class="p101-swatch" data-depth="5"></span><span class="p101-tree-name">&quot;\&quot;&quot;</span><span class="p101-tree-range">11–12</span><span class="p101-tree-text" dir="auto">&quot;</span></div>
+                  </li>
+                </ul>
+              </li>
+              <li role="treeitem" data-span="26" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 3"><span class="p101-tree-toggle" aria-hidden="true"></span><span class="p101-swatch" data-depth="4"></span><span class="p101-tree-name">&quot;:&quot;</span><span class="p101-tree-range">12–13</span><span class="p101-tree-text" dir="auto">:</span></div>
+              </li>
+              <li role="treeitem" data-span="29" aria-expanded="true" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 3"><span class="p101-tree-toggle" aria-hidden="true">▾</span><span class="p101-swatch" data-depth="4"></span><span class="p101-tree-name">value</span><span class="p101-tree-range">14–33</span><span class="p101-tree-text" dir="auto">[true, false, null]</span></div>
+                <ul role="group">
+                  <li role="treeitem" data-span="30" aria-expanded="true" aria-selected="true"><div class="p101-tree-row" style="--p101-tree-level: 4"><span class="p101-tree-toggle" aria-hidden="true">▾</span><span class="p101-swatch" data-depth="5"></span><span class="p101-tree-name">array</span><span class="p101-tree-range">14–33</span><span class="p101-tree-text" dir="auto">[true, false, null]</span></div>
+                    <ul role="group">
+                      <li role="treeitem" data-span="31" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 5"><span class="p101-tree-toggle" aria-hidden="true"></span><span class="p101-swatch" data-depth="6"></span><span class="p101-tree-name">&quot;[&quot;</span><span class="p101-tree-range">14–15</span><span class="p101-tree-text" dir="auto">[</span></div>
+                      </li>
+                      <li role="treeitem" data-span="33" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 5"><span class="p101-tree-toggle" aria-hidden="true"></span><span class="p101-swatch" data-depth="6"></span><span class="p101-tree-name">value</span><span class="p101-tree-range">15–19</span><span class="p101-tree-text" dir="auto">true</span></div>
+                      </li>
+                      <li role="treeitem" data-span="35" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 5"><span class="p101-tree-toggle" aria-hidden="true"></span><span class="p101-swatch" data-depth="6"></span><span class="p101-tree-name">&quot;,&quot;</span><span class="p101-tree-range">19–20</span><span class="p101-tree-text" dir="auto">,</span></div>
+                      </li>
+                      <li role="treeitem" data-span="38" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 5"><span class="p101-tree-toggle" aria-hidden="true"></span><span class="p101-swatch" data-depth="6"></span><span class="p101-tree-name">value</span><span class="p101-tree-range">21–26</span><span class="p101-tree-text" dir="auto">false</span></div>
+                      </li>
+                      <li role="treeitem" data-span="40" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 5"><span class="p101-tree-toggle" aria-hidden="true"></span><span class="p101-swatch" data-depth="6"></span><span class="p101-tree-name">&quot;,&quot;</span><span class="p101-tree-range">26–27</span><span class="p101-tree-text" dir="auto">,</span></div>
+                      </li>
+                      <li role="treeitem" data-span="43" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 5"><span class="p101-tree-toggle" aria-hidden="true"></span><span class="p101-swatch" data-depth="6"></span><span class="p101-tree-name">value</span><span class="p101-tree-range">28–32</span><span class="p101-tree-text" dir="auto">null</span></div>
+                      </li>
+                      <li role="treeitem" data-span="45" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 5"><span class="p101-tree-toggle" aria-hidden="true"></span><span class="p101-swatch" data-depth="6"></span><span class="p101-tree-name">&quot;]&quot;</span><span class="p101-tree-range">32–33</span><span class="p101-tree-text" dir="auto">]</span></div>
+                      </li>
+                    </ul>
+                  </li>
+                </ul>
+              </li>
+            </ul>
+          </li>
+          <li role="treeitem" data-span="47" aria-selected="false"><div class="p101-tree-row" style="--p101-tree-level: 2"><span class="p101-tree-toggle" aria-hidden="true"></span><span class="p101-swatch" data-depth="3"></span><span class="p101-tree-name">&quot;}&quot;</span><span class="p101-tree-range">33–34</span><span class="p101-tree-text" dir="auto">}</span></div>
+          </li>
+        </ul>
+      </li>
+    </ul>
+  </li><!-- /gen:json0-tree -->
+        </ul>
+        <h3 class="p101-subhead">Value · <span class="p101-sig" style="text-transform:none;letter-spacing:0"><span class="p101-sig-name">parser</span> <span class="p101-sig-op">::</span> <span class="p101-sig-type">P JSON</span></span></h3>
+        <pre class="p101-value"><!-- gen:json0-value -->JObject [(&quot;a&quot;,JNumber 1.0),(&quot;b&quot;,JArray [JBool True,JBool False,JNull])]<!-- /gen:json0-value --></pre>
+      </div>
+    </section>
+
+    <section class="p101-rail-section">
+      <button class="p101-rail-header" aria-expanded="true">Error<span class="p101-rail-header-meta"><span class="p101-badge" data-status="fail">1 of 3 failed</span></span></button>
+      <div class="p101-rail-body">
+        <div class="p101-banner" data-status="fail">
+          <p class="p101-banner-title"><span class="p101-dot"></span>#3 trailing comma · line 1, column 13</p>
+          <div class="p101-teststring" style="background: transparent; margin-bottom: var(--p101-space-3)">
+            <div class="p101-teststring-layer" dir="auto" style="padding: 0; font-size: var(--p101-text-md)"><!-- gen:json3-error -->{&quot;a&quot;: [1, 2,<span class="p101-error-at" aria-label="parse error here"></span><span class="p101-error-rest">]}</span><!-- /gen:json3-error --></div>
+          </div>
+          <pre><!-- gen:json3-rendered -->(line 1, column 13):
+unexpected &quot;]&quot;
+expecting white space or value<!-- /gen:json3-rendered --></pre>
+          <div class="sheet-row" style="margin-top: var(--p101-space-3)">
+            <span class="p101-label">expected</span><span class="p101-badge">white space</span><span class="p101-badge">value</span>
+            <span class="p101-label">got</span><span class="p101-badge" data-status="fail">"]"</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="p101-rail-section">
+      <button class="p101-rail-header" aria-expanded="true">Quick reference</button>
+      <div class="p101-rail-body">
+        <label class="p101-field" style="margin-bottom: 0">
+          <span class="p101-sr-only">Search combinators</span>
+          <input class="p101-input" type="search" placeholder="Search combinators, e.g. sepBy">
+        </label>
+        <div class="p101-ref-cats" role="group" aria-label="Categories">
+          <button class="p101-chip" aria-pressed="false">All</button>
+          <button class="p101-chip" aria-pressed="true">Choice</button>
+          <button class="p101-chip" aria-pressed="false">Repetition</button>
+          <button class="p101-chip" aria-pressed="false">Characters</button>
+          <button class="p101-chip" aria-pressed="false">Labels</button>
+          <button class="p101-chip" aria-pressed="false">Expressions</button>
+        </div>
+        <article class="p101-ref-item">
+          <div class="p101-sig"><span class="p101-sig-name">(&lt;|&gt;)</span> <span class="p101-sig-op">::</span> <span class="p101-sig-type">Parser a -&gt; Parser a -&gt; Parser a</span></div>
+          <p class="p101-ref-doc">Runs the left parser; if it fails <em>without consuming input</em>, runs the right one. A left side that consumed and then failed wins: wrap it in <code>try</code> to backtrack. Debugger shows this as a <span class="p101-badge" data-status="warn">commit</span> event.</p>
+        </article>
+        <article class="p101-ref-item">
+          <div class="p101-sig"><span class="p101-sig-name">try</span> <span class="p101-sig-op">::</span> <span class="p101-sig-type">Parser a -&gt; Parser a</span></div>
+          <p class="p101-ref-doc">Pretends a failure consumed nothing, so the next alternative of <code>&lt;|&gt;</code> gets its turn. Shows as a <span class="p101-badge" data-status="running">rewind</span> event.</p>
+          <div class="p101-ref-example">keyword s = lexeme (try (string s))</div>
+        </article>
+        <article class="p101-ref-item">
+          <div class="p101-sig"><span class="p101-sig-name">choice</span> <span class="p101-sig-op">::</span> <span class="p101-sig-type">[Parser a] -&gt; Parser a</span></div>
+          <p class="p101-ref-doc">The first parser of the list that succeeds; <code>foldr (&lt;|&gt;) mzero</code>.</p>
+        </article>
+        <article class="p101-ref-item">
+          <div class="p101-sig"><span class="p101-sig-name">option</span> <span class="p101-sig-op">::</span> <span class="p101-sig-type">a -&gt; Parser a -&gt; Parser a</span></div>
+          <p class="p101-ref-doc">Runs the parser, or returns the default when it fails without consuming.</p>
+        </article>
+      </div>
+    </section>
+  </aside>
+
+  <!-- ======================================================== status bar -->
+  <footer class="p101-statusbar" data-status="ok" role="status">
+    <span class="p101-statusbar-state"><span class="p101-dot"></span>ok</span>
+    <span><!-- gen:json0-counts -->49 spans · 162 attempts · consumed 34/34<!-- /gen:json0-counts --></span>
+    <span class="p101-statusbar-sep">·</span>
+    <span>1.4 s</span>
+    <span class="p101-statusbar-end">
+      <span><span class="p101-badge" data-status="ok">2 ok</span> <span class="p101-badge" data-status="fail">1 fail</span></span>
+      <span>cap 2000</span>
+      <span>MicroHs · wasm worker</span>
+    </span>
+  </footer>
+</div>
+
+<!-- ================================================== component sheet -->
+<div class="sheet" id="sheet">
+  <h2>Component sheet</h2>
+  <p>Everything below uses the same classes as the app above. Scroll up for the full layout; the theme toggle in the header switches both.</p>
+
+  <h3>Span depth palette (data-depth 1–8)</h3>
+  <div class="sheet-swatches">
+    <div class="sheet-swatch" data-depth="1">1 amber</div>
+    <div class="sheet-swatch" data-depth="2">2 teal</div>
+    <div class="sheet-swatch" data-depth="3">3 rose</div>
+    <div class="sheet-swatch" data-depth="4">4 green</div>
+    <div class="sheet-swatch" data-depth="5">5 blue</div>
+    <div class="sheet-swatch" data-depth="6">6 orange</div>
+    <div class="sheet-swatch" data-depth="7">7 violet</div>
+    <div class="sheet-swatch" data-depth="8">8 olive</div>
+  </div>
+
+  <div class="sheet-grid">
+    <div>
+      <h3>Test string, nothing selected</h3>
+      <div class="p101-panel"><div class="p101-teststring"><div class="p101-teststring-layer" dir="auto"><!-- gen:json0-plain --><span class="p101-span" data-depth="1" data-span="2" data-label="value" data-range="0–34"><span class="p101-span" data-depth="2" data-span="3" data-label="object" data-range="0–34"><span class="p101-span" data-depth="3" data-span="4" data-label="&quot;{&quot;" data-range="0–1">{</span><span class="p101-span" data-depth="3" data-span="6" data-label="member" data-range="1–7"><span class="p101-span" data-depth="4" data-span="7" data-label="string" data-range="1–4"><span class="p101-span" data-depth="5" data-span="8" data-label="&quot;\&quot;&quot;" data-range="1–2">&quot;</span>a<span class="p101-span" data-depth="5" data-span="9" data-label="&quot;\&quot;&quot;" data-range="3–4">&quot;</span></span><span class="p101-span" data-depth="4" data-span="11" data-label="&quot;:&quot;" data-range="4–5">:</span> <span class="p101-span" data-depth="4" data-span="14" data-label="value" data-range="6–7"><span class="p101-span" data-depth="5" data-span="15" data-label="number" data-range="6–7"><span class="p101-span" data-depth="6" data-span="16" data-label="digit" data-range="6–7">1</span></span></span></span><span class="p101-span" data-depth="3" data-span="18" data-label="&quot;,&quot;" data-range="7–8">,</span> <span class="p101-span" data-depth="3" data-span="21" data-label="member" data-range="9–33"><span class="p101-span" data-depth="4" data-span="22" data-label="string" data-range="9–12"><span class="p101-span" data-depth="5" data-span="23" data-label="&quot;\&quot;&quot;" data-range="9–10">&quot;</span>b<span class="p101-span" data-depth="5" data-span="24" data-label="&quot;\&quot;&quot;" data-range="11–12">&quot;</span></span><span class="p101-span" data-depth="4" data-span="26" data-label="&quot;:&quot;" data-range="12–13">:</span> <span class="p101-span" data-depth="4" data-span="29" data-label="value" data-range="14–33"><span class="p101-span" data-depth="5" data-span="30" data-label="array" data-range="14–33"><span class="p101-span" data-depth="6" data-span="31" data-label="&quot;[&quot;" data-range="14–15">[</span><span class="p101-span" data-depth="6" data-span="33" data-label="value" data-range="15–19">true</span><span class="p101-span" data-depth="6" data-span="35" data-label="&quot;,&quot;" data-range="19–20">,</span> <span class="p101-span" data-depth="6" data-span="38" data-label="value" data-range="21–26">false</span><span class="p101-span" data-depth="6" data-span="40" data-label="&quot;,&quot;" data-range="26–27">,</span> <span class="p101-span" data-depth="6" data-span="43" data-label="value" data-range="28–32">null</span><span class="p101-span" data-depth="6" data-span="45" data-label="&quot;]&quot;" data-range="32–33">]</span></span></span></span><span class="p101-span" data-depth="3" data-span="47" data-label="&quot;}&quot;" data-range="33–34">}</span></span></span><!-- /gen:json0-plain --></div></div></div>
+    </div>
+    <div>
+      <h3>Mixed direction: emoji and Arabic (unicode golden, test 1)</h3>
+      <div class="p101-panel"><div class="p101-teststring"><div class="p101-teststring-layer" dir="auto"><!-- gen:uni0-layer --><span class="p101-span" data-depth="1" data-span="1" data-label="وجه 😀" data-range="0–1">😀</span> <span class="p101-span" data-depth="1" data-span="4" data-label="كلمة" data-range="2–6">سلام</span> <span class="p101-span" data-depth="1" data-span="7" data-label="وجه 😀" data-range="7–8">🎉</span><!-- /gen:uni0-layer --></div></div></div>
+    </div>
+    <div>
+      <h3>Failed test string: caret at the error offset</h3>
+      <div class="p101-panel"><div class="p101-teststring"><div class="p101-teststring-layer" dir="auto"><!-- gen:json3-error -->{&quot;a&quot;: [1, 2,<span class="p101-error-at" aria-label="parse error here"></span><span class="p101-error-rest">]}</span><!-- /gen:json3-error --></div></div></div>
+    </div>
+    <div>
+      <h3>Empty span (start = end), shown on request</h3>
+      <div class="p101-panel"><div class="p101-teststring"><div class="p101-teststring-layer" dir="auto"><span class="p101-span" data-depth="1">[1,2]<span class="p101-span" data-depth="2" data-empty></span></span><span class="p101-span" data-depth="1" data-empty></span></div></div></div>
+    </div>
+  </div>
+
+  <h3>Hover card</h3>
+  <div class="p101-tooltip demo-tooltip"><span class="p101-sig"><span class="p101-sig-name">number</span> <span class="p101-sig-op">::</span> <span class="p101-sig-type">6–7</span></span><span class="p101-tooltip-meta">depth 5 · "1"</span></div>
+
+  <h3>Compile error in the grammar: gutter mark, squiggle, message</h3>
+  <div class="p101-panel">
+    <div class="p101-editor">
+      <div class="p101-gutter" aria-hidden="true"><span class="p101-gutter-line">27</span><span class="p101-gutter-line" data-status="fail"><span class="p101-gutter-mark"></span>28</span><span class="p101-gutter-line">&nbsp;</span><span class="p101-gutter-line">29</span></div>
+      <pre class="p101-code"><code><span class="p101-code-line"><span class="p101-tok-def">value</span> <span class="p101-tok-op">::</span> <span class="p101-tok-ty">P</span> <span class="p101-tok-ty">JSON</span></span><span class="p101-code-line" data-status="fail"><span class="p101-tok-def">value</span> <span class="p101-tok-op">=</span> <span class="p101-diag-range" data-status="fail">choise</span></span><span class="p101-diag-message" data-status="fail">28:9 not in scope: choise (did you mean choice?)</span><span class="p101-code-line">  [ <span class="p101-tok-ty">JNull</span> <span class="p101-tok-op">&lt;$</span> keyword <span class="p101-tok-str">"null"</span></span></code></pre>
+    </div>
+  </div>
+
+  <h3>Status bar states</h3>
+  <div style="display:grid; gap: var(--p101-space-2)">
+    <div class="p101-statusbar sheet-bar" data-status="running"><span class="p101-statusbar-state"><span class="p101-dot" data-status="running"></span>running</span><span>compiling UserParser.hs…</span><span class="p101-statusbar-end"><span>0.4 s</span></span></div>
+    <div class="p101-statusbar sheet-bar" data-status="fail"><span class="p101-statusbar-state"><span class="p101-dot"></span>fail</span><span>line 1, column 13 · consumed 12/14 · 130 attempts</span><span class="p101-statusbar-sep">·</span><span>0.2 s</span></div>
+    <div class="p101-statusbar sheet-bar" data-status="fail"><span class="p101-statusbar-state"><span class="p101-dot"></span>compile error</span><span>1 error in UserParser.hs, line 28</span></div>
+    <div class="p101-statusbar sheet-bar" data-status="warn"><span class="p101-statusbar-state"><span class="p101-dot"></span>truncated</span><span>event cap 2000 reached · spans may be incomplete</span></div>
+  </div>
+
+  <h3>Controls</h3>
+  <div class="sheet-row">
+    <button class="p101-btn p101-btn--primary">Primary</button>
+    <button class="p101-btn">Default</button>
+    <button class="p101-btn p101-btn--ghost">Ghost</button>
+    <button class="p101-btn p101-btn--sm">Small</button>
+    <button class="p101-btn" disabled>Disabled</button>
+    <span class="p101-badge">neutral</span>
+    <span class="p101-badge" data-status="ok">ok</span>
+    <span class="p101-badge" data-status="fail">fail</span>
+    <span class="p101-badge" data-status="warn">warn</span>
+    <span class="p101-badge" data-status="running">running</span>
+    <span class="p101-count">128</span>
+    <span><kbd class="p101-kbd">Ctrl</kbd> <kbd class="p101-kbd">Enter</kbd></span>
+  </div>
+</div>
+
+<script>
+  // Prototype behaviour only: theme switch, rail toggle, section collapse, span hover and selection.
+  (function () {
+    var root = document.documentElement, app = document.getElementById("app");
+    document.getElementById("theme-toggle").onclick = function () {
+      var dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+      root.dataset.theme = dark ? "light" : "dark";
+      localStorage.setItem("p101-theme", root.dataset.theme);
+    };
+    document.getElementById("rail-toggle").onclick = function () {
+      var hidden = app.classList.toggle("is-right-collapsed");
+      this.setAttribute("aria-pressed", String(!hidden));
+    };
+    document.querySelectorAll(".p101-rail-header").forEach(function (b) {
+      b.onclick = function () { b.setAttribute("aria-expanded", String(b.getAttribute("aria-expanded") !== "true")); };
+    });
+    var layer = document.getElementById("layer"), tip = document.getElementById("tip"), tree = document.getElementById("tree");
+    function select(id) {
+      layer.querySelectorAll(".is-selected").forEach(function (e) { e.classList.remove("is-selected"); });
+      tree.querySelectorAll("[aria-selected=true]").forEach(function (e) { e.setAttribute("aria-selected", "false"); });
+      var s = layer.querySelector('[data-span="' + id + '"]'), t = tree.querySelector('[data-span="' + id + '"]');
+      if (s) s.classList.add("is-selected");
+      if (t) t.setAttribute("aria-selected", "true");
+      layer.classList.toggle("has-selection", !!s);
+    }
+    layer.addEventListener("mousemove", function (ev) {
+      var s = ev.target.closest(".p101-span"), old = layer.querySelector(".is-hovered");
+      if (old && old !== s) old.classList.remove("is-hovered");
+      if (!s) { tip.hidden = true; return; }
+      s.classList.add("is-hovered");
+      var r = s.getClientRects()[0], box = layer.getBoundingClientRect();
+      tip.innerHTML = '<span class="p101-sig"><span class="p101-sig-name"></span> <span class="p101-sig-op">::</span> <span class="p101-sig-type"></span></span>';
+      tip.querySelector(".p101-sig-name").textContent = s.dataset.label;
+      tip.querySelector(".p101-sig-type").textContent = s.dataset.range;
+      tip.style.left = (r.left - box.left) + "px";
+      tip.style.top = (r.bottom - box.top + 6) + "px";
+      tip.hidden = false;
+    });
+    layer.addEventListener("mouseleave", function () {
+      tip.hidden = true;
+      var old = layer.querySelector(".is-hovered"); if (old) old.classList.remove("is-hovered");
+    });
+    layer.addEventListener("click", function (ev) {
+      var s = ev.target.closest(".p101-span");
+      select(s && !s.classList.contains("is-selected") ? s.dataset.span : null);
+    });
+    tree.addEventListener("click", function (ev) {
+      var li = ev.target.closest("[data-span]");
+      if (!li) return;
+      if (ev.target.classList.contains("p101-tree-toggle") && li.hasAttribute("aria-expanded")) {
+        li.setAttribute("aria-expanded", String(li.getAttribute("aria-expanded") !== "true"));
+        return;
+      }
+      select(li.dataset.span);
+    });
+  })();
+</script>
+</body>
+</html>
