@@ -40,6 +40,16 @@ Our changes so far:
   allocation. The cost is the larger `SourcePos` and one more value captured
   by each continuation, spread thinly. Space is constant, as upstream's.
   Traced cost is measured in the browser build (`docs/phase1-results.md`).
+- `Text.Parsec.Trace.Run` (a new module) is the playground's harness:
+  `runExamples parser` reads the examples from `ex/`, traces each, and
+  prints the trace JSON, version 1 (`docs/build-plan.md`), between markers.
+  `renderRun` is the pure part. The Rust types in `crates/trace-contract`
+  define the document.
+- `golden/`: the trace JSON that GHC prints for the spike grammars and for
+  `golden/grammars/*` (commit and rewind, non-ASCII input and labels, the
+  cap). `ci/golden.sh` rewrites them; CI runs `ci/golden.sh --check`, the
+  contract crate decodes them, and the browser build must print the
+  golden-only grammars byte for byte.
 
 Tests of our own, in `test-traced/`:
 

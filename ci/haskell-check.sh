@@ -101,10 +101,17 @@ if [ -f spike/test/Differential.hs ]; then
     for gen in spike/test/gen/"$g" spike/test/gen/"$g"-*; do
       [ -f "$gen/Gen.hs" ] || continue
       tc "$(basename "$gen")" -i"$gdir" -ispike/hs -i"$gen" spike/test/Differential.hs
-      compiled+=("$gdir"UserParser.hs spike/hs/Harness.hs "$gen/Gen.hs" spike/test/Differential.hs)
+      compiled+=("$gdir"UserParser.hs "$gen/Gen.hs" spike/test/Differential.hs)
     done
+    tc "harness-$g" -i"$gdir" spike/hs/Harness.hs
+    compiled+=(spike/hs/Harness.hs)
   done
 fi
+
+# The golden trace files (parsec-traced/golden): what the harness prints
+# now must be what is checked in. It compiles against the fork's source.
+echo "== golden trace files"
+ci/golden.sh --check || status=1
 
 # Every other .hs file on its own, unless it is listed as MicroHs-only.
 for f in "${hs[@]}"; do

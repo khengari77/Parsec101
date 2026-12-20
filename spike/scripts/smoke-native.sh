@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Issue #2: compile each grammar + Harness natively with mhs and with GHC,
-# run both on the short examples and compare the JSON output.
+# run both on the short examples and compare the trace JSON byte for byte.
+# The golden-only grammars (parsec-traced/golden/grammars: commit and
+# rewind, non-ASCII input and labels, the cap) run too, with their `cap`
+# and `tokens` files.
 # Usage: scripts/smoke-native.sh [WORKDIR]
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -11,13 +14,16 @@ ghc_parsec=(-XHaskell2010 -hide-package parsec -i"$PARSEC_SRC")
 work="${1:-/tmp/parsec101-smoke}"; mkdir -p "$work"; work="$(cd "$work" && pwd)"
 export PATH="$HOME/.mcabal/bin:$PATH"
 status=0
-for g in date json expr; do
+for gdir in "$here"/grammars/date "$here"/grammars/json "$here"/grammars/expr "$here"/../parsec-traced/golden/grammars/*; do
+  g=$(basename "$gdir")
   d="$work/$g"; mkdir -p "$d/ex"
-  cp "$here/hs/Harness.hs" "$here/grammars/$g/UserParser.hs" "$d/"
+  cp "$here/hs/Harness.hs" "$gdir/UserParser.hs" "$d/"
   python3 -I -c 'import json,sys,os
-ex=json.load(open(sys.argv[1])); d=sys.argv[2]
-for i,s in enumerate(ex): open(os.path.join(d,str(i)),"w").write(s)
-open(os.path.join(d,"n"),"w").write(str(len(ex)))' "$here/grammars/$g/examples.json" "$d/ex"
+ex=json.load(open(sys.argv[1], encoding="utf-8")); d=sys.argv[2]
+for i,s in enumerate(ex): open(os.path.join(d,str(i)),"w",encoding="utf-8",newline="").write(s)
+open(os.path.join(d,"n"),"w").write(str(len(ex)))' "$gdir/examples.json" "$d/ex"
+  if [ -f "$gdir/cap" ]; then cp "$gdir/cap" "$d/ex/cap"; fi
+  if [ -f "$gdir/tokens" ]; then echo 1 > "$d/ex/tokens"; fi
   # No subshell here: a status=1 set inside one would be lost (shellcheck SC2031).
   cd "$d"
     t0=$(date +%s.%N); mhs -i. Harness -omhs-harness >/dev/null; t1=$(date +%s.%N)

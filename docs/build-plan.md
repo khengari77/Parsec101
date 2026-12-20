@@ -65,16 +65,24 @@ Each event carries the label, start offset, end or furthest offset, and depth.
 We ship `Harness.hs`; it imports the user’s module and prints one JSON document:
 
 ```haskell
-module Main (main) where
+module Harness (main) where
 
+import Text.Parsec.Trace.Run (runExamples)
 import UserParser (parser)
-import Trace.Run (runExamples)
 
 main :: IO ()
 main = runExamples parser  -- reads the examples, prints the JSON trace
 ```
 
-`runExamples` needs `Show a` for the result. The entry name defaults to `parser` and is configurable. A hand-written JSON encoder (a few dozen lines) avoids depending on aeson.
+`runExamples` (in parsec-traced) needs `Show a` for the result. It reads its input from files in `ex/`:
+
+- `n` and `0` … `n-1`: the examples, as UTF-8;
+- `limit`: the cut for `value`, 200 by default, 0 for none;
+- `cap`: the trace's cap on events and spans, 10000 by default;
+- `tokens`: `1` adds token-level events;
+- `nonce`: the marker suffix.
+
+It prints the document on one line, between `@@BEGIN<nonce>@@` and `@@END<nonce>@@`. A hand-written JSON encoder avoids depending on aeson.
 
 ## Trace contract (JSON, version 1)
 
@@ -109,13 +117,14 @@ A successful example:
 }
 ```
 
-A failed example has `"status": "fail"` and an error object:
+A failed example has `"status": "fail"`, `"value": null` and an error object. `messages` holds the texts given to `fail`:
 
 ```json
 "error": {
   "offset": 5, "line": 1, "column": 6,
   "unexpected": ["\"/\""],
   "expected": ["digit"],
+  "messages": [],
   "rendered": "(line 1, column 6):\nunexpected \"/\"\nexpecting digit"
 }
 ```
@@ -123,11 +132,20 @@ A failed example has `"status": "fail"` and an error object:
 **Rules**
 
 - Offsets are code points from the start of the input; `end` is exclusive.
-- Spans nest by containment; siblings are in input order.
+- Spans nest by containment; siblings are in input order. Only committed spans appear: those on the path the parse finally took.
+- `attempts` lists every event in order, backtracked ones included. `ev` is one of these:
+  - `enter`;
+  - `ok`, `fail-empty` or `fail-consumed`, which carry `end`;
+  - `rewind`, when `try` turns a consuming failure into an empty one;
+  - `commit`, when `<|>` skips its right side because the left side consumed.
+- Token-level events carry `"token": true`. The key is absent otherwise.
 - `value` is the `show` output, truncated.
+- Strings are UTF-8, with non-ASCII written raw. `@` is escaped as `\u0040`, so no string can contain a marker.
 - `rendered` is parsec’s own error text, so users see the message the library itself produces.
 - `"phase": "compile"` replaces `examples` with `diagnostics`: a list of `{ line, column, message }` from MicroHs.
 - Timeouts and worker crashes are reported by the worker client, not the engine, as `"phase": "timeout"` or `"phase": "crash"`.
+
+The Rust types in `crates/trace-contract` define the `run` document. Their structs refuse unknown fields. `parsec-traced/golden/*.json` are the documents GHC prints for the spike grammars and three golden-only grammars, which cover commit and rewind, non-ASCII input and labels, and the cap. `ci/golden.sh` rewrites them, and `ci/golden.sh --check` fails on any difference. The contract crate's tests decode every golden file. The MicroHs job's session test checks that the browser build prints the golden-only grammars byte for byte.
 
 ## Browser runtime: MicroHs in a worker
 
