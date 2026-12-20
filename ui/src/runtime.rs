@@ -56,15 +56,17 @@ pub struct RunControl {
 /// How long a run may take in a booted worker, compile included (the boot
 /// isn't counted: the supervisor starts the clock when it sends the run).
 ///
-/// A warm compile and run of the gallery grammars is 1.2 to 2 s, the first
-/// compile after a boot a little more, and MicroHs gets about 14 ms slower
-/// per compile until the worker is recycled after 20. On a busy laptop
-/// that can double, so a legitimate run stays under about 5 s: the worker
-/// client's 5 s default would kill some of those. 12 s leaves room for a
-/// slow machine while a looping parser still ends in seconds, and the user
-/// rarely waits for it at all: editing cancels a long run after
+/// Phase 0 measured a warm JSON compile and run at 1.2 to 2 s in Chrome for
+/// Testing. The flatpak Chrome on the dev laptop, with other builds running,
+/// was much slower (UI clock, dev server, 2026-12-21): the first JSON run
+/// after boot took 10.3 s (compile 1.6 s, harness 8.7 s for the five
+/// examples), later ones 3 to 6 s, and MicroHs gets about 14 ms slower per
+/// compile until the worker is recycled after 20. The worker client's 5 s
+/// default would kill legitimate runs, and a killed run never shows a
+/// result, so the limit sits at twice the slowest run seen. A looping
+/// parser rarely waits for it: an edit cancels a long run after
 /// [`SUPERSEDE_AFTER_MS`], and the status bar has a Cancel button.
-const RUN_TIMEOUT_MS: u64 = 12_000;
+const RUN_TIMEOUT_MS: u64 = 20_000;
 
 /// How long a cancelled run may take to stop before its worker is
 /// terminated. A cancel waits for a compile in progress, so this must cover
@@ -72,14 +74,18 @@ const RUN_TIMEOUT_MS: u64 = 12_000;
 const CANCEL_GRACE_MS: u64 = 4_000;
 
 /// A run that has spent this long in the harness (after its compile) while
-/// the editors hold a newer state is cancelled. The harness runs the gallery
-/// grammars in 0.3 to 0.7 s, so 1.5 s means a slow or looping parser.
-const SUPERSEDE_AFTER_MS: f64 = 1_500.0;
+/// the editors hold a newer state is cancelled. Cancelling isn't free: the
+/// next run on that worker re-imports the module, a compile of 0.4 to 1.6
+/// s, so a run is only cut short once it has gone on long enough that it is
+/// likely to have that much left. Phase 0's harness ran the gallery
+/// grammars in 0.3 to 0.7 s, the slow laptop in 3 to 6 s at worst.
+const SUPERSEDE_AFTER_MS: f64 = 3_000.0;
 
 /// A first boot (fetching the 3 MB wasm, loading base and parsec) takes
-/// about this long. The boot progress is an estimate against it, because
-/// the worker reports nothing until it is ready.
-const BOOT_EXPECTED_MS: f64 = 2_500.0;
+/// about this long: 0.6 to 0.9 s in Phase 0, 5.4 s on the slow laptop. The
+/// boot progress is an estimate against it, because the worker reports
+/// nothing until it is ready.
+const BOOT_EXPECTED_MS: f64 = 3_000.0;
 
 /// The status bar's clock ticks this often while a run is in flight.
 const TICK_MS: u64 = 100;
@@ -363,7 +369,9 @@ fn compiled(rt: &Rt, sid: edit_timing::RunId, ok: bool) {
         let now = clock();
         if let Some(f) = r.flight.as_mut().filter(|f| f.sid == sid) {
             f.sent.get_or_insert(now);
-            f.compiled = Some(now);
+            if ok {
+                f.compiled = Some(now);
+            }
         }
         r.sched.compiled(sid, ok);
     }

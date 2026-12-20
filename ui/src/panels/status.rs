@@ -40,6 +40,21 @@ fn first_line(message: &str) -> &str {
     message.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("")
 }
 
+/// A compiler message on one line. MicroHs says only `syntax` for a parse
+/// error, with the token it found on the next line.
+fn summary(message: &str) -> String {
+    let head = first_line(message);
+    if head != "syntax" {
+        return head.to_owned();
+    }
+    let found = message.lines().find_map(|l| l.trim().strip_prefix("found:")).map(str::trim);
+    match found {
+        Some(";") => "syntax error at the end of a line or block".into(),
+        Some(f) if !f.is_empty() => format!("syntax error at {f}"),
+        _ => "syntax error".into(),
+    }
+}
+
 fn at(d: &Diagnostic) -> String {
     match (d.line, d.column) {
         (Some(l), Some(c)) => format!("line {l}, column {c}"),
@@ -54,7 +69,7 @@ fn diagnostics_text(ds: &[Diagnostic], what: &str) -> String {
     };
     let place = at(first);
     let place = if place.is_empty() { String::new() } else { format!(", {place}") };
-    format!("{}{place}: {}", plural(ds.len(), what, &format!("{what}s")), first_line(&first.message))
+    format!("{}{place}: {}", plural(ds.len(), what, &format!("{what}s")), summary(&first.message))
 }
 
 fn example_detail(i: usize, e: &Example) -> String {
@@ -147,6 +162,25 @@ fn line(state: AppState, run: &RunState) -> Line {
     }
 }
 
+/// The whole of an error message, for the tooltip.
+fn full_message(state: AppState) -> Option<String> {
+    state.run.with(|r| match &r.phase {
+        RunPhase::Done(RunResult::Compile(ds) | RunResult::Rejected(ds)) => Some(
+            ds.iter()
+                .map(|d| {
+                    let place = at(d);
+                    if place.is_empty() { d.message.clone() } else { format!("{place}: {}", d.message) }
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+        ),
+        RunPhase::Done(RunResult::Runtime(m) | RunResult::Crashed(m) | RunResult::Broken(m)) => {
+            Some(m.clone())
+        }
+        _ => None,
+    })
+}
+
 fn seconds(ms: f64) -> String {
     format!("{:.1} s", ms / 1000.0)
 }
@@ -186,14 +220,18 @@ pub fn StatusPanel() -> impl IntoView {
     let time = move || {
         if running.get() { clock.and_then(|c| c.elapsed.get()).map(seconds) } else { state.run.with(timing) }
     };
+    // From the trace on screen, so they stay (dimmed with it) during a run.
     let ok_fail = move || {
-        state.run.with(|r| match &r.phase {
-            RunPhase::Done(RunResult::Trace(doc)) => {
+        state.last_trace.with(|doc| {
+            doc.as_ref().map(|doc| {
                 let ok = doc.examples.iter().filter(|e| e.status == Status::Ok).count();
-                Some((ok, doc.examples.len() - ok))
-            }
-            _ => None,
+                (ok, doc.examples.len() - ok)
+            })
         })
+    };
+    // The hint is about the results; an error line says enough by itself.
+    let stale_results = move || {
+        state.stale.get() && state.run.with(|r| matches!(r.phase, RunPhase::Done(RunResult::Trace(_))))
     };
     view! {
         <footer
@@ -207,7 +245,7 @@ pub fn StatusPanel() -> impl IntoView {
                 <span class="p101-dot" data-status=move || line.with(|l| l.0)></span>
                 {move || line.with(|l| l.1.clone())}
             </span>
-            <span data-testid="run-status" title=move || line.with(|l| l.2.clone())>
+            <span data-testid="run-status" title=move || full_message(state)>
                 {move || line.with(|l| l.2.clone())}
             </span>
             {move || {
@@ -228,7 +266,7 @@ pub fn StatusPanel() -> impl IntoView {
                         }
                     })
             }}
-            <Show when=move || state.stale.get() && !running.get()>
+            <Show when=stale_results>
                 <span class="p101-statusbar-sep">"·"</span>
                 <span title="The editors changed since this result; it reruns when you pause">"out of date"</span>
             </Show>
