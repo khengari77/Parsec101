@@ -9,9 +9,9 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 # GHC compiles the same parsec MicroHs uses, the repository's parsec-traced,
 # from source, so a difference found is MicroHs's, not parsec's.
 # PARSEC_SRC can point at another parsec source tree.
-PARSEC_SRC="${PARSEC_SRC:-$here/../parsec-traced/src}"
-ghc_parsec=(-XCPP -hide-package parsec -i"$PARSEC_SRC")
-parsec_key="$(cd "$PARSEC_SRC" && pwd | cksum | cut -d' ' -f1)"
+PARSEC_SRC="$(cd "${PARSEC_SRC:-$here/../parsec-traced/src}" && pwd)"
+ghc_parsec=(-XHaskell2010 -hide-package parsec -i"$PARSEC_SRC")
+parsec_key="$(echo "$PARSEC_SRC" | cksum | cut -d' ' -f1)"
 build="$(cd "${1:?build dir, e.g. build/parsec}" && pwd)"; shift
 cases=100
 if [ $# -gt 0 ]; then cases="$1"; shift; fi

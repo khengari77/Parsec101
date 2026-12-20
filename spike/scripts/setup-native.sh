@@ -27,9 +27,8 @@ for pv in $HACKAGE_PKGS; do
   (cd "hackage/$pv" && mcabal install)
 done
 
-# parsec: the repository's fork, copied so the build never writes into the checkout
-rm -rf parsec-traced; cp -r "$here/../parsec-traced" parsec-traced
-(cd parsec-traced && mcabal install)
+# parsec: the repository's fork (rerun install-fork.sh alone after changing it)
+"$here/scripts/install-fork.sh" "$deps"
 
 # canvhs, only for the stock web build
 [ -d canvhs ] || git clone "$CANVHS_REPO" canvhs

@@ -1,3 +1,0 @@
--- parsec-traced: our parsec fork, with its upstream test suites.
-packages: parsec-traced
-tests: True

@@ -56,7 +56,7 @@ The repository is private, so runs use the account's Actions minutes. The build 
 The caches first fill when the first push to `main` runs the MicroHs, Haskell and Rust jobs, that is, when the Phase 0 code merges. Until then a push to `main` only runs Lint and saves nothing.
 
 - **Reuse of passing results.** For the Rust, Haskell and MicroHs jobs, `detect` hashes everything the job reads (its part's files, `ci/` and the workflow; for Rust every `*.rs` and `Cargo.toml` anywhere plus the Cargo, toolchain and lint config; for Haskell and MicroHs also `parsec-traced/`). A job that starts reading a new file must add it to its hash in the `keys` step. After a job passes on `main`, that hash is recorded. A pull request whose inputs for that job are byte-for-byte the same doesn't run the job again; the run's summary says which jobs were reused. Pushes to `main` and the weekly run always run everything.
-- The MicroHs job caches native `mhs` with its packages and the finished web build (about 15 MB), keyed on the pins and the build scripts. On a miss it rebuilds both from the pins (about 3 minutes).
+- The MicroHs job caches native `mhs` with its packages and the finished web build (about 15 MB), keyed on the pins, the build scripts and `parsec-traced/`. On a miss it rebuilds both from the pins (about 3 minutes).
 - Chrome for Testing is cached as the downloaded zip, which is checked against its sha256 every run before it is unzipped.
 - Rust builds are cached with `Swatinem/rust-cache`.
 

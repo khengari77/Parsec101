@@ -320,11 +320,12 @@ jobs:
       - name: Cache keys
         id: keys
         env:
-          # The native toolchain depends on the pins and the setup script; the web
-          # build also on the build script and the header it force-includes.
-          NATIVE_HASH: ${{ hashFiles('spike/toolchain.env', 'spike/scripts/setup-native.sh', 'parsec-traced/**') }}
+          # The native toolchain depends on the pins, the setup scripts and the fork
+          # they install; the web build also on the build script and the header it
+          # force-includes.
+          NATIVE_HASH: ${{ hashFiles('spike/toolchain.env', 'spike/scripts/setup-native.sh', 'spike/scripts/install-fork.sh', 'parsec-traced/**') }}
           # build-web.sh puts spike/hs on mhs's search path, so it is part of the key.
-          WEB_HASH: ${{ hashFiles('spike/toolchain.env', 'spike/scripts/setup-native.sh', 'parsec-traced/**', 'spike/scripts/build-web.sh', 'spike/web/emcc-compat.h', 'spike/hs/**') }}
+          WEB_HASH: ${{ hashFiles('spike/toolchain.env', 'spike/scripts/setup-native.sh', 'spike/scripts/install-fork.sh', 'parsec-traced/**', 'spike/scripts/build-web.sh', 'spike/web/emcc-compat.h', 'spike/hs/**') }}
         run: |
           source spike/toolchain.env
           {

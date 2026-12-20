@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Issues #1, #3, #6: build MicroHs for the browser.
 #   stock  - exactly web-mhs/Makefile: base:canvhs, target emscripten_web
-#   parsec - base:ghc-compat:transformers:mtl:parsec, our own emcc flags (heap cap), REPL entry
+#   parsec - base:ghc-compat:transformers:mtl:parsec-traced, our own emcc flags (heap cap), REPL entry
 #   driver - as parsec, but the entry point is hs/P101Driver.hs instead of the REPL
 # Usage: scripts/build-web.sh DEPS_DIR OUT_DIR [stock|parsec|driver] [MAX_MEMORY]
 # EXTRA_EMCC adds emcc flags to the parsec and driver builds.
@@ -9,6 +9,15 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 deps="${1:?deps dir}"; out="${2:?out dir}"; variant="${3:-parsec}"; maxmem="${4:-512MB}"
 export PATH="$HOME/.mcabal/bin:$PATH"
+if [ "$variant" != stock ]; then
+  # The fork in ~/.mcabal must be the one in parsec-traced/ now.
+  want="$("$here/scripts/install-fork.sh" --hash)"
+  have="$(cat "$HOME/.mcabal/parsec-traced.sha" 2>/dev/null || echo none)"
+  if [ "$want" != "$have" ]; then
+    echo "parsec-traced/ has changed since it was installed into ~/.mcabal; run spike/scripts/install-fork.sh $deps" >&2
+    exit 1
+  fi
+fi
 source "$deps/emsdk/emsdk_env.sh" >/dev/null 2>&1
 mkdir -p "$out/$variant"
 cd "$deps/MicroHs/web-mhs"
@@ -30,7 +39,7 @@ case "$variant" in
     export MHSCCFLAGS="-O3 -sASYNCIFY -sEXPORTED_FUNCTIONS=['_main','_set_input_char'] -sEXPORTED_RUNTIME_METHODS=['FS','ccall'] -sFORCE_FILESYSTEM=1 -sALLOW_MEMORY_GROWTH -sMAXIMUM_MEMORY=$maxmem -sTOTAL_STACK=5MB -sASYNCIFY_STACK_SIZE=1048576 -DUSE_WEB_INPUT -Wno-address-of-packed-member -include $compat ${EXTRA_EMCC:-}"
     main=MicroHs.Main; [ "$variant" = driver ] && main=P101Driver
     mhs -tenvironment -z -i -i../mhs -i../src -i"$here/hs" "$main" \
-      -o"$out/$variant/mhs-embed.js" --embed-packages base:ghc-compat:transformers:mtl:parsec ;;
+      -o"$out/$variant/mhs-embed.js" --embed-packages base:ghc-compat:transformers:mtl:parsec-traced ;;
   *) echo "unknown variant $variant" >&2; exit 2 ;;
 esac
 cd "$out/$variant"
