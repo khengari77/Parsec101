@@ -16,7 +16,7 @@ The messages between the worker client (main thread, `crates/worker-client`) and
 
 | `type` | Fields | Meaning |
 | --- | --- | --- |
-| `init` | `heap` (string, `+RTS -H` syntax: `32M`), `engine` (`id`, `buildUrl`, `harnessUrl`, `harnessVersion`) | Sent once, first. The worker loads MicroHs only after it. |
+| `init` | `heap` (string, `+RTS -H` syntax: `32M`), `stack` (optional, `+RTS -K` syntax: `4M`), `engine` (`id`, `buildUrl`, `harnessUrl`, `harnessVersion`) | Sent once, first. The worker loads MicroHs only after it. |
 | `run` | `runId`, `source`, `examples` (list of strings), `options` (object, optional) | Compile the source if it changed since the last good compile, then run the harness on the examples. `options` goes to the engine: `limit` (characters of each `show`n value to keep, 0 for all, default 200) now; Phase 1 adds its own. |
 | `cancel` | `runId` | Stop that run if it is still going. Ignored for any other run. |
 
@@ -24,7 +24,7 @@ The messages between the worker client (main thread, `crates/worker-client`) and
 
 | `type` | Fields | Meaning |
 | --- | --- | --- |
-| `ready` | `bootMs`, `engine` (`id`, `harnessVersion`), `heap`, `memoryBytes` | Booted and takes runs. `memoryBytes` is the wasm memory's size. |
+| `ready` | `bootMs`, `engine` (`id`, `harnessVersion`), `heap`, `stack` (if `init` set one), `memoryBytes` | Booted and takes runs. `memoryBytes` is the wasm memory's size. |
 | `compiled` | `runId`, `ok` | Compiling ended. Not sent when only the examples changed (the module isn't recompiled then). |
 | `result` | `runId`, `phase`, the phase's fields, `timings` | The run's answer. |
 | `crash` | `kind`, `reason` | The runtime is gone. The client terminates and replaces this worker. |
@@ -54,6 +54,17 @@ A diagnostic is `{ "line", "column", "message" }`. Lines and columns count from 
 | `internal` | the worker's own code failed |
 
 The client adds two outcomes the worker can't report itself: `timeout` (no answer within the run timeout) and a crash of kind `boot` (no `ready` within the boot timeout).
+
+## How a cancel works
+
+The worker stops a run with Ctrl-C (`set_input_char(3)`), which makes MicroHs throw `UserInterrupt` at its next check, about every 32 ms while it evaluates. The REPL catches exceptions only while it evaluates an expression; an interrupt that lands while it imports, compiles or reads a line ends the REPL ("uncaught exception: user interrupt"). A random-cancel stress test on the real build hit that within 30 cancels before the rules below. So (`runtime/worker/runtime.js`, `harnessMain`):
+
+- The harness runs as `putStrLn "@@RUN<nonce>@@" >> Harness.main >> <wait>`. Ctrl-C is sent only between the `@@RUN` line and the harness's result, and only once.
+- A cancel that comes earlier waits: during the import it skips the harness altogether, and during the compile of the expression it waits for the `@@RUN` line. A compile can't loop, so this costs at most the rest of a compile (about 0.5 s).
+- An interrupt sent just before the harness finishes can still be pending when it returns. The `<wait>` loops while `ex/cancel` holds `1`, still inside the evaluation, until the pending interrupt ends it. The worker writes `1` there just before it sends Ctrl-C, and JavaScript and the wasm share one thread, so the wait loops only when an interrupt is on its way.
+- After a cancel the next run imports again.
+
+A run is answered `cancelled` even if it finished first. The client terminates a worker whose cancel isn't answered within its grace (1.5 s by default).
 
 ## Harness I/O, version 0
 

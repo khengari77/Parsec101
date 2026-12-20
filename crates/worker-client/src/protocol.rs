@@ -65,6 +65,10 @@ pub enum ToWorker {
     Init {
         /// MicroHs's heap in cells, as `+RTS -H` takes it: `32M`.
         heap: String,
+        /// MicroHs's evaluation stack in slots, as `+RTS -K` takes it:
+        /// `4M`. MicroHs's own default when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stack: Option<String>,
         /// What to load.
         engine: Engine,
     },
@@ -103,6 +107,9 @@ pub enum FromWorker {
         engine: EngineInfo,
         /// The heap it booted with.
         heap: String,
+        /// The stack it booted with, if `init` set one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stack: Option<String>,
         /// The size of the wasm memory after booting.
         memory_bytes: u64,
     },
@@ -269,8 +276,8 @@ fn head(json: &str) -> Result<serde_json::Value, DecodeError> {
     }
 }
 
-/// Whether `heap` is what `+RTS -H` takes: a whole number of cells,
-/// optionally in K or M.
+/// Whether `heap` is what `+RTS -H` (and `-K`) take: a whole number of
+/// cells (or stack slots), optionally in K or M.
 #[must_use]
 pub fn valid_heap(heap: &str) -> bool {
     let digits = heap.strip_suffix(['K', 'M']).unwrap_or(heap);
@@ -303,6 +310,9 @@ fn check_timings(t: &serde_json::Map<String, serde_json::Value>) -> Result<(), D
 fn check_to_worker(msg: &ToWorker) -> Result<(), DecodeError> {
     match msg {
         ToWorker::Init { heap, .. } if !valid_heap(heap) => Err(invalid("heap must look like 32M")),
+        ToWorker::Init { stack: Some(stack), .. } if !valid_heap(stack) => {
+            Err(invalid("stack must look like 4M"))
+        }
         ToWorker::Init { .. } => Ok(()),
         ToWorker::Run { run_id, .. } | ToWorker::Cancel { run_id } => check_run_id(*run_id),
     }
@@ -310,11 +320,14 @@ fn check_to_worker(msg: &ToWorker) -> Result<(), DecodeError> {
 
 fn check_from_worker(msg: &FromWorker) -> Result<(), DecodeError> {
     match msg {
-        FromWorker::Ready { boot_ms, heap, .. } => {
+        FromWorker::Ready { boot_ms, heap, stack, .. } => {
             if !boot_ms.is_finite() || *boot_ms < 0.0 {
                 return Err(invalid("bootMs must be 0 or more"));
             }
-            if valid_heap(heap) { Ok(()) } else { Err(invalid("heap must look like 32M")) }
+            if !valid_heap(heap) || !stack.as_deref().is_none_or(valid_heap) {
+                return Err(invalid("heap and stack must look like 32M"));
+            }
+            Ok(())
         }
         FromWorker::Compiled { run_id, .. } => check_run_id(*run_id),
         FromWorker::Result { run_id, outcome, timings } => {

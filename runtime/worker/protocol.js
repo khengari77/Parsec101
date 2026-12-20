@@ -10,7 +10,8 @@
 
   const PROTOCOL = 1;
 
-  // What MicroHs's +RTS -H takes: a whole number of cells, optionally in K or M.
+  // What MicroHs's +RTS -H and -K take: a whole number of cells or stack
+  // slots, optionally in K or M.
   const HEAP = /^[1-9][0-9]*[KM]?$/;
   const PHASES = ['run', 'compile', 'runtime-error', 'rejected', 'cancelled'];
   const CRASH_KINDS = ['oom', 'stack', 'trap', 'exit', 'load', 'protocol', 'internal'];
@@ -55,6 +56,7 @@
       case 'init': {
         const e = msg.engine;
         if (typeof msg.heap !== 'string' || !HEAP.test(msg.heap)) return bad('init.heap must look like 32M');
+        if (msg.stack !== undefined && (typeof msg.stack !== 'string' || !HEAP.test(msg.stack))) return bad('init.stack must look like 4M');
         if (!isObject(e) || typeof e.id !== 'string' || typeof e.buildUrl !== 'string' || typeof e.harnessUrl !== 'string' || !isCount(e.harnessVersion)) {
           return bad('init.engine needs id, buildUrl, harnessUrl and harnessVersion');
         }
@@ -92,6 +94,7 @@
         if (!isNumber(msg.bootMs) || /** @type {number} */ (msg.bootMs) < 0) return bad('ready.bootMs must be a number, 0 or more');
         if (!isObject(e) || typeof e.id !== 'string' || !isCount(e.harnessVersion)) return bad('ready.engine needs id and harnessVersion');
         if (typeof msg.heap !== 'string' || !HEAP.test(msg.heap)) return bad('ready.heap must look like 32M');
+        if (msg.stack !== undefined && (typeof msg.stack !== 'string' || !HEAP.test(msg.stack))) return bad('ready.stack must look like 4M');
         if (!isCount(msg.memoryBytes)) return bad('ready.memoryBytes must be a whole number');
         return null;
       }
