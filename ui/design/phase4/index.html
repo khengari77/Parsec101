@@ -98,6 +98,8 @@
 html, body { margin: 0; height: 100%; }
 body { background: var(--p101-bg); color: var(--p101-text); font: var(--p101-text-size)/1.45 var(--p101-font-ui); }
 button, select, input { font: inherit; color: inherit; }
+select { background: var(--p101-surface); border: 1px solid var(--p101-border); border-radius: 4px; }
+.tests .linkish { text-align: left; }
 code, .mono { font-family: var(--p101-font-mono); font-size: var(--p101-mono-size); }
 :focus-visible { outline: 2px solid var(--p101-focus); outline-offset: 1px; }
 .p101-top { display: flex; gap: var(--p101-space-3); align-items: center; padding: var(--p101-space-2) var(--p101-space-3); background: var(--p101-surface); border-bottom: 1px solid var(--p101-border); flex-wrap: wrap; }
@@ -1265,6 +1267,7 @@ if (typeof module !== "undefined") module.exports = { attemptTree, consumed, anc
       else if (a.ev === "rewind") summary = n.label ? `try inside ${n.label} went back to ${a.at}` : `try went back to ${a.at}`;
       else if (a.ev === "commit") summary = "no other alternative tried";
       else if (a.ev === "fail-empty" && a.end > a.at) summary = `error at ${a.end}`;
+      else if (a.ev === "enter" && n.outcome === "open") summary = "no outcome recorded (the log hit its cap)";
       const d = r.collapsed || isEnter ? first.depth : a.depth;
       const twisty = hasKids && (isEnter || r.collapsed) ? h("button", { class: "twisty", type: "button", tabindex: -1, "aria-label": r.collapsed ? "expand" : "collapse",
         onclick: (evt) => { evt.stopPropagation(); toggleFold(n); } }, r.collapsed ? "\u25b6" : "\u25bc") : h("span", { class: "twisty" });
