@@ -188,7 +188,7 @@ Six phases, each closed by an exit gate. Phase 0 is the decision point: if Micro
 
 *Diagram: Phase 0 decides whether to build on MicroHs (roadmap · 6 phases, each with an exit gate)*
 
-Phases 1 and 2 touch no UI, so the engine and runtime are proven with native and headless tests before any interface work. The latency budget for the Phase 0 gate is still to be set; pick a number before running the spike.
+Phases 1 and 2 touch no UI, so the engine and runtime are proven with native and headless tests before any interface work. Phase 0 is done: MicroHs stays, in the fallback zone of the latency budget. The current phases, gates and order of work are in `docs/roadmap.md`.
 
 ## Testing
 

@@ -5,7 +5,7 @@ A regex101-style playground for Haskell's `Text.Parsec`: paste a parser and some
 Status: Phase 0 (feasibility) is done; Phase 1, the traced parsec engine, is next.
 
 - [Build plan](docs/build-plan.md): goals, architecture, trace contract, interface, risks.
-- [Roadmap](docs/roadmap.md): phases, exit gates, the Phase 0 spike and its latency budget, and open decisions.
+- [Roadmap](docs/roadmap.md): phases, exit gates, status, order of work and open decisions. Progress is tracked in issue #21.
 - [Edit timing](docs/edit-timing.md): when an edit starts a run, and what stays on screen meanwhile. Code in `crates/` (`cargo test --release`).
 
 ## Licence
