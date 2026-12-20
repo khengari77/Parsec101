@@ -25,9 +25,16 @@
 //!   took longer than [`Config::boot_timeout`], the active worker is
 //!   replaced by the spare when there is one ([`Spare::Warm`]), or by a new
 //!   worker. A spare is started only after the active worker has answered a
-//!   run, so it never slows the cold start. After
-//!   [`Config::max_boot_failures`] failed boots in a row the supervisor
-//!   stops starting workers and answers every run [`Answer::Broken`].
+//!   run, so it never slows the cold start.
+//! - **Failed boots.** A new active worker after a failed boot starts after a
+//!   delay that grows with each failure in a row ([`Config::boot_backoff`],
+//!   tripled each time). After [`Config::max_boot_failures`] failed boots in
+//!   a row, or at once when the worker speaks another protocol (a stale
+//!   bundle, which a retry can't fix), the supervisor stops starting workers
+//!   and answers every run [`Answer::Broken`] until [`Supervisor::restart`].
+//!   A worker that dies after `ready` but before its first run counts as a
+//!   failed boot. A spare's failed boots are counted apart: after as many,
+//!   no more spares are started, and the active worker carries on.
 //! - **Recycling.** MicroHs's REPL gets slower with every module it compiles
 //!   (about 14 ms more per code edit, measured in Phase 2: 0.75 s rising to
 //!   3.3 s after 128 edits, with or without cancels). So after
@@ -38,7 +45,7 @@
 //! - **Stale messages.** A message from a worker that was replaced, or about
 //!   a run that already has its answer, changes nothing.
 
-use crate::protocol::{CrashKind, Engine, FromWorker, Outcome, RunId, RunOptions, ToWorker};
+use crate::protocol::{CrashKind, Engine, EngineInfo, FromWorker, Outcome, RunId, RunOptions, ToWorker};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -94,6 +101,9 @@ pub struct Config {
     pub spare: Spare,
     /// Failed boots in a row before the supervisor gives up.
     pub max_boot_failures: u32,
+    /// The delay before the first retry after a failed boot; each further
+    /// failure in a row triples it.
+    pub boot_backoff: Millis,
     /// Replace the active worker once it has compiled this many modules,
     /// at its next idle moment; `None` never does.
     pub recycle_after: Option<u32>,
@@ -102,7 +112,8 @@ pub struct Config {
 impl Config {
     /// The decided defaults (`docs/phase2-plan.md`): a 32M heap, a 4M
     /// stack, no spare, soft cancel, a 5 s run timeout, a 3 s cancel grace,
-    /// a 60 s boot timeout, and a new worker after 20 compiles.
+    /// a 60 s boot timeout, 3 boots (retried after 1 s, then 3 s), and a new
+    /// worker after 20 compiles.
     #[must_use]
     pub fn new(engine: Engine) -> Self {
         Self {
@@ -115,6 +126,7 @@ impl Config {
             supersede: Supersede::Cancel,
             spare: Spare::None,
             max_boot_failures: 3,
+            boot_backoff: 1_000,
             recycle_after: Some(20),
         }
     }
@@ -142,6 +154,9 @@ pub enum Answer {
     Done {
         /// What the worker reported.
         outcome: Outcome,
+        /// The worker's timings in milliseconds, by name (`compileMs`,
+        /// `runMs`, ... as `docs/runtime-protocol.md` lists them).
+        timings: serde_json::Map<String, serde_json::Value>,
     },
     /// Cancelled with [`Supervisor::cancel`].
     Cancelled,
@@ -162,6 +177,32 @@ pub enum Answer {
         /// The last failure.
         reason: String,
     },
+}
+
+impl Answer {
+    /// A timing from a [`Answer::Done`], in milliseconds.
+    #[must_use]
+    pub fn timing(&self, name: &str) -> Option<f64> {
+        match self {
+            Self::Done { timings, .. } => timings.get(name).and_then(serde_json::Value::as_f64),
+            _ => None,
+        }
+    }
+}
+
+/// What a worker said when it booted (its `ready` message).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReadyInfo {
+    /// How long it took to boot, in milliseconds.
+    pub boot_ms: f64,
+    /// The engine it loaded.
+    pub engine: EngineInfo,
+    /// Its heap.
+    pub heap: String,
+    /// Its stack, if set.
+    pub stack: Option<String>,
+    /// Its wasm memory after booting, in bytes.
+    pub memory_bytes: u64,
 }
 
 /// What the caller must do.
@@ -247,6 +288,10 @@ struct Worker {
     state: State,
     /// Modules it has compiled (its `compiled` messages).
     compiles: u32,
+    /// Whether a run was ever sent to it.
+    used: bool,
+    /// Its `ready` message, once booted.
+    info: Option<ReadyInfo>,
 }
 
 /// The supervisor. See the module documentation.
@@ -262,6 +307,11 @@ pub struct Supervisor {
     /// Runs that have an answer and are no longer tracked are simply absent;
     /// runs in the system are the waiting one and the one in flight.
     boot_failures: u32,
+    /// The spare's failed boots in a row.
+    spare_failures: u32,
+    /// When to start a new active worker, after a failed boot; the active
+    /// slot is empty until then.
+    respawn_at: Option<Millis>,
     broken: Option<String>,
     /// Whether the active worker has answered a run since it booted (the
     /// spare is started only then).
@@ -280,6 +330,8 @@ impl Supervisor {
             spare: None,
             waiting: None,
             boot_failures: 0,
+            spare_failures: 0,
+            respawn_at: None,
             broken: None,
             active_answered: false,
         };
@@ -327,6 +379,28 @@ impl Supervisor {
     #[must_use]
     pub fn workers(&self) -> Vec<WorkerId> {
         self.active.iter().chain(self.spare.iter()).map(|w| w.id).collect()
+    }
+
+    /// What the active worker said when it booted, once it has.
+    #[must_use]
+    pub fn ready_info(&self) -> Option<&ReadyInfo> {
+        self.active.as_ref().and_then(|w| w.info.as_ref())
+    }
+
+    /// Starts over after [`Status::Broken`]: forgets the failed boots and
+    /// starts a worker. Does nothing otherwise.
+    pub fn restart(&mut self, now: Millis) -> Vec<Command> {
+        let mut out = Vec::new();
+        if self.broken.take().is_some() {
+            self.boot_failures = 0;
+            self.spare_failures = 0;
+            self.respawn_at = None;
+            if self.active.is_none() {
+                let w = self.spawn(now, &mut out);
+                self.active = Some(w);
+            }
+        }
+        out
     }
 
     /// The run in flight, if any.
@@ -405,13 +479,19 @@ impl Supervisor {
             return out;
         }
         match msg {
-            FromWorker::Ready { .. } => {
+            FromWorker::Ready { boot_ms, engine, heap, stack, memory_bytes } => {
                 let w = if is_active { self.active.as_mut() } else { self.spare.as_mut() };
                 if let Some(w) = w
                     && matches!(w.state, State::Booting { .. })
                 {
                     w.state = State::Idle;
-                    self.boot_failures = 0;
+                    w.info = Some(ReadyInfo { boot_ms, engine, heap, stack, memory_bytes });
+                    // The active worker's failed boots are forgotten at its
+                    // first run (`dispatch`), since one that dies before it
+                    // still counts as a failed boot.
+                    if is_spare {
+                        self.spare_failures = 0;
+                    }
                 }
                 if is_active {
                     self.dispatch(now, &mut out);
@@ -428,7 +508,7 @@ impl Supervisor {
                     }
                 }
             }
-            FromWorker::Result { run_id, outcome, .. } => {
+            FromWorker::Result { run_id, outcome, timings } => {
                 if is_active
                     && let Some(Worker { state: State::Busy(f), .. }) = &self.active
                     && f.run == run_id
@@ -437,7 +517,7 @@ impl Supervisor {
                         (Some((CancelReason::User, _)), _) => Answer::Cancelled,
                         (Some((CancelReason::Superseded, _)), _) => Answer::Superseded,
                         (Some((CancelReason::Timeout, _)), _) => Answer::TimedOut,
-                        (None, outcome) => Answer::Done { outcome },
+                        (None, outcome) => Answer::Done { outcome, timings },
                     };
                     out.push(Command::Finished { run: run_id, answer });
                     if let Some(w) = self.active.as_mut() {
@@ -486,6 +566,14 @@ impl Supervisor {
                 &mut out,
             );
         }
+        if let Some(at) = self.respawn_at
+            && now >= at
+        {
+            self.respawn_at = None;
+            let w = self.spawn(now, &mut out);
+            self.active = Some(w);
+            return out;
+        }
         let Some(active) = &self.active else { return out };
         match &active.state {
             State::Booting { until } if now >= *until => {
@@ -533,6 +621,9 @@ impl Supervisor {
     pub fn next_wakeup(&self) -> Option<Millis> {
         let mut at: Option<Millis> = None;
         let mut consider = |t: Millis| at = Some(at.map_or(t, |a| a.min(t)));
+        if let Some(t) = self.respawn_at {
+            consider(t);
+        }
         for w in self.active.iter().chain(self.spare.iter()) {
             match &w.state {
                 State::Booting { until } => consider(*until),
@@ -559,6 +650,8 @@ impl Supervisor {
             id,
             state: State::Booting { until: now.saturating_add(self.config.boot_timeout) },
             compiles: 0,
+            used: false,
+            info: None,
         }
     }
 
@@ -577,6 +670,7 @@ impl Supervisor {
             && self.spare.is_none()
             && self.active_answered
             && self.broken.is_none()
+            && self.spare_failures < self.config.max_boot_failures
         {
             let w = self.spawn(now, out);
             self.spare = Some(w);
@@ -590,6 +684,8 @@ impl Supervisor {
             return;
         }
         let Some((run, req)) = self.waiting.take() else { return };
+        active.used = true;
+        self.boot_failures = 0;
         active.state = State::Busy(InFlight {
             run,
             deadline: now.saturating_add(self.config.run_timeout),
@@ -637,12 +733,20 @@ impl Supervisor {
         reason: String,
         out: &mut Vec<Command>,
     ) {
-        let booting = |w: &Worker| matches!(w.state, State::Booting { .. });
+        // Booting, or booted and never given a run: either way it never
+        // worked, which a retry may not fix.
+        let failed_boot = |w: &Worker| matches!(w.state, State::Booting { .. }) || !w.used;
+        // Another protocol (or garbage) from a booting worker means a stale
+        // or broken bundle: the same script would say the same again.
+        let fatal = kind == Some(CrashKind::Protocol);
         if self.spare.as_ref().is_some_and(|w| w.id == worker) {
             let sp = self.spare.take();
             out.push(Command::Terminate { worker });
-            if sp.as_ref().is_some_and(booting) {
-                self.boot_failed(reason, out);
+            if sp.as_ref().is_some_and(failed_boot) {
+                self.spare_failures = self.spare_failures.saturating_add(1);
+                if fatal {
+                    self.spare_failures = self.config.max_boot_failures;
+                }
             }
             // A new spare comes after the next answered run.
             return;
@@ -651,7 +755,7 @@ impl Supervisor {
         if active.id != worker {
             return;
         }
-        let was_booting = booting(active);
+        let was_failed_boot = failed_boot(active);
         if let State::Busy(f) = &active.state {
             let answer = match f.cancel {
                 Some((CancelReason::User, _)) => Answer::Cancelled,
@@ -661,32 +765,49 @@ impl Supervisor {
             };
             out.push(Command::Finished { run: f.run, answer });
         }
-        if was_booting {
-            self.boot_failed(reason, out);
-            if self.broken.is_some() {
-                if let Some(old) = self.active.take() {
-                    out.push(Command::Terminate { worker: old.id });
-                }
-                return;
-            }
+        if !was_failed_boot {
+            self.replace_active(now, out);
+            self.dispatch(now, out);
+            return;
         }
-        self.replace_active(now, out);
-        self.dispatch(now, out);
+        if let Some(old) = self.active.take() {
+            out.push(Command::Terminate { worker: old.id });
+        }
+        self.active_answered = false;
+        self.boot_failed(fatal, reason, out);
+        if self.broken.is_some() {
+            return;
+        }
+        // A booted spare takes over at once; otherwise a new worker starts
+        // after the backoff.
+        if let Some(sp) = self.spare.take() {
+            self.active = Some(sp);
+            self.dispatch(now, out);
+        } else {
+            let exp = self.boot_failures.saturating_sub(1).min(10);
+            let delay = self.config.boot_backoff.saturating_mul(3_u64.saturating_pow(exp));
+            self.respawn_at = Some(now.saturating_add(delay));
+        }
     }
 
-    fn boot_failed(&mut self, reason: String, out: &mut Vec<Command>) {
-        self.boot_failures += 1;
-        if self.boot_failures >= self.config.max_boot_failures {
-            let reason = format!(
-                "the runtime failed to start {} times in a row; the last time: {reason}",
-                self.boot_failures
-            );
+    fn boot_failed(&mut self, fatal: bool, reason: String, out: &mut Vec<Command>) {
+        self.boot_failures = self.boot_failures.saturating_add(1);
+        if fatal || self.boot_failures >= self.config.max_boot_failures {
+            let reason = if fatal {
+                format!("the runtime can't be used: {reason}")
+            } else {
+                format!(
+                    "the runtime failed to start {} times in a row; the last time: {reason}",
+                    self.boot_failures
+                )
+            };
             if let Some((run, _)) = self.waiting.take() {
                 out.push(Command::Finished { run, answer: Answer::Broken { reason: reason.clone() } });
             }
             if let Some(sp) = self.spare.take() {
                 out.push(Command::Terminate { worker: sp.id });
             }
+            self.respawn_at = None;
             self.broken = Some(reason);
         }
     }
