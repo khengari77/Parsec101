@@ -243,7 +243,7 @@ impl Sim {
                     if let Some(old) = self.answered.get(&run) {
                         return Err(format!("run {run} answered twice: {old:?} then {answer:?}"));
                     }
-                    if let Answer::Done(o) = &answer
+                    if let Answer::Done { outcome: o } = &answer
                         && self.sent_outcome.get(&run) != Some(o)
                     {
                         return Err(format!(

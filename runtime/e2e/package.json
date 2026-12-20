@@ -1,0 +1,8 @@
+{
+  "name": "parsec101-runtime-e2e",
+  "private": true,
+  "description": "Playwright tests of the Phase 2 runtime in headless Chrome and Firefox (e2e.cjs). Chrome for Testing is pinned in spike/toolchain.env; Firefox comes with this Playwright version.",
+  "dependencies": {
+    "playwright": "1.63.0"
+  }
+}

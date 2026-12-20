@@ -110,7 +110,7 @@ fn a_run_waits_for_the_boot_and_is_answered_once() {
     let out = s.message(900, 1, FromWorker::Compiled { run_id: r, ok: true });
     assert_eq!(out, vec![Command::Compiled { run: r, ok: true }]);
     let out = s.message(1500, 1, result(r));
-    assert_eq!(finished(&out), vec![(r, Answer::Done(Outcome::Run { json: "{}".into() }))]);
+    assert_eq!(finished(&out), vec![(r, Answer::Done { outcome: Outcome::Run { json: "{}".into() } })]);
     // A duplicate answer changes nothing.
     assert!(s.message(1600, 1, result(r)).is_empty());
     assert_eq!(s.status(), Status::Idle);

@@ -32,6 +32,7 @@
 //!   a run that already has its answer, changes nothing.
 
 use crate::protocol::{CrashKind, Engine, FromWorker, Outcome, RunId, RunOptions, ToWorker};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Milliseconds on the caller's clock.
@@ -41,7 +42,8 @@ pub type Millis = u64;
 pub type WorkerId = u64;
 
 /// What happens to the run in flight when a newer run is requested.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Supersede {
     /// Let it finish; the newer run waits.
     Wait,
@@ -53,7 +55,8 @@ pub enum Supersede {
 }
 
 /// Whether a booted worker is kept in reserve.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Spare {
     /// No spare: a replaced worker is replaced by a new one, which boots.
     None,
@@ -117,12 +120,18 @@ pub struct Request {
     pub options: RunOptions,
 }
 
-/// The one answer every run gets.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The one answer every run gets. As JSON (for the JavaScript API) it is an
+/// object with `answer` set to the variant's name in kebab case; `done`
+/// carries the worker's outcome under `outcome`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "answer", rename_all = "kebab-case")]
 pub enum Answer {
     /// The worker answered: the harness ran, or the module didn't compile,
     /// threw or was refused.
-    Done(Outcome),
+    Done {
+        /// What the worker reported.
+        outcome: Outcome,
+    },
     /// Cancelled with [`Supervisor::cancel`].
     Cancelled,
     /// Replaced by a newer run, before or while it ran.
@@ -130,6 +139,7 @@ pub enum Answer {
     /// Took longer than the run timeout.
     TimedOut,
     /// Its worker died.
+    #[serde(rename_all = "camelCase")]
     Crashed {
         /// Why.
         kind: CrashKind,
@@ -182,7 +192,8 @@ pub enum Command {
 }
 
 /// Where the runtime stands, for the UI.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Status {
     /// The active worker is booting.
     Booting,
@@ -410,7 +421,7 @@ impl Supervisor {
                         (Some((CancelReason::User, _)), _) => Answer::Cancelled,
                         (Some((CancelReason::Superseded, _)), _) => Answer::Superseded,
                         (Some((CancelReason::Timeout, _)), _) => Answer::TimedOut,
-                        (None, o) => Answer::Done(o),
+                        (None, outcome) => Answer::Done { outcome },
                     };
                     out.push(Command::Finished { run: run_id, answer });
                     if let Some(w) = self.active.as_mut() {

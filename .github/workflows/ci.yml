@@ -80,6 +80,8 @@ jobs:
         # Rust: every crate wherever it lives, plus Cargo, toolchain, clippy, rustfmt and deny config.
         # Haskell: also spike/toolchain.env, which pins the parsec source the type-check builds against.
         env:
+          # MicroHs job: also the runtime, and the Rust worker client its browser tests build.
+          RUNTIME_HASH: ${{ hashFiles('runtime/**', 'crates/worker-client/**', 'Cargo.lock', 'rust-toolchain', 'rust-toolchain.toml') }}
           RUST_HASH: ${{ hashFiles('**/Cargo.toml', 'Cargo.lock', '**/*.rs', 'crates/**', '.cargo/**', 'rust-toolchain', 'rust-toolchain.toml', 'clippy.toml', '.clippy.toml', 'rustfmt.toml', '.rustfmt.toml', 'deny.toml', 'ci/**', '.github/workflows/ci.yml') }}
           HASKELL_HASH: ${{ hashFiles('**/*.hs', 'spike/toolchain.env', 'ci/**', '.github/workflows/ci.yml') }}
           MICROHS_HASH: ${{ hashFiles('spike/**', 'ci/**', '.github/workflows/ci.yml') }}
@@ -87,7 +89,7 @@ jobs:
           {
             echo "rust=passed-rust-v1-$RUST_HASH"
             echo "haskell=passed-haskell-v1-$HASKELL_HASH"
-            echo "microhs=passed-microhs-v1-$MICROHS_HASH"
+            echo "microhs=passed-microhs-v1-$MICROHS_HASH-$RUNTIME_HASH"
           } | tee -a "$GITHUB_OUTPUT"
       - id: rust-passed
         if: github.event_name == 'pull_request'
@@ -255,6 +257,17 @@ jobs:
           else
             cargo build --workspace --lib --release --locked --target wasm32-unknown-unknown
           fi
+      - name: clippy for wasm32 (the worker client's browser shell), warnings are errors
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        # The web module exists only on wasm32, so the host clippy runs above don't see it.
+        run: >
+          cargo clippy -p worker-client --target wasm32-unknown-unknown --lib --all-features --locked --
+          -D warnings
+          -D clippy::cast_possible_truncation -D clippy::cast_possible_wrap
+          -D clippy::cast_sign_loss -D clippy::cast_lossless
+          -D clippy::dbg_macro -D clippy::todo -D clippy::unimplemented
+          -D clippy::print_stdout -D clippy::print_stderr -D clippy::exit
+          -D clippy::mem_forget -D clippy::undocumented_unsafe_blocks
       - name: Remember that these inputs passed (main only)
         if: success() && github.ref == 'refs/heads/main'
         run: mkdir -p "$RUNNER_TEMP/passed" && date -u > "$RUNNER_TEMP/passed/at"
@@ -452,6 +465,25 @@ jobs:
         run: |
           PARSEC_SRC="$DEPS/hackage/parsec-3.1.18.0/src" \
             spike/scripts/quickcheck.sh "$BUILD/parsec" "$QC_CASES" date json:json-exact expr:expr-exact
+      - name: "Phase 2 runtime on the web build in Node: each grammar equals GHC, errors, cancels, runaways, stack overflows"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: node runtime/test/real/real.cjs "$BUILD/parsec" "$RUNNER_TEMP/smoke"
+      - id: e2e-setup
+        name: Rust for wasm32, wasm-bindgen, Playwright's Firefox, and the runtime's test site
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$RUST_TOOLCHAIN"
+          ci/install-tools.sh wasm-bindgen
+          npm ci --prefix runtime/e2e --no-audit --no-fund
+          npx --prefix runtime/e2e playwright install --with-deps firefox
+          runtime/e2e/make-site.sh "$BUILD/parsec" "$RUNNER_TEMP/runtime-site"
+      - name: "Phase 2 exit gate in headless Chrome: the Rust client and the worker give GHC's JSON; cancels, timeouts, crashes, recovery"
+        if: ${{ !cancelled() && steps.e2e-setup.outcome == 'success' }}
+        run: node runtime/e2e/e2e.cjs "$RUNNER_TEMP/runtime-site" "$RUNNER_TEMP/smoke" chromium "$CHROME_DIR/chrome-linux64/chrome" "$RUNNER_TEMP/e2e-chromium.json"
+      - name: "Phase 2 exit gate in headless Firefox: the same checks"
+        if: ${{ !cancelled() && steps.e2e-setup.outcome == 'success' }}
+        run: node runtime/e2e/e2e.cjs "$RUNNER_TEMP/runtime-site" "$RUNNER_TEMP/smoke" firefox "" "$RUNNER_TEMP/e2e-firefox.json"
       - name: Remember that these inputs passed (main only)
         if: success() && github.ref == 'refs/heads/main'
         run: mkdir -p "$RUNNER_TEMP/passed" && date -u > "$RUNNER_TEMP/passed/at"
@@ -469,6 +501,8 @@ jobs:
             ${{ runner.temp }}/bench.json
             ${{ runner.temp }}/runaway.json
             ${{ runner.temp }}/sizes.txt
+            ${{ runner.temp }}/e2e-chromium.json
+            ${{ runner.temp }}/e2e-firefox.json
           if-no-files-found: ignore
           retention-days: 14
 

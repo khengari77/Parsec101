@@ -2,14 +2,18 @@
 --
 -- For random batches of inputs (valid ones from Gen.genValid, and mutations
 -- of them), the browser build of MicroHs (driven through web/oracle.cjs, the
--- same wasm and session code the Web Worker uses) must print exactly the JSON
+-- same wasm and runtime code the Web Worker uses) must print exactly the JSON
 -- that the same Harness and grammar print when compiled with GHC.
 --
 -- Each case also edits the user module (a random trailing comment, so the
 -- runtime recompiles it), keeps it unchanged (so the runtime skips the
 -- re-import, the path test-string edits take), or breaks it first, to check
--- that the runtime reports a compile error and then recovers. Values are
--- compared whole: the oracle turns off the harness's 200-character cut.
+-- that the runtime reports a compile error and then recovers. One case in
+-- five first starts a run and cancels it after a random delay (Ctrl-C, as
+-- the Phase 2 runtime does when a newer edit supersedes a run), so the
+-- answer that follows also checks that a cancel leaves the runtime correct.
+-- Values are compared whole: the oracle turns off the harness's
+-- 200-character cut.
 --
 -- Built once per grammar: ghc -i<grammar> -ihs -itest/gen/<grammar> test/Differential.hs
 -- Usage: differential BUILD_DIR GRAMMAR_DIR CASES
@@ -36,7 +40,9 @@ import UserParser (parser)
 data Edit = Comment String | Same | Break String
   deriving Show
 
-data Case = Case Edit [String]
+-- The edit, an optional cancelled run first (cancelled after this many
+-- milliseconds), and the inputs.
+data Case = Case Edit (Maybe Int) [String]
   deriving Show
 
 -- A mutation of a valid input: insert, delete or replace characters, or cut it.
@@ -64,10 +70,13 @@ genEdit = frequency
   , (1, Break <$> elements ["\nbroken = (\n", "\nimport Nowhere.At.All\n", "\nx :: Int\nx = \"not an int\"\n"]) ]
 
 instance Arbitrary Case where
-  arbitrary = Case <$> genEdit <*> (choose (1, 5) >>= \n -> vectorOf n genInput)
-  shrink (Case e xs) =
-    [ Case e' xs | e' <- shrinkEdit e ] ++
-    [ Case e ys | ys <- shrinkList shrinkInput xs, not (null ys) ]
+  arbitrary = Case <$> genEdit
+                   <*> frequency [(4, return Nothing), (1, Just <$> choose (0, 1500))]
+                   <*> (choose (1, 5) >>= \n -> vectorOf n genInput)
+  shrink (Case e cancel xs) =
+    [ Case e' cancel xs | e' <- shrinkEdit e ] ++
+    [ Case e Nothing xs | isJust cancel ] ++
+    [ Case e cancel ys | ys <- shrinkList shrinkInput xs, not (null ys) ]
     where
       shrinkEdit (Break _) = [Comment ""]
       shrinkEdit (Comment c) | not (null c) = [Comment ""]
@@ -108,10 +117,15 @@ stopOracle (Oracle _ _ ref) = do
     Nothing -> return ()
 
 ask :: Oracle -> String -> [String] -> IO (String, String)
-ask oracle suffix inputs = do
+ask oracle = askCancel oracle Nothing
+
+-- With Just ms, the oracle cancels the run after ms milliseconds.
+askCancel :: Oracle -> Maybe Int -> String -> [String] -> IO (String, String)
+askCancel oracle cancel suffix inputs = do
   (hin, hout, _) <- start oracle
   r <- try (do
-    hPutStrLn hin ("{\"suffix\":" ++ jstr suffix ++ ",\"inputs\":[" ++ commaSep (map jstr inputs) ++ "]}")
+    hPutStrLn hin ("{\"suffix\":" ++ jstr suffix ++ ",\"inputs\":[" ++ commaSep (map jstr inputs) ++ "]"
+                   ++ maybe "" (\ms -> ",\"cancelAfterMs\":" ++ show ms) cancel ++ "}")
     hFlush hin
     phase <- hGetLine hout
     json <- hGetLine hout
@@ -126,8 +140,15 @@ ask oracle suffix inputs = do
 
 -- The suffix of the last module that compiled, for the Same edit.
 prop_sameAsGhc :: Oracle -> IORef Int -> IORef (Maybe String) -> Case -> Property
-prop_sameAsGhc oracle counter lastGood (Case edit inputs) = monadicIO $ do
+prop_sameAsGhc oracle counter lastGood (Case edit cancel inputs) = monadicIO $ do
   n <- run (atomicModifyIORef' counter (\k -> (k + 1, k)))
+  -- A run cancelled partway: whatever it answers, the runtime must stay correct.
+  case cancel of
+    Just ms -> do
+      (phase, _) <- run (askCancel oracle (Just ms) ("\n-- cancelled " ++ show n ++ "\n") inputs)
+      monitor (counterexample ("the cancelled run gave phase " ++ phase))
+      assert (phase `elem` ["cancelled", "run"])
+    Nothing -> return ()
   -- A broken module must give a compile error, and the next request must recover.
   case edit of
     Break b -> do
@@ -147,6 +168,7 @@ prop_sameAsGhc oracle counter lastGood (Case edit inputs) = monadicIO $ do
   monitor (counterexample ("phase: " ++ phase ++ "\nbrowser build: " ++ json ++ "\nGHC:           " ++ expected))
   monitor (classify (any (elem '\x0628') inputs || any (elem '\x1F600') inputs) "non-ASCII input")
   monitor (classify (case edit of Break _ -> True; _ -> False) "broken module first")
+  monitor (classify (isJust cancel) "cancelled run first")
   -- A Same edit with no module that compiled before sends a new suffix, so
   -- it recompiles: count it only when the module really is unchanged.
   monitor (classify (case edit of Same -> isJust prev; _ -> False) "module unchanged (no re-import)")

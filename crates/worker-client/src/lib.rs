@@ -5,8 +5,12 @@
 //! - [`supervisor`]: a pure state machine that decides which worker runs
 //!   what, and handles cancels, timeouts, crashes and the spare worker.
 //!
-//! The browser shell that carries out the supervisor's commands comes next;
-//! see `docs/phase2-plan.md`.
+//! - `web` (wasm32 only): the browser shell that carries out the
+//!   supervisor's commands with real Web Workers and timers.
+//!
+//! The plan is `docs/phase2-plan.md`.
 
 pub mod protocol;
 pub mod supervisor;
+#[cfg(target_arch = "wasm32")]
+pub mod web;
