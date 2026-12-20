@@ -157,8 +157,9 @@ pub fn span_at(flat: &[FlatSpan], o: u64) -> Option<&FlatSpan> {
 
 /// The span marks for the test string, UTF-16, outer spans first. Empty and
 /// quiet spans are left out; the rest get `p101-span`, `data-depth` (from
-/// the shown depth), `data-label`, a `title`, and `is-selected` or
-/// `is-hovered` when they apply.
+/// the shown depth), `data-span` (the dot-joined path, as `shell::path_key`
+/// writes it), `data-label`, `data-range` (`3–7`, for the hover card), and
+/// `is-selected` or `is-hovered` when they apply.
 #[must_use]
 pub fn highlight_marks(
     input: &str,
@@ -180,8 +181,9 @@ pub fn highlight_marks(
             }
             Mark::new(conv.at(f.start), conv.at(f.end), class)
                 .attr("data-depth", depth_attr(f.shown_depth).to_string())
+                .attr("data-span", f.path.iter().map(ToString::to_string).collect::<Vec<_>>().join("."))
                 .attr("data-label", f.name.clone())
-                .attr("title", format!("{} :: {}", f.name, range_text(f.start, f.end)))
+                .attr("data-range", range_text(f.start, f.end))
         })
         .collect()
 }
@@ -1942,6 +1944,25 @@ mod tests {
         assert!(marks.iter().all(|m| m.attrs["data-label"] != "white space"));
         assert!(marks[0].class.contains("is-selected"));
         assert_eq!(marks[0].attrs["data-depth"], "1");
+    }
+
+    #[test]
+    fn marks_key_spans_as_the_shell_does() {
+        // tests.rs keys its marks with shell::flatten; these must match it.
+        use crate::shell;
+        for name in ["json", "expr", "unicode", "capped"] {
+            for e in &golden(name).examples {
+                let marks = highlight_marks(&e.input, &e.spans, None, None);
+                let flat = shell::flatten(&e.spans);
+                assert_eq!(marks.len(), flat.len(), "{name}");
+                for (m, f) in marks.iter().zip(&flat) {
+                    assert_eq!(m.attrs["data-span"], shell::path_key(&f.path));
+                    assert_eq!(m.attrs["data-range"], format!("{}\u{2013}{}", f.start, f.end));
+                    assert_eq!(m.attrs["data-depth"], shell::depth_attr(f.depth).to_string());
+                    assert_eq!(m.attrs["data-label"], f.name);
+                }
+            }
+        }
     }
 
     #[test]
