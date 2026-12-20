@@ -381,24 +381,26 @@ fn compiled(rt: &Rt, sid: edit_timing::RunId, ok: bool) {
 /// How an answer ends the run, for the scheduler and for the panels.
 fn classify(answer: Answer) -> (Ended, RunResult) {
     match answer {
-        Answer::Done { outcome: Outcome::Run { json } } => match serde_json::from_str::<TraceDoc>(&json) {
-            Ok(doc) => (Ended::Ran, RunResult::Trace(doc)),
-            Err(e) => (Ended::RuntimeError, RunResult::Runtime(format!("the trace didn't decode: {e}"))),
-        },
-        Answer::Done { outcome: Outcome::Compile { diagnostics, .. } } => {
+        Answer::Done { outcome: Outcome::Run { json }, .. } => {
+            match serde_json::from_str::<TraceDoc>(&json) {
+                Ok(doc) => (Ended::Ran, RunResult::Trace(doc)),
+                Err(e) => (Ended::RuntimeError, RunResult::Runtime(format!("the trace didn't decode: {e}"))),
+            }
+        }
+        Answer::Done { outcome: Outcome::Compile { diagnostics, .. }, .. } => {
             (Ended::CompileError, RunResult::Compile(diagnostics))
         }
-        Answer::Done { outcome: Outcome::RuntimeError { message, .. } } => {
+        Answer::Done { outcome: Outcome::RuntimeError { message, .. }, .. } => {
             (Ended::RuntimeError, RunResult::Runtime(message))
         }
-        Answer::Done { outcome: Outcome::Rejected { diagnostics } } => {
+        Answer::Done { outcome: Outcome::Rejected { diagnostics }, .. } => {
             (Ended::CompileError, RunResult::Rejected(diagnostics))
         }
         // A cancel, the user's or ours for a newer state. After one the
         // worker imports the module again, which is what `Timeout` tells the
         // scheduler. A superseded run is for a state the user has left, so
         // the scheduler never shows it.
-        Answer::Done { outcome: Outcome::Cancelled } | Answer::Cancelled | Answer::Superseded => {
+        Answer::Done { outcome: Outcome::Cancelled, .. } | Answer::Cancelled | Answer::Superseded => {
             (Ended::Timeout, RunResult::Cancelled)
         }
         Answer::TimedOut => (Ended::Timeout, RunResult::TimedOut),
@@ -430,19 +432,27 @@ fn done(rt: &Rt, sid: edit_timing::RunId, answer: Answer) {
         let Some(f) = r.flight.take_if(|f| f.sid == sid) else { return };
         r.raw.0.set(raw_json);
         let now = clock();
-        // Measured here: the worker client drops the worker's own timings.
+        // The worker's own timings when it answered (write, compile, run,
+        // total, inside the worker); otherwise measured here. The wait for a
+        // booting worker is only known here.
         let sent = f.sent.unwrap_or(f.requested);
-        let mut timings = serde_json::Map::new();
+        let mut timings = match &answer {
+            Answer::Done { timings, .. } if !timings.is_empty() => timings.clone(),
+            _ => {
+                let mut t = serde_json::Map::new();
+                if let Some(c) = f.compiled {
+                    t.insert("compile".into(), ms(c - sent));
+                    t.insert("run".into(), ms(now - c));
+                } else {
+                    t.insert("run".into(), ms(now - sent));
+                }
+                t.insert("total".into(), ms(now - sent));
+                t
+            }
+        };
         if sent - f.requested >= 1.0 {
             timings.insert("boot".into(), ms(sent - f.requested));
         }
-        if let Some(c) = f.compiled {
-            timings.insert("compile".into(), ms(c - sent));
-            timings.insert("run".into(), ms(now - c));
-        } else {
-            timings.insert("run".into(), ms(now - sent));
-        }
-        timings.insert("total".into(), ms(now - sent));
         let (ended, result) = classify(answer);
         r.sched.finished(sid, ended);
         let fin = Finished { sid, cid: f.cid, result, timings };

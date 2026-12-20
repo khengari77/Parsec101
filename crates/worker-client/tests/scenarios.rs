@@ -357,15 +357,15 @@ fn done_carries_the_timings_and_ready_info_is_kept() {
     assert_eq!(s.ready_info().map(|i| i.boot_ms), Some(1.0));
     let (a, _) = s.run(20, req("a"));
     let mut timings = serde_json::Map::new();
-    timings.insert("compileMs".into(), serde_json::json!(812.5));
+    timings.insert("compile".into(), serde_json::json!(812.5));
     let out = s.message(
         30,
         1,
         FromWorker::Result { run_id: a, outcome: Outcome::Run { json: "{}".into() }, timings },
     );
     let [(_, answer)] = &finished(&out)[..] else { panic!("one answer") };
-    assert_eq!(answer.timing("compileMs"), Some(812.5));
-    assert_eq!(answer.timing("runMs"), None);
+    assert_eq!(answer.timing("compile"), Some(812.5));
+    assert_eq!(answer.timing("run"), None);
 }
 
 #[test]

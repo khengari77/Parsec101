@@ -1,8 +1,8 @@
 //! The status bar, and the raw answer for debugging. Owned by agent C.
 //!
 //! One line, as in the prototype: the state, what the run found, the
-//! selected test string's counts, the time (measured on this side: the
-//! worker client drops the worker's timings), then the cap. A Cancel button
+//! selected test string's counts, the time (the worker's own timings when
+//! it answered, `runtime::done`), then the cap. A Cancel button
 //! shows while a run is in flight.
 
 use crate::layout::RailSection;
