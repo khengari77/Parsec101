@@ -43,6 +43,8 @@ One `AppState`, provided through Leptos context (`use_context::<AppState>()`). A
 - `selected_span: RwSignal<Option<SpanPath>>`, where `SpanPath` is a `Vec<usize>` of child indices from the example's top-level spans.
 - `hovered_span: RwSignal<Option<SpanPath>>`.
 - `debug_step: RwSignal<Option<usize>>`: an index into `attempts`.
+- `hovered_range: RwSignal<Option<(usize, usize, Option<NodeId>)>>`: a code-point range, plus the attempt-tree node it came from. Any view can set it, and every view shows it.
+- Debugger view state (D only): `debug_collapsed`, `debug_filter`, `muted_labels`, `show_token_events`.
 - `mode: RwSignal<Mode>`: `Match` or `Debugger` (`UnitTests` comes later).
 - `theme: RwSignal<Theme>`: `Light`, `Dark` or `System`.
 
@@ -67,10 +69,18 @@ Panels read and write only these signals and never call each other. C alone writ
   - The class is `p101-span` plus `data-depth` (`depth % 6`), with `is-selected` or `is-hovered` when they apply.
 - `error_caret(input, &ParseError) -> usize`, in UTF-16.
 - `summary(&Example) -> StatusLine { status, spans, attempts, consumed }`.
-- Phase 4 adds:
-  - `alternatives_at(attempts, offset)`;
-  - `explain(&Example) -> Vec<String>`.
-  - Their rules are in `docs/interface.md`.
+- Phase 4 adds `attempt_tree`, `step_view`, `span_node`, `failure_chain`, `alternatives_at` (each alternative carries a `reason`: reported, via, loop-end, replaced, superseded or dropped), `explain` and `error_step`.
+  - The spec is `docs/interface.md`.
+  - The reference implementation is the `<script id="derive">` block in `ui/design/phase4/index.html`.
+  - `ui/design/phase4/explain-reference.txt` is the expected output for the Rust port's test; `node ui/design/phase4/check.cjs` regenerates it.
+- Always use `error.offset` for the error position, never an event's `end` (gap G7 in `docs/interface.md`).
+- A unit test whose value was cut off at the limit counts as unknown, not as a failure.
+
+## Permalink (`ui/src/permalink.rs`, owned by E)
+
+- The URL fragment holds compressed JSON, base64url-encoded: `{ v: 1, src, ex, opt }`.
+- Each entry of `ex` is one of `[text]`, `[text, "p"]` (should parse), `[text, "f"]` (should fail) or `[text, "s", value]` (should show the value).
+- `opt` holds `{ limit, cap, tokens }`; fields left out take their defaults.
 
 ## Styling
 
