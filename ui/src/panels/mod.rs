@@ -7,6 +7,7 @@ pub mod error;
 pub mod gallery;
 pub mod match_info;
 pub mod quickref;
+pub mod settings;
 pub mod share;
 pub mod source;
 pub mod status;

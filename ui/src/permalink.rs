@@ -1,1 +1,400 @@
-//! Share links: the source, examples and options in the URL. Owned by agent E.
+//! Share links: the source, examples and options in the URL fragment
+//! (ui/CONTRACT.md, "Permalink"). Owned by agent E.
+//!
+//! The fragment is `{ v: 1, src, ex, opt }` as JSON, compressed with raw
+//! deflate and written in base64url without padding. Each entry of `ex` is
+//! `[text]`, `[text, "p"]` (should parse), `[text, "f"]` (should fail) or
+//! `[text, "s", value]` (should show the value). `opt` holds `limit`, `cap`
+//! and `tokens`; fields left out take their defaults.
+//!
+//! The codec ([`encode`], [`decode`]) is pure and tested natively; the
+//! browser half (reading and writing the page's URL, the state) is wasm only.
+
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use serde_json::{Map, Value, json};
+
+/// The format's version, `v`.
+pub const VERSION: u64 = 1;
+
+/// The most a fragment may inflate to, so a crafted link can't eat the tab's memory.
+const MAX_JSON_BYTES: usize = 4 << 20;
+
+/// What an example is expected to do (mirrors `state::Expect`, which only
+/// builds on wasm).
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum LinkExpect {
+    /// No expectation.
+    #[default]
+    None,
+    /// The parse succeeds.
+    Parses,
+    /// The parse fails.
+    Fails,
+    /// The parse succeeds and `show`s this value.
+    Shows(String),
+}
+
+/// One example of a link.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct LinkExample {
+    /// The test string.
+    pub text: String,
+    /// What it should do.
+    pub expect: LinkExpect,
+}
+
+/// The run options of a link (mirrors `state::Options`).
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct LinkOptions {
+    /// `show` cut.
+    pub limit: Option<u64>,
+    /// Event cap.
+    pub cap: Option<u64>,
+    /// Token events.
+    pub tokens: bool,
+}
+
+/// Everything a link carries.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Link {
+    /// The Haskell module.
+    pub src: String,
+    /// The examples, in order.
+    pub ex: Vec<LinkExample>,
+    /// The options.
+    pub opt: LinkOptions,
+}
+
+/// The link as the contract's JSON value.
+#[must_use]
+pub fn to_json(link: &Link) -> Value {
+    let ex: Vec<Value> = link
+        .ex
+        .iter()
+        .map(|e| match &e.expect {
+            LinkExpect::None => json!([e.text]),
+            LinkExpect::Parses => json!([e.text, "p"]),
+            LinkExpect::Fails => json!([e.text, "f"]),
+            LinkExpect::Shows(v) => json!([e.text, "s", v]),
+        })
+        .collect();
+    let mut opt = Map::new();
+    if let Some(l) = link.opt.limit {
+        opt.insert("limit".into(), l.into());
+    }
+    if let Some(c) = link.opt.cap {
+        opt.insert("cap".into(), c.into());
+    }
+    if link.opt.tokens {
+        opt.insert("tokens".into(), true.into());
+    }
+    json!({ "v": VERSION, "src": link.src, "ex": ex, "opt": opt })
+}
+
+/// Reads the contract's JSON value. Strict about the version and the
+/// types; anything left out takes its default.
+///
+/// # Errors
+///
+/// When it isn't a version 1 link.
+pub fn from_json(value: &Value) -> Result<Link, String> {
+    let obj = value.as_object().ok_or("not a JSON object")?;
+    match obj.get("v").and_then(Value::as_u64) {
+        Some(VERSION) => {}
+        Some(v) => return Err(format!("version {v}, this page reads {VERSION}")),
+        None => return Err("no version".into()),
+    }
+    let src = match obj.get("src") {
+        None => String::new(),
+        Some(s) => s.as_str().ok_or("src isn't a string")?.to_owned(),
+    };
+    let mut ex = Vec::new();
+    if let Some(list) = obj.get("ex") {
+        for (i, entry) in list.as_array().ok_or("ex isn't a list")?.iter().enumerate() {
+            ex.push(example(entry).map_err(|e| format!("ex[{i}]: {e}"))?);
+        }
+    }
+    let mut opt = LinkOptions::default();
+    if let Some(o) = obj.get("opt") {
+        let o = o.as_object().ok_or("opt isn't an object")?;
+        let num = |k: &str| -> Result<Option<u64>, String> {
+            match o.get(k) {
+                None | Some(Value::Null) => Ok(None),
+                Some(n) => n.as_u64().map(Some).ok_or_else(|| format!("opt.{k} isn't a count")),
+            }
+        };
+        opt.limit = num("limit")?;
+        opt.cap = num("cap")?;
+        opt.tokens = match o.get("tokens") {
+            None | Some(Value::Null) => false,
+            Some(b) => b.as_bool().ok_or("opt.tokens isn't a boolean")?,
+        };
+    }
+    Ok(Link { src, ex, opt })
+}
+
+fn example(entry: &Value) -> Result<LinkExample, String> {
+    let parts = entry.as_array().ok_or("not a list")?;
+    let text = parts.first().and_then(Value::as_str).ok_or("no text")?.to_owned();
+    let expect = match (parts.get(1).and_then(Value::as_str), parts.len()) {
+        (None, 1) => LinkExpect::None,
+        (Some("p"), 2) => LinkExpect::Parses,
+        (Some("f"), 2) => LinkExpect::Fails,
+        (Some("s"), 3) => LinkExpect::Shows(parts[2].as_str().ok_or("the value isn't a string")?.to_owned()),
+        _ => return Err("unknown expectation".into()),
+    };
+    Ok(LinkExample { text, expect })
+}
+
+/// The fragment for a link: deflated JSON in base64url, no `#`.
+#[must_use]
+pub fn encode(link: &Link) -> String {
+    let json = to_json(link).to_string();
+    let packed = miniz_oxide::deflate::compress_to_vec(json.as_bytes(), 9);
+    URL_SAFE_NO_PAD.encode(packed)
+}
+
+/// Reads a fragment, with or without its `#`.
+///
+/// # Errors
+///
+/// When it isn't base64url, doesn't inflate, is too large, or isn't a
+/// version 1 link.
+pub fn decode(fragment: &str) -> Result<Link, String> {
+    let text = fragment.strip_prefix('#').unwrap_or(fragment).trim();
+    // Tolerate padding a mail client or a person may have added.
+    let text = text.trim_end_matches('=');
+    if text.is_empty() {
+        return Err("empty fragment".into());
+    }
+    let packed = URL_SAFE_NO_PAD.decode(text).map_err(|e| format!("not base64url: {e}"))?;
+    let json = miniz_oxide::inflate::decompress_to_vec_with_limit(&packed, MAX_JSON_BYTES)
+        .map_err(|e| format!("doesn't inflate: {:?}", e.status))?;
+    let value: Value = serde_json::from_slice(&json).map_err(|e| format!("not JSON: {e}"))?;
+    from_json(&value)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub use web::*;
+
+/// The browser half: the page's URL and the state.
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use super::{Link, LinkExample, LinkExpect, LinkOptions, decode, encode};
+    use crate::state::{AppState, ExampleInput, Expect, Options};
+    use leptos::prelude::*;
+
+    /// The state's link, read without tracking.
+    #[must_use]
+    pub fn from_state(state: &AppState) -> Link {
+        let ex = state.examples.with_untracked(|ex| {
+            ex.iter()
+                .map(|e| LinkExample {
+                    text: e.text.clone(),
+                    expect: match &e.expect {
+                        Expect::None => LinkExpect::None,
+                        Expect::Parses => LinkExpect::Parses,
+                        Expect::Fails => LinkExpect::Fails,
+                        Expect::Shows(v) => LinkExpect::Shows(v.clone()),
+                    },
+                })
+                .collect()
+        });
+        let opt =
+            state.options.with_untracked(|o| LinkOptions { limit: o.limit, cap: o.cap, tokens: o.tokens });
+        Link { src: state.source.get_untracked(), ex, opt }
+    }
+
+    /// Puts a link into the state: source, examples (ids from 0, the first
+    /// selected) and options.
+    pub fn apply(state: &AppState, link: Link) {
+        let examples: Vec<ExampleInput> = (0u32..)
+            .zip(link.ex)
+            .map(|(id, e)| ExampleInput {
+                id,
+                text: e.text,
+                expect: match e.expect {
+                    LinkExpect::None => Expect::None,
+                    LinkExpect::Parses => Expect::Parses,
+                    LinkExpect::Fails => Expect::Fails,
+                    LinkExpect::Shows(v) => Expect::Shows(v),
+                },
+            })
+            .collect();
+        state.selected_span.set(None);
+        state.hovered_span.set(None);
+        state.debug_step.set(None);
+        state.source.set(link.src);
+        state.examples.set(examples);
+        state.selected_example.set(0);
+        state.options.set(Options { limit: link.opt.limit, cap: link.opt.cap, tokens: link.opt.tokens });
+    }
+
+    /// Restores the state from the page's fragment. `false` when there is
+    /// none or it doesn't decode (then a console warning says why).
+    pub fn restore(state: &AppState) -> bool {
+        let Some(hash) = window().location().hash().ok().filter(|h| h.len() > 1) else {
+            return false;
+        };
+        match decode(&hash) {
+            Ok(link) => {
+                apply(state, link);
+                true
+            }
+            Err(why) => {
+                leptos::logging::warn!("Parsec101: ignoring the link in the URL fragment: {why}");
+                false
+            }
+        }
+    }
+
+    /// The page's URL without `fixture` in the query and without fragment:
+    /// a shared link always runs for real.
+    fn base_url() -> String {
+        let href = window().location().href().unwrap_or_default();
+        let Ok(url) = web_sys::Url::new(&href) else {
+            return href.split('#').next().unwrap_or_default().to_owned();
+        };
+        url.search_params().delete("fixture");
+        url.set_hash("");
+        url.href().trim_end_matches('#').to_owned()
+    }
+
+    /// The address bar's URL without its fragment.
+    fn here() -> String {
+        let href = window().location().href().unwrap_or_default();
+        href.split('#').next().unwrap_or_default().to_owned()
+    }
+
+    /// Writes the state into the address bar's fragment (no new history
+    /// entry) and returns the link to share.
+    pub fn write_fragment(state: &AppState) -> String {
+        let fragment = encode(&from_state(state));
+        // The address bar keeps its own query (a fixture stays a fixture on reload).
+        if let Ok(history) = window().history() {
+            let url = format!("{}#{fragment}", here());
+            let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&url));
+        }
+        format!("{}#{fragment}", base_url())
+    }
+
+    /// Drops the fragment from the address bar (the state no longer matches it).
+    pub fn clear_fragment() {
+        if window().location().hash().is_ok_and(|h| !h.is_empty())
+            && let Ok(history) = window().history()
+        {
+            let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&here()));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Link {
+        Link {
+            src: "module UserParser (parser) where\n\nimport Text.Parsec\n\nparser = many1 digit <?> \"n\"\n"
+                .into(),
+            ex: vec![
+                LinkExample { text: "123".into(), expect: LinkExpect::None },
+                LinkExample { text: String::new(), expect: LinkExpect::Fails },
+                LinkExample { text: "4 5".into(), expect: LinkExpect::Parses },
+                LinkExample {
+                    text: "😀 سلام\n\t\"x\"".into(), expect: LinkExpect::Shows("\"123\"".into())
+                },
+            ],
+            opt: LinkOptions { limit: Some(0), cap: Some(5), tokens: true },
+        }
+    }
+
+    #[test]
+    fn round_trips() {
+        let link = sample();
+        let frag = encode(&link);
+        assert!(frag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'), "{frag}");
+        assert_eq!(decode(&frag).unwrap(), link);
+        assert_eq!(decode(&format!("#{frag}")).unwrap(), link);
+    }
+
+    #[test]
+    fn round_trips_defaults() {
+        let link = Link::default();
+        assert_eq!(decode(&encode(&link)).unwrap(), link);
+        assert_eq!(to_json(&link), json!({ "v": 1, "src": "", "ex": [], "opt": {} }));
+    }
+
+    #[test]
+    fn writes_the_contract_shape() {
+        let v = to_json(&sample());
+        assert_eq!(v["v"], 1);
+        assert_eq!(v["ex"][0], json!(["123"]));
+        assert_eq!(v["ex"][1], json!(["", "f"]));
+        assert_eq!(v["ex"][2], json!(["4 5", "p"]));
+        assert_eq!(v["ex"][3], json!(["😀 سلام\n\t\"x\"", "s", "\"123\""]));
+        assert_eq!(v["opt"], json!({ "limit": 0, "cap": 5, "tokens": true }));
+    }
+
+    #[test]
+    fn fills_in_what_is_left_out() {
+        let link = from_json(&json!({ "v": 1, "src": "x" })).unwrap();
+        assert_eq!(link, Link { src: "x".into(), ..Link::default() });
+        let link = from_json(&json!({ "v": 1, "opt": { "cap": 9 } })).unwrap();
+        assert_eq!(link.opt, LinkOptions { cap: Some(9), ..LinkOptions::default() });
+    }
+
+    #[test]
+    fn a_large_grammar_fits_in_a_url() {
+        let src = include_str!("../../spike/grammars/expr/UserParser.hs");
+        let examples: Vec<String> =
+            serde_json::from_str(include_str!("../../spike/grammars/expr/examples.json")).unwrap();
+        let link = Link {
+            src: src.into(),
+            ex: examples.into_iter().map(|text| LinkExample { text, expect: LinkExpect::None }).collect(),
+            opt: LinkOptions::default(),
+        };
+        let frag = encode(&link);
+        assert!(frag.len() < src.len(), "{} >= {}", frag.len(), src.len());
+        assert_eq!(decode(&frag).unwrap(), link);
+    }
+
+    #[test]
+    fn refuses_bad_fragments_without_panicking() {
+        let deflate =
+            |s: &str| URL_SAFE_NO_PAD.encode(miniz_oxide::deflate::compress_to_vec(s.as_bytes(), 6));
+        let cases = [
+            String::new(),
+            "#".into(),
+            "!!!not base64!!!".into(),
+            "AAAA".into(),
+            URL_SAFE_NO_PAD.encode(b"plain text, not deflated"),
+            deflate("not json"),
+            deflate("[1, 2]"),
+            deflate(r#"{"src": "no version"}"#),
+            deflate(r#"{"v": 2, "src": ""}"#),
+            deflate(r#"{"v": 1, "src": 3}"#),
+            deflate(r#"{"v": 1, "ex": [[]]}"#),
+            deflate(r#"{"v": 1, "ex": [["a", "q"]]}"#),
+            deflate(r#"{"v": 1, "ex": [["a", "s"]]}"#),
+            deflate(r#"{"v": 1, "ex": "a"}"#),
+            deflate(r#"{"v": 1, "opt": {"cap": -1}}"#),
+            deflate(r#"{"v": 1, "opt": {"tokens": "yes"}}"#),
+        ];
+        for case in cases {
+            assert!(decode(&case).is_err(), "{case:?} decoded");
+        }
+        // Truncating a good link never panics.
+        let good = encode(&sample());
+        for n in 0..good.len() {
+            let _ = decode(&good[..n]);
+        }
+    }
+
+    #[test]
+    fn refuses_a_deflate_bomb() {
+        let big = format!(r#"{{"v": 1, "src": "{}"}}"#, "a".repeat(MAX_JSON_BYTES + 10));
+        let frag = URL_SAFE_NO_PAD.encode(miniz_oxide::deflate::compress_to_vec(big.as_bytes(), 9));
+        assert!(decode(&frag).is_err());
+    }
+}
