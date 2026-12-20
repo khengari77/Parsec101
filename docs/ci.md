@@ -45,7 +45,7 @@ cargo-deny checks licences, bans and sources on every pull request. It checks Ru
 
 ## QuickCheck
 
-Pull requests and pushes use a fixed seed (`P101_QC_SEED` in the workflow), so a result never changes on a re-run and an unrelated pull request can't turn red by chance. The weekly run uses random seeds and multiplies every property's case count by `P101_QC_SCALE` (5). The differential test and the Rust property tests read both variables. A failure prints how to replay it: the differential test prints the seed it used (drawn at random when `P101_QC_SEED` is unset) as `Replay with: P101_QC_SEED=...`, and the Rust tests print the seed.
+Pull requests and pushes use a fixed seed (`P101_QC_SEED` in the workflow), so a result never changes on a re-run and an unrelated pull request can't turn red by chance. The weekly run uses random seeds and multiplies every property's case count by `P101_QC_SCALE` (5). The differential test, the fork's QuickCheck suites (`parsec-traced-trace`, `parsec-traced-diff`) and the Rust property tests read both variables. A failure prints how to replay it: the differential test prints the seed it used (drawn at random when `P101_QC_SEED` is unset) as `Replay with: P101_QC_SEED=...`, and the Rust tests print the seed.
 
 Pull requests run 40 differential cases per grammar; the weekly run 300. The plain `json` and `expr` generators and the `ints` grammar are left out on purpose: they show the known MicroHs differences (Double rounding, 32-bit `Int`), issue #17. Add them back when that is fixed.
 

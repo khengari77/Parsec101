@@ -3,3 +3,8 @@
 -- treat spike/ as plain files.
 packages: .
 tests: True
+
+-- The differential test (parsec-traced-diff) against upstream parsec
+-- 3.1.18.0, which cabal takes from Hackage.
+package parsec-traced
+  flags: +upstream-diff

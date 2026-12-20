@@ -44,6 +44,7 @@ tested-with:
 extra-source-files:
   ChangeLog.md
   README.md
+  test-traced/Parsers.inc
 
 source-repository head
   type:     git
@@ -67,6 +68,7 @@ library
     Text.Parsec.Text
     Text.Parsec.Text.Lazy
     Text.Parsec.Token
+    Text.Parsec.Trace
     Text.ParserCombinators.Parsec
     Text.ParserCombinators.Parsec.Char
     Text.ParserCombinators.Parsec.Combinator
@@ -77,6 +79,14 @@ library
     Text.ParserCombinators.Parsec.Pos
     Text.ParserCombinators.Parsec.Prim
     Text.ParserCombinators.Parsec.Token
+
+  -- Parsec101: the constructors of SourcePos (with its hidden offset) and
+  -- ParsecT (with its trace argument), and the trace's internals. Not
+  -- exported: users see them abstractly, as from upstream.
+  other-modules:
+    Text.Parsec.Pos.Internal
+    Text.Parsec.Prim.Internal
+    Text.Parsec.Trace.Internal
 
   build-depends:
       base        >=4.12.0.0 && <4.22
@@ -190,3 +200,64 @@ test-suite parsec-traced-quadratic
       base
     , deepseq
     , parsec-traced
+
+-- Parsec101: the fork runs in constant space, traced or not
+-- (test-traced/Space.hs): the peak live heap over a long input stays small.
+test-suite parsec-traced-space
+  default-language: Haskell2010
+  type:             exitcode-stdio-1.0
+  main-is:          Space.hs
+  hs-source-dirs:   test-traced
+  ghc-options:      -Wall -fno-full-laziness -rtsopts "-with-rtsopts=-T"
+  build-depends:
+      base
+    , parsec-traced
+
+-- Parsec101: the trace (Text.Parsec.Trace): unit cases and QuickCheck
+-- properties. QuickCheck runs through HUnit, so no tasty-quickcheck.
+test-suite parsec-traced-trace
+  default-language: Haskell2010
+  type:             exitcode-stdio-1.0
+  main-is:          Trace.hs
+  other-modules:    Fork, RandomParser
+  hs-source-dirs:   test-traced
+  include-dirs:     test-traced
+  ghc-options:      -Wall
+  build-depends:
+      base
+    , mtl
+    , parsec-traced
+    , QuickCheck
+    , tasty
+    , tasty-hunit
+
+-- Parsec101: the fork against upstream parsec 3.1.18.0: random parsers and a
+-- Text.Parsec.Token/Expr grammar, compiled against both (Parsers.inc), must
+-- give the same result or the same error, traced or not. Needs upstream
+-- parsec 3.1.18.0 as package parsec (cabal.project turns the flag on and
+-- takes it from Hackage; ci/haskell-check.sh builds it from the git tag
+-- parsec-upstream-3.1.18.0).
+flag upstream-diff
+  description: Build the differential test against upstream parsec.
+  default:     False
+  manual:      True
+
+test-suite parsec-traced-diff
+  default-language: Haskell2010
+  type:             exitcode-stdio-1.0
+  main-is:          Diff.hs
+  other-modules:    Fork, RandomParser, Up
+  hs-source-dirs:   test-traced
+  include-dirs:     test-traced
+  ghc-options:      -Wall
+  if flag(upstream-diff)
+    build-depends:
+        base
+      , mtl
+      , parsec ==3.1.18.0
+      , parsec-traced
+      , QuickCheck
+      , tasty
+      , tasty-hunit
+  else
+    buildable: False

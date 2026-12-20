@@ -45,10 +45,23 @@ echo "== hlint (${#lint[@]} files)"
 
 echo "== parsec-traced: build with tests, install into a private package database"
 db="$out/package.db"; ghc-pkg init "$db"
+# Upstream parsec 3.1.18.0, for the differential test (parsec-traced-diff):
+# the unchanged import, tagged (CI's checkout fetches tags for this).
+up=parsec-upstream-3.1.18.0
+if ! git rev-parse -q --verify "refs/tags/$up" > /dev/null; then
+  echo "FAIL the tag $up is missing: git fetch origin tag $up"; exit 1
+fi
+mkdir "$out/upstream"
+git archive "$up" parsec-traced | tar -x -C "$out/upstream"
+if ! (cd "$out/upstream/parsec-traced" &&
+      runghc Setup.hs configure -v0 --package-db="$db" --prefix="$out/upstream-inst" --disable-library-profiling &&
+      runghc Setup.hs build -v0 && runghc Setup.hs install -v0) > "$out/upstream-build.log" 2>&1; then
+  cat "$out/upstream-build.log"; echo "FAIL upstream parsec build"; exit 1
+fi
 # A copy, so the build never writes into the checkout.
 cp -r parsec-traced "$out/parsec-build"
 if (cd "$out/parsec-build" &&
-    runghc Setup.hs configure -v0 --enable-tests --package-db="$db" --prefix="$out/parsec-inst" --disable-library-profiling &&
+    runghc Setup.hs configure -v0 --enable-tests -fupstream-diff --package-db="$db" --prefix="$out/parsec-inst" --disable-library-profiling &&
     runghc Setup.hs build -v1 && runghc Setup.hs install -v0) > "$out/parsec-build.log" 2>&1; then
   # Warnings in our code fail the check. Upstream's own tests (test/) have
   # warnings of their own, and the deprecated-flag warnings come from the
@@ -56,16 +69,18 @@ if (cd "$out/parsec-build" &&
   if grep -E '^(src|test-traced)/.*[Ww]arning' "$out/parsec-build.log" > /dev/null; then
     cat "$out/parsec-build.log"; echo "FAIL parsec-traced: warnings in src/ or test-traced/"; status=1
   else echo "ok   parsec-traced build"; fi
-  bundled="$(ghc-pkg --global field parsec version --simple-output | head -1)"
-  # Hide the bundled parsec. The fork is the package parsec-traced, with the
-  # same module names, so it would clash with it.
-  GHCFLAGS+=(-package-db "$db" -hide-package "parsec-$bundled")
+  # Hide every package named parsec: GHC's bundled one, and upstream 3.1.18.0
+  # in the private database. The fork is the package parsec-traced, with the
+  # same module names, so they would clash with it.
+  GHCFLAGS+=(-package-db "$db" -hide-package parsec)
 
   echo "== parsec-traced: test suites"
   # parsec-issue171 is not run: its 200 ms bound depends on the machine.
   # parsec-traced-quadratic checks the same bug without one (parsec-traced/FORK.md).
   suites="$out/parsec-build/dist/build"
-  for s in parsec-tests parsec-issue127 parsec-issue175 parsec-traced-quadratic; do
+  # parsec-traced-trace (the trace) and parsec-traced-diff (against upstream)
+  # are QuickCheck properties: P101_QC_SCALE and P101_QC_SEED apply.
+  for s in parsec-tests parsec-issue127 parsec-issue175 parsec-traced-quadratic parsec-traced-space parsec-traced-trace parsec-traced-diff; do
     if "$suites/$s/$s" > "$out/$s.log" 2>&1; then echo "ok   $s"; else cat "$out/$s.log"; echo "FAIL $s"; status=1; fi
   done
 else

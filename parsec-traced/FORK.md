@@ -17,9 +17,55 @@ Our changes so far:
   under 200 ms of CPU, which slower machines miss; ours checks that the time
   grows linearly with the input instead. `test/issue171.hs` is unchanged.
 
-Phase 1 (issue #8) will add a trace of a parse: offsets, a log of named
-spans, and a log of attempts, as described in `docs/build-plan.md` under
-"Changes inside the fork".
+- The trace (Phase 1, issue #8). `Text.Parsec.Trace.runParserTraced` runs a
+  parser and returns, besides its result, a code-point offset, the spans of
+  the labels on the path to the result, and the attempt log (`EvEnter`,
+  `EvOk`, `EvFailEmpty`, `EvFailConsumed`, `EvRewind`, `EvCommit`). The
+  offset is a hidden field of `SourcePos`; the trace travels as an extra
+  argument of the internal continuations in `Text.Parsec.Prim`, so no
+  exported type changes. Options: token events (off by default) and a cap on
+  events and spans (10000 by default; past it the result is marked
+  truncated, and 0 turns tracing off). The modules that hold the trace's
+  internals (`Text.Parsec.Pos.Internal`, `Text.Parsec.Prim.Internal`,
+  `Text.Parsec.Trace.Internal`) are hidden: they are not part of the API.
+- Known limits of the trace: a parser built with `mkPT` or run with
+  `runParsecT` records nothing; `setInput` does not change the offset; a
+  position stored with `setParserState` or `updateParserState` brings its
+  own offset (0 if made with `newPos`); `catchError` (on a `ParsecT` over a
+  monad with `MonadError`) keeps the events from before the parser it
+  protects, and drops that parser's own.
+- Cost when not tracing: compiled with `-O1`, on 2M characters, `many
+  letter` and `sepBy` take about 15% more time than upstream, and a parser
+  made of `try` and `<|>` up to about 45% more, with about 25% more
+  allocation. The cost is the larger `SourcePos` and one more value captured
+  by each continuation, spread thinly. Space is constant, as upstream's.
+  Traced cost is measured in the browser build (`docs/phase1-results.md`).
+
+Tests of our own, in `test-traced/`:
+
+- `parsec-traced-trace`: unit cases for each event kind and for code-point
+  offsets (emoji, Arabic), and QuickCheck properties of the trace on random
+  parsers: the offset is the code points consumed; spans nest, in input
+  order, inside the consumed input; label events bracket, and none ends
+  before it starts; the cap is kept; and the label events, spans and result
+  are what a reference model of the combinators predicts. The model leaves
+  out token events and where a failure ends (the error's offset, which
+  depends on how parsec merges errors).
+- `parsec-traced-diff`: the fork against upstream parsec 3.1.18.0, on random
+  parsers (with user state and `getPosition`, and again over `ReaderT` and
+  `Either` under `local` and `catchError`) and on an expression grammar
+  built with `Text.Parsec.Token` and `Text.Parsec.Expr`, traced and
+  untraced: the same result, end position and user state, or the same error
+  (its position, each message, and its rendering). It needs the cabal flag
+  `upstream-diff`, which `cabal.project` sets; CI builds upstream from the
+  tag.
+- `parsec-traced-space`: constant space. `<|>`, `try` and a label, inside a
+  loop and around a whole parse, untraced and traced, over 2M characters:
+  the peak live heap must stay under 8 MB (upstream's is about 30 KB).
+
+The QuickCheck suites read `P101_QC_SCALE` (multiplies the number of cases)
+and `P101_QC_SEED` (fixed seed; random when unset, and a failure prints the
+seed to replay).
 
 Rules:
 
@@ -37,7 +83,9 @@ To build and test it locally with cabal:
 
 ```sh
 cd parsec-traced
-cabal test parsec-tests parsec-issue127 parsec-issue175 parsec-traced-quadratic
+cabal test parsec-tests parsec-issue127 parsec-issue175 \
+  parsec-traced-quadratic parsec-traced-space parsec-traced-trace \
+  parsec-traced-diff
 ```
 
 `parsec-issue171` is left out because of its machine-dependent 200 ms bound.
