@@ -10,7 +10,7 @@ fn engine() -> Engine {
 }
 
 fn config(supersede: Supersede, spare: Spare) -> Config {
-    Config { supersede, spare, ..Config::new(engine()) }
+    Config { supersede, spare, recycle_after: None, ..Config::new(engine()) }
 }
 
 fn req(src: &str) -> Request {
@@ -148,10 +148,10 @@ fn a_cancel_that_isnt_answered_within_the_grace_kills_the_worker() {
     let mut s = booted(config(Supersede::Cancel, Spare::None));
     let (a, _) = s.run(20, req("a"));
     let (b, _) = s.run(30, req("b"));
-    assert_eq!(s.next_wakeup(), Some(30 + 1_500));
-    let out = s.tick(30 + 1_499);
+    assert_eq!(s.next_wakeup(), Some(30 + 3_000));
+    let out = s.tick(30 + 2_999);
     assert!(out.is_empty());
-    let out = s.tick(30 + 1_500);
+    let out = s.tick(30 + 3_000);
     assert_eq!(finished(&out), vec![(a, Answer::Superseded)]);
     assert_eq!(terminated(&out), vec![1]);
     assert_eq!(spawned(&out), vec![2]);
@@ -296,4 +296,28 @@ fn switching_the_spare_off_terminates_it() {
     let out = s.set_config(40, config(Supersede::Cancel, Spare::None));
     assert_eq!(terminated(&out), vec![2]);
     assert_eq!(s.workers(), vec![1]);
+}
+
+#[test]
+fn a_worker_that_compiled_enough_is_replaced_when_idle_with_nothing_waiting() {
+    let mut s = booted(Config { recycle_after: Some(2), ..config(Supersede::Cancel, Spare::None) });
+    let (a, _) = s.run(20, req("a"));
+    s.message(30, 1, FromWorker::Compiled { run_id: a, ok: true });
+    let out = s.message(40, 1, result(a));
+    assert!(terminated(&out).is_empty(), "one compile is not enough");
+    let (b, _) = s.run(50, req("b"));
+    s.message(60, 1, FromWorker::Compiled { run_id: b, ok: true });
+    // A run waits when b finishes: it goes to the same worker first.
+    let (c, _) = s.run(70, req("c"));
+    let out = s.message(80, 1, result(b));
+    assert_eq!(posted_runs(&out), vec![(1, c)]);
+    assert!(terminated(&out).is_empty());
+    // c only ran the harness (no compile); now the worker is idle and nothing waits.
+    let out = s.message(90, 1, result(c));
+    assert_eq!(terminated(&out), vec![1]);
+    assert_eq!(spawned(&out), vec![2]);
+    assert_eq!(s.status(), Status::Booting);
+    let (d, _) = s.run(100, req("d"));
+    let out = s.message(900, 2, ready());
+    assert_eq!(posted_runs(&out), vec![(2, d)]);
 }

@@ -92,7 +92,7 @@ function serve() {
 
   // The decided defaults; a 3 s timeout keeps the runaway checks short.
   const t0 = Date.now();
-  await page.evaluate(() => /** @type {any} */ (globalThis).p101.make('main', { runTimeout: 3000 }));
+  await page.evaluate(() => /** @type {any} */ (globalThis).p101.make('main', { runTimeout: 3000, recycleAfter: false }));
 
   // The corpus: each grammar equals GHC. The first run includes the boot.
   /** @type {Record<string, number>} */
@@ -126,7 +126,7 @@ function serve() {
   // next run.
   for (const name of ['Spin', 'Hog', 'LeftRecursion']) {
     const r = await run('main', read(`runaway/${name}.hs`), ['1+2']);
-    check(`${name}: timed out (${Math.round(r.ms)} ms)`, r.answer.answer === 'timed-out' && r.ms < 3000 + 1500 + 1000, r.answer);
+    check(`${name}: timed out (${Math.round(r.ms)} ms)`, r.answer.answer === 'timed-out' && r.ms < 3000 + 3000 + 1000, r.answer);
     const after = await run('main', good, ['123', 'x']);
     check(`${name}: the next run gives the reference`, after.answer.outcome?.json === refJson, after.answer);
     check(`${name}: still one worker`, (await workers('main')) === 1, await workers('main'));
@@ -159,6 +159,17 @@ function serve() {
   const afterCrash = await run('main', good, ['123', 'x']);
   check(`after a crash a new worker answers (${Math.round(afterCrash.ms)} ms)`, afterCrash.answer.outcome?.json === refJson, afterCrash.answer);
   record('afterCrashMs', afterCrash.ms);
+
+  // Recycling: after 2 compiles the idle worker is replaced, and the next run
+  // is answered by the new one.
+  await page.evaluate(() => /** @type {any} */ (globalThis).p101.make('rc', { runTimeout: 3000, recycleAfter: 2 }));
+  const rc1 = await run('rc', good, ['123']);
+  const rc2 = await run('rc', good + '\n-- edited\n', ['123']);
+  const rcStatus = await page.evaluate(() => /** @type {any} */ (globalThis).p101.status('rc'));
+  check('after 2 compiles the worker is replaced', rc1.answer.answer === 'done' && rc2.answer.answer === 'done' && rcStatus === 'booting', { rc1: rc1.answer, rc2: rc2.answer, rcStatus });
+  const rc3 = await run('rc', good, ['123', 'x']);
+  check(`a recycled runtime answers the next run (${Math.round(rc3.ms)} ms)`, rc3.answer.outcome?.json === refJson, rc3.answer);
+  record('afterRecycleMs', rc3.ms);
 
   // A worker that speaks another protocol: refused, then broken after three tries.
   await page.evaluate(() => /** @type {any} */ (globalThis).p101.make('v2', {}, 'worker/fake-worker-v2.js'));

@@ -64,7 +64,11 @@ The worker stops a run with Ctrl-C (`set_input_char(3)`), which makes MicroHs th
 - An interrupt sent just before the harness finishes can still be pending when it returns. The `<wait>` loops while `ex/cancel` holds `1`, still inside the evaluation, until the pending interrupt ends it. The worker writes `1` there just before it sends Ctrl-C, and JavaScript and the wasm share one thread, so the wait loops only when an interrupt is on its way.
 - After a cancel the next run imports again.
 
-A run is answered `cancelled` even if it finished first. The client terminates a worker whose cancel isn't answered within its grace (1.5 s by default).
+A run is answered `cancelled` even if it finished first. The client terminates a worker whose cancel isn't answered within its grace (3 s by default).
+
+## Recycling
+
+MicroHs's REPL gets slower with every module it compiles (about 14 ms more per later edit on the test VM, from both the import and the harness compile), and `:clear` breaks it. So the client replaces a worker once it has compiled 20 modules (`recycle_after`), at its first moment with no run in flight and none waiting. The next run waits for the new worker's boot.
 
 ## Harness I/O, version 0
 

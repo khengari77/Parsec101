@@ -371,7 +371,13 @@ fn result(run_id: RunId, outcome: Outcome) -> FromWorker {
 }
 
 fn simulate(session: &Session) -> Check {
-    let mut config = Config { supersede: session.supersede, spare: session.spare, ..Config::new(engine()) };
+    let recycle_after = if session.seed.is_multiple_of(3) {
+        None
+    } else {
+        Some(u32::try_from(session.seed % 5).expect("small") + 1)
+    };
+    let mut config =
+        Config { supersede: session.supersede, spare: session.spare, recycle_after, ..Config::new(engine()) };
     let (s, out) = Supervisor::new(config.clone(), 0);
     let mut sim = Sim {
         s,

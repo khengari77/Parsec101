@@ -270,6 +270,8 @@ mod js {
         cancel_grace: Option<u64>,
         supersede: Option<Supersede>,
         spare: Option<Spare>,
+        /// A number, or `false` to never recycle.
+        recycle_after: Option<serde_json::Value>,
     }
 
     impl Settings {
@@ -286,6 +288,13 @@ mod js {
             c.cancel_grace = self.cancel_grace.unwrap_or(c.cancel_grace);
             c.supersede = self.supersede.unwrap_or(c.supersede);
             c.spare = self.spare.unwrap_or(c.spare);
+            match self.recycle_after {
+                Some(serde_json::Value::Bool(false)) => c.recycle_after = None,
+                Some(v) => {
+                    c.recycle_after = v.as_u64().and_then(|n| u32::try_from(n).ok()).or(c.recycle_after)
+                }
+                None => {}
+            }
             c
         }
     }
@@ -301,7 +310,7 @@ mod js {
         /// `settings` is JSON: `{ engine: { id, buildUrl, harnessUrl,
         /// harnessVersion }, heap?, stack?, runTimeout?, bootTimeout?,
         /// cancelGrace?, supersede?: "wait" | "cancel" | "kill", spare?:
-        /// "none" | "warm" }`.
+        /// "none" | "warm", recycleAfter?: number | false }`.
         ///
         /// # Errors
         /// When the settings don't parse.
