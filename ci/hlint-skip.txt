@@ -1,2 +1,4 @@
-# Haskell files hlint should not check, as globs, one per line (test inputs written in odd styles on purpose).
+# Haskell files hlint should not check, as globs, one per line: test inputs written in
+# odd styles on purpose. (parsec-traced/ is left out by ci/haskell-check.sh itself:
+# it keeps upstream's style, and GHC -Wall checks it when it builds.)
 crates/*/tests/corpus/*

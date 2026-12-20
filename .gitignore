@@ -8,3 +8,6 @@ dist-mcabal/
 
 # Rust build output
 target/
+
+# cabal build output (parsec-traced)
+dist-newstyle/

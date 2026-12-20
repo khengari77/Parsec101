@@ -28,8 +28,7 @@ allow = [
 ]
 confidence-threshold = 0.9
 unused-allowed-license = "allow"
-# Our own crates are `publish = false` and the project licence is not chosen yet.
-private = { ignore = true }
+# Our own crates are checked too: they are MIT OR Apache-2.0 (the workspace's `license`).
 
 [bans]
 multiple-versions = "warn"

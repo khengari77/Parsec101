@@ -311,6 +311,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "trace-contract"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "tree-sitter"
 version = "0.27.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

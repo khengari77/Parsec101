@@ -3,7 +3,8 @@
 -- For random batches of inputs (valid ones from Gen.genValid, and mutations
 -- of them), the browser build of MicroHs (driven through web/oracle.cjs, the
 -- same wasm and runtime code the Web Worker uses) must print exactly the JSON
--- that the same Harness and grammar print when compiled with GHC.
+-- (the trace, version 1) that the same Harness and grammar print when
+-- compiled with GHC.
 --
 -- Each case also edits the user module (a random trailing comment, so the
 -- runtime recompiles it), keeps it unchanged (so the runtime skips the
@@ -33,8 +34,8 @@ import Test.QuickCheck.Random (mkQCGen)
 import Text.Read (readMaybe)
 
 import Gen (genValid, alphabet)
-import Harness (renderWith, jstr)
 import Text.Parsec (parse)
+import Text.Parsec.Trace.Run (RunOptions (..), defaultRunOptions, jstr, renderRun)
 import UserParser (parser)
 
 data Edit = Comment String | Same | Break String
@@ -163,7 +164,7 @@ prop_sameAsGhc oracle counter lastGood (Case edit cancel inputs) = monadicIO $ d
         Break _ -> "\n-- recovered " ++ show n ++ "\n"
   (phase, json) <- run (ask oracle suffix inputs)
   run (writeIORef lastGood (if phase == "run" then Just suffix else Nothing))
-  let expected = renderWith Nothing inputs
+  let expected = renderRun defaultRunOptions { runLimit = Nothing } parser inputs
       oks = [ either (const False) (const True) (parse parser "" i) | i <- inputs ]
   monitor (counterexample ("phase: " ++ phase ++ "\nbrowser build: " ++ json ++ "\nGHC:           " ++ expected))
   monitor (classify (any (elem '\x0628') inputs || any (elem '\x1F600') inputs) "non-ASCII input")

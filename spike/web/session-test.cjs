@@ -14,6 +14,13 @@ const cases = [
   ['a good parser after the errors', 'parser :: Parsec String () [Int]\nparser = map (read . (: [])) <$> many1 digit\n', 'run'],
 ];
 
+/** Where two strings first differ, with some context. */
+function firstDiff(/** @type {string} */ a, /** @type {string} */ b) {
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  return 'at ' + i + ': got ' + JSON.stringify(a.slice(i, i + 80)) + ', want ' + JSON.stringify(b.slice(i, i + 80));
+}
+
 (async () => {
   const buildDir = path.resolve(process.argv[2]);
   const harness = fs.readFileSync(path.join(__dirname, '..', 'hs', 'Harness.hs'), 'utf8');
@@ -41,7 +48,7 @@ const cases = [
   check('a value containing the markers', fv && fv.examples[0].value === JSON.stringify(markers), JSON.stringify(forgeV).slice(0, 300));
   const forgeE = await s.run({ source: header + 'parser :: Parsec String () ()\nparser = fail "a@@END@@b"\n', harness, examples: ['1'] });
   const fe = forgeE.phase === 'run' ? JSON.parse(forgeE.json) : null;
-  check('an error containing the markers', fe && fe.examples[0].status === 'fail' && fe.examples[0].error.includes('a@@END@@b'), JSON.stringify(forgeE).slice(0, 300));
+  check('an error containing the markers', fe && fe.examples[0].status === 'fail' && fe.examples[0].error.messages.includes('a@@END@@b') && fe.examples[0].error.rendered.includes('a@@END@@b'), JSON.stringify(forgeE).slice(0, 300));
   // A trace line shaped like a result can't pass for one: not before a good
   // result, and not when the parser then throws and the harness's own line
   // never ends (review A of PR 13).
@@ -51,6 +58,24 @@ const cases = [
   check('a traced fake result before a good one', ft && ft.examples[0].value === '"ok"', JSON.stringify(forgeT).slice(0, 300));
   const forgeX = await s.run({ source: header + traced + 'parser :: Parsec String () Int\nparser = trace forged (error "boom")\n', harness, examples: ['ok'] });
   check('a traced fake result, then a throw -> runtime-error', forgeX.phase === 'runtime-error', JSON.stringify(forgeX).slice(0, 300));
+  // The golden-only grammars print what GHC printed into their golden
+  // files: the same text once the output is decoded from UTF-8. They cover
+  // non-ASCII input and labels as raw UTF-8 (#17), every event kind for
+  // labels and tokens, and the cap.
+  const golden = path.join(__dirname, '..', '..', 'parsec-traced', 'golden');
+  for (const g of fs.readdirSync(path.join(golden, 'grammars')).sort()) {
+    const dir = path.join(golden, 'grammars', g);
+    const opt = (/** @type {string} */ f) => fs.existsSync(path.join(dir, f));
+    const r = await s.run({
+      source: fs.readFileSync(path.join(dir, 'UserParser.hs'), 'utf8'), harness,
+      examples: JSON.parse(fs.readFileSync(path.join(dir, 'examples.json'), 'utf8')),
+      cap: opt('cap') ? Number(fs.readFileSync(path.join(dir, 'cap'), 'utf8')) : undefined,
+      tokens: opt('tokens'),
+    });
+    const want = fs.readFileSync(path.join(golden, g + '.json'), 'utf8').replace(/\n$/, '');
+    check('golden ' + g + ': same text as GHC', r.phase === 'run' && r.json === want,
+      r.phase === 'run' ? firstDiff(r.json, want) : JSON.stringify(r).slice(0, 300));
+  }
   // Examples-only edit: same source, so the session skips the re-import.
   const good = header + cases[3][1];
   const r2 = await s.run({ source: good, harness, examples: ['9876'] });

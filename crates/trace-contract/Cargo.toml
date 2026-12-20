@@ -1,0 +1,13 @@
+[package]
+name = "trace-contract"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "The trace JSON, version 1, that the Haskell harness prints: Rust types that define the contract"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
