@@ -18,8 +18,8 @@
    * @returns {Record<string, string>}
    */
   function files(req, nonce) {
-    /** @type {Record<string, string>} */
     const o = req.options ?? {};
+    /** @type {Record<string, string>} */
     const out = { 'ex/n': String(req.examples.length), 'ex/limit': String(o.limit ?? 200), 'ex/nonce': nonce };
     // Always written, since MEMFS keeps the last run's files: an empty file
     // is the harness's own default (a cap of 2000, no token events).
