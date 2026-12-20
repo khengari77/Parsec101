@@ -27,6 +27,11 @@ body {
   margin: 0;
 }
 
+html {
+  scrollbar-color: var(--p101-border-strong) transparent;
+  scrollbar-width: thin;
+}
+
 body {
   background: var(--p101-bg);
   color: var(--p101-text);

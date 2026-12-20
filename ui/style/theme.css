@@ -2,10 +2,12 @@
  * Parsec101 design tokens.
  *
  * Custom properties only: no selectors that style elements live here (see base.css).
- * Every colour is written once as light-dark(LIGHT, DARK). Which half applies follows
- * the element's color-scheme:
- *   - default: the user's OS setting (prefers-color-scheme), via color-scheme: light dark;
- *   - <html data-theme="light"> or <html data-theme="dark"> forces one theme.
+ * :root holds the light values. The dark values are in two identical blocks at the end:
+ *   - one for <html data-theme="dark">;
+ *   - one for prefers-color-scheme: dark, unless <html data-theme="light"> forces light.
+ * So with no data-theme the page follows the OS, and data-theme forces one theme.
+ * Keep the two dark blocks identical. (Not written with light-dark(), so that browsers
+ * from before 2024 get the dark theme too.)
  * Text colours meet WCAG AA (4.5:1) on every surface token, and the status colours
  * meet it on their own *-soft backgrounds; the contrast table is in ui/design/DESIGN.md.
  *
@@ -13,56 +15,46 @@
  */
 
 :root {
-  color-scheme: light dark;
-}
-
-:root[data-theme="light"] {
   color-scheme: light;
-}
 
-:root[data-theme="dark"] {
-  color-scheme: dark;
-}
-
-:root {
   /* ---------------------------------------------------------------- surfaces */
-  --p101-bg: light-dark(#f7f5f2, #141118); /* page behind the panels */
-  --p101-surface: light-dark(#ffffff, #1c1822); /* panels, editors */
-  --p101-surface-2: light-dark(#f1eee9, #221d2a); /* rails, panel headers, tab strip */
-  --p101-surface-3: light-dark(#e8e4dd, #2c2636); /* hover and pressed fill */
-  --p101-overlay: light-dark(rgb(31 26 38 / 0.32), rgb(0 0 0 / 0.55)); /* scrim behind drawers */
+  --p101-bg: #f7f5f2; /* page behind the panels */
+  --p101-surface: #ffffff; /* panels, editors */
+  --p101-surface-2: #f1eee9; /* rails, panel headers, tab strip */
+  --p101-surface-3: #e8e4dd; /* hover and pressed fill */
+  --p101-overlay: rgb(31 26 38 / 0.32); /* scrim behind drawers */
 
   /* ----------------------------------------------------------------- borders */
-  --p101-border: light-dark(#ddd7ce, #342d3f); /* hairlines between regions */
-  --p101-border-strong: light-dark(#9a9286, #736980); /* inputs, focusable outlines (3:1) */
+  --p101-border: #ddd7ce; /* hairlines between regions */
+  --p101-border-strong: #9a9286; /* inputs, focusable outlines (3:1) */
 
   /* -------------------------------------------------------------------- text */
-  --p101-text: light-dark(#1f1a26, #ece7f2); /* body text, code */
-  --p101-text-muted: light-dark(#5c5566, #aaa2b6); /* secondary labels, gutters */
-  --p101-text-faint: light-dark(#676070, #958da1); /* hints, placeholders, comments */
-  --p101-text-on-accent: light-dark(#ffffff, #1b1324); /* text on --p101-accent fills */
+  --p101-text: #1f1a26; /* body text, code */
+  --p101-text-muted: #5c5566; /* secondary labels, gutters */
+  --p101-text-faint: #676070; /* hints, placeholders, comments */
+  --p101-text-on-accent: #ffffff; /* text on --p101-accent fills */
 
   /* ------------------------------------------------------------------ accent */
   /* Haskell plum: the brand colour; links, focus, the active tab, the λ mark. */
-  --p101-accent: light-dark(#6a3fa3, #b896f2);
-  --p101-accent-hover: light-dark(#57318a, #cbb0f7);
-  --p101-accent-soft: light-dark(#efe7fa, #2e2440); /* selected rows, active mode fill */
-  --p101-focus-ring: light-dark(#6a3fa3, #cbb0f7); /* keyboard focus outline */
+  --p101-accent: #6a3fa3;
+  --p101-accent-hover: #57318a;
+  --p101-accent-soft: #efe7fa; /* selected rows, active mode fill */
+  --p101-focus-ring: #6a3fa3; /* keyboard focus outline */
 
   /* ------------------------------------------------------------------ status */
   /* fg: text and icons; soft: badge and banner fill; line: banner edge, gutter mark. */
-  --p101-ok: light-dark(#1d7444, #6fd39a);
-  --p101-ok-soft: light-dark(#ddf3e5, #17321f);
-  --p101-ok-line: light-dark(#3f9b66, #3f9b66);
-  --p101-fail: light-dark(#b3261e, #ff8a80);
-  --p101-fail-soft: light-dark(#fde4e1, #3d1a1a);
-  --p101-fail-line: light-dark(#d9534a, #d9534a);
-  --p101-warn: light-dark(#875800, #f0c060);
-  --p101-warn-soft: light-dark(#fcefd2, #3a2c0c);
-  --p101-warn-line: light-dark(#c98a00, #c98a00);
-  --p101-running: light-dark(#3557b7, #8fb0ff);
-  --p101-running-soft: light-dark(#e3eafc, #1c2640);
-  --p101-running-line: light-dark(#5b7fe0, #5b7fe0);
+  --p101-ok: #1d7444;
+  --p101-ok-soft: #ddf3e5;
+  --p101-ok-line: #3f9b66;
+  --p101-fail: #b3261e;
+  --p101-fail-soft: #fde4e1;
+  --p101-fail-line: #d9534a;
+  --p101-warn: #875800;
+  --p101-warn-soft: #fcefd2;
+  --p101-warn-line: #c98a00;
+  --p101-running: #3557b7;
+  --p101-running-soft: #e3eafc;
+  --p101-running-line: #5b7fe0;
 
   /* ---------------------------------------------------------- span depth palette */
   /*
@@ -73,24 +65,24 @@
    * -bg: the fill behind the text (text stays --p101-text, AA on every fill);
    * -border: the underline and the tree swatch (3:1 against --p101-surface).
    */
-  --p101-span-1-bg: light-dark(#fce5bf, #493407);
-  --p101-span-1-border: light-dark(#a87600, #d2a249);
-  --p101-span-2-bg: light-dark(#c9f1ed, #00423f);
-  --p101-span-2-border: light-dark(#00857f, #2ac3bb);
-  --p101-span-3-bg: light-dark(#ffd9ea, #52293a);
-  --p101-span-3-border: light-dark(#bb5c84, #e68aaf);
-  --p101-span-4-bg: light-dark(#d2f2d2, #204122);
-  --p101-span-4-border: light-dark(#3e8a44, #78bf7b);
-  --p101-span-5-bg: light-dark(#cdecff, #1b3a58);
-  --p101-span-5-border: light-dark(#3a84ca, #6db0f4);
-  --p101-span-6-bg: light-dark(#ffdec8, #522d17);
-  --p101-span-6-border: light-dark(#bc662f, #e79363);
-  --p101-span-7-bg: light-dark(#f0dfff, #402f53);
-  --p101-span-7-border: light-dark(#926abe, #bc97e8);
-  --p101-span-8-bg: light-dark(#e6edc3, #373c0f);
-  --p101-span-8-border: light-dark(#727c10, #a8b455);
+  --p101-span-1-bg: #fce5bf;
+  --p101-span-1-border: #a87600;
+  --p101-span-2-bg: #c9f1ed;
+  --p101-span-2-border: #00857f;
+  --p101-span-3-bg: #ffd9ea;
+  --p101-span-3-border: #bb5c84;
+  --p101-span-4-bg: #d2f2d2;
+  --p101-span-4-border: #3e8a44;
+  --p101-span-5-bg: #cdecff;
+  --p101-span-5-border: #3a84ca;
+  --p101-span-6-bg: #ffdec8;
+  --p101-span-6-border: #bc662f;
+  --p101-span-7-bg: #f0dfff;
+  --p101-span-7-border: #926abe;
+  --p101-span-8-bg: #e6edc3;
+  --p101-span-8-border: #727c10;
   /* The selected span (in the text and the tree) and the one under the pointer. */
-  --p101-span-selected-ring: light-dark(#1f1a26, #ffffff);
+  --p101-span-selected-ring: #1f1a26;
   --p101-span-hover-ring: var(--p101-accent);
   /* While a span is selected, the fills of spans outside it keep only this share of their colour. */
   --p101-span-dim-mix: 40%;
@@ -98,13 +90,13 @@
   --p101-error-mark: var(--p101-fail-line);
 
   /* ---------------------------------------------------- Haskell syntax colours */
-  --p101-syn-keyword: light-dark(#9c2f6c, #f08ac0); /* module import where data type do let case of */
-  --p101-syn-type: light-dark(#1b6583, #6cc6e6); /* type names and constructors: JSON, JNull, Parser */
-  --p101-syn-string: light-dark(#2d7228, #9bd88a); /* "..." and '.' literals */
-  --p101-syn-number: light-dark(#9a5300, #f2b26b); /* numeric literals */
-  --p101-syn-comment: light-dark(#676070, #958da1); /* -- and {- -} */
-  --p101-syn-operator: light-dark(#8a4a1c, #e0a37a); /* <$> <*> <|> <?> :: -> = */
-  --p101-syn-defn: light-dark(#5b2f9c, #c6a6ff); /* the name being defined at column 1 */
+  --p101-syn-keyword: #9c2f6c; /* module import where data type do let case of */
+  --p101-syn-type: #1b6583; /* type names and constructors: JSON, JNull, Parser */
+  --p101-syn-string: #2d7228; /* "..." and '.' literals */
+  --p101-syn-number: #9a5300; /* numeric literals */
+  --p101-syn-comment: #676070; /* -- and {- -} */
+  --p101-syn-operator: #8a4a1c; /* <$> <*> <|> <?> :: -> = */
+  --p101-syn-defn: #5b2f9c; /* the name being defined at column 1 */
 
   /* ------------------------------------------------------------------- fonts */
   /* System stacks only: no web fonts are downloaded. Emoji and Arabic fall back per glyph. */
@@ -148,8 +140,8 @@
   --p101-focus-width: 2px;
 
   /* ----------------------------------------------------------------- shadows */
-  --p101-shadow-1: light-dark(0 1px 2px rgb(31 26 38 / 0.08), 0 1px 2px rgb(0 0 0 / 0.4)); /* raised controls */
-  --p101-shadow-2: light-dark(0 6px 20px rgb(31 26 38 / 0.14), 0 8px 24px rgb(0 0 0 / 0.55)); /* popovers, tooltips, drawers */
+  --p101-shadow-1: 0 1px 2px rgb(31 26 38 / 0.08); /* raised controls */
+  --p101-shadow-2: 0 6px 20px rgb(31 26 38 / 0.14); /* popovers, tooltips, drawers */
 
   /* ------------------------------------------------------------------ layout */
   --p101-header-height: 48px;
@@ -180,5 +172,124 @@
   :root {
     --p101-duration-fast: 0ms;
     --p101-duration: 0ms;
+  }
+}
+
+/* ------------------------------------------------------------------ dark theme */
+/* Block 1 of 2: forced dark. Keep identical to block 2. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --p101-bg: #141118;
+  --p101-surface: #1c1822;
+  --p101-surface-2: #221d2a;
+  --p101-surface-3: #2c2636;
+  --p101-overlay: rgb(0 0 0 / 0.55);
+  --p101-border: #342d3f;
+  --p101-border-strong: #736980;
+  --p101-text: #ece7f2;
+  --p101-text-muted: #aaa2b6;
+  --p101-text-faint: #958da1;
+  --p101-text-on-accent: #1b1324;
+  --p101-accent: #b896f2;
+  --p101-accent-hover: #cbb0f7;
+  --p101-accent-soft: #2e2440;
+  --p101-focus-ring: #cbb0f7;
+  --p101-ok: #6fd39a;
+  --p101-ok-soft: #17321f;
+  --p101-ok-line: #3f9b66;
+  --p101-fail: #ff8a80;
+  --p101-fail-soft: #3d1a1a;
+  --p101-fail-line: #d9534a;
+  --p101-warn: #f0c060;
+  --p101-warn-soft: #3a2c0c;
+  --p101-warn-line: #c98a00;
+  --p101-running: #8fb0ff;
+  --p101-running-soft: #1c2640;
+  --p101-running-line: #5b7fe0;
+  --p101-span-1-bg: #493407;
+  --p101-span-1-border: #d2a249;
+  --p101-span-2-bg: #00423f;
+  --p101-span-2-border: #2ac3bb;
+  --p101-span-3-bg: #52293a;
+  --p101-span-3-border: #e68aaf;
+  --p101-span-4-bg: #204122;
+  --p101-span-4-border: #78bf7b;
+  --p101-span-5-bg: #1b3a58;
+  --p101-span-5-border: #6db0f4;
+  --p101-span-6-bg: #522d17;
+  --p101-span-6-border: #e79363;
+  --p101-span-7-bg: #402f53;
+  --p101-span-7-border: #bc97e8;
+  --p101-span-8-bg: #373c0f;
+  --p101-span-8-border: #a8b455;
+  --p101-span-selected-ring: #ffffff;
+  --p101-syn-keyword: #f08ac0;
+  --p101-syn-type: #6cc6e6;
+  --p101-syn-string: #9bd88a;
+  --p101-syn-number: #f2b26b;
+  --p101-syn-comment: #958da1;
+  --p101-syn-operator: #e0a37a;
+  --p101-syn-defn: #c6a6ff;
+  --p101-shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
+  --p101-shadow-2: 0 8px 24px rgb(0 0 0 / 0.55);
+}
+
+/* Block 2 of 2: the OS prefers dark and the page does not force light. Keep identical to block 1. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --p101-bg: #141118;
+    --p101-surface: #1c1822;
+    --p101-surface-2: #221d2a;
+    --p101-surface-3: #2c2636;
+    --p101-overlay: rgb(0 0 0 / 0.55);
+    --p101-border: #342d3f;
+    --p101-border-strong: #736980;
+    --p101-text: #ece7f2;
+    --p101-text-muted: #aaa2b6;
+    --p101-text-faint: #958da1;
+    --p101-text-on-accent: #1b1324;
+    --p101-accent: #b896f2;
+    --p101-accent-hover: #cbb0f7;
+    --p101-accent-soft: #2e2440;
+    --p101-focus-ring: #cbb0f7;
+    --p101-ok: #6fd39a;
+    --p101-ok-soft: #17321f;
+    --p101-ok-line: #3f9b66;
+    --p101-fail: #ff8a80;
+    --p101-fail-soft: #3d1a1a;
+    --p101-fail-line: #d9534a;
+    --p101-warn: #f0c060;
+    --p101-warn-soft: #3a2c0c;
+    --p101-warn-line: #c98a00;
+    --p101-running: #8fb0ff;
+    --p101-running-soft: #1c2640;
+    --p101-running-line: #5b7fe0;
+    --p101-span-1-bg: #493407;
+    --p101-span-1-border: #d2a249;
+    --p101-span-2-bg: #00423f;
+    --p101-span-2-border: #2ac3bb;
+    --p101-span-3-bg: #52293a;
+    --p101-span-3-border: #e68aaf;
+    --p101-span-4-bg: #204122;
+    --p101-span-4-border: #78bf7b;
+    --p101-span-5-bg: #1b3a58;
+    --p101-span-5-border: #6db0f4;
+    --p101-span-6-bg: #522d17;
+    --p101-span-6-border: #e79363;
+    --p101-span-7-bg: #402f53;
+    --p101-span-7-border: #bc97e8;
+    --p101-span-8-bg: #373c0f;
+    --p101-span-8-border: #a8b455;
+    --p101-span-selected-ring: #ffffff;
+    --p101-syn-keyword: #f08ac0;
+    --p101-syn-type: #6cc6e6;
+    --p101-syn-string: #9bd88a;
+    --p101-syn-number: #f2b26b;
+    --p101-syn-comment: #958da1;
+    --p101-syn-operator: #e0a37a;
+    --p101-syn-defn: #c6a6ff;
+    --p101-shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
+    --p101-shadow-2: 0 8px 24px rgb(0 0 0 / 0.55);
   }
 }
