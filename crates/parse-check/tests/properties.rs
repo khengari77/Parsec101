@@ -291,10 +291,15 @@ fn problems_are_inside_the_text() {
         match Checker::new().check_fresh(&text) {
             Syntax::Clean => true,
             Syntax::Errors(ps) => ps.iter().all(|p| {
+                let line_start = p.start_byte - p.column;
                 p.start_byte <= p.end_byte
                     && p.end_byte <= text.len()
                     && text.is_char_boundary(p.start_byte)
+                    && text.is_char_boundary(p.end_byte)
                     && p.row <= text.matches('\n').count()
+                    && p.start_utf16 == text[..p.start_byte].encode_utf16().count()
+                    && p.end_utf16 == text[..p.end_byte].encode_utf16().count()
+                    && p.column_utf16 == text[line_start..p.start_byte].encode_utf16().count()
             }),
         }
     }

@@ -20,15 +20,25 @@
 //!   in flight wait for it, then the newest state runs once. The busy worker
 //!   is never killed for being superseded (a fresh worker costs memory and a
 //!   first compile); only the worker client's timeout kills it.
-//! - **Nothing runs twice.** A state that already ran isn't run again unless
-//!   the user asks with the Run button. Undoing back to the last state run
-//!   cancels the pending run.
+//! - **The last state run isn't run again by itself.** Undoing back to the
+//!   last state run cancels the pending run; only the Run button reruns it.
+//!   An older state the user returns to (A, then B, then back to A) does run
+//!   again.
+//! - **A rejected module isn't recompiled for a test-string edit.** When the
+//!   last run ended in a compile error and the module is unchanged, editing
+//!   the test strings starts no run: the result would be the same error, and
+//!   that error stays on screen.
+//! - **Run applies to the state it was pressed on.** Pressing Run and then
+//!   editing again cancels the press, so half-typed code still waits for the
+//!   pause.
 //! - **Stale, not blank.** The last good result stays on screen, marked stale,
 //!   until a newer one replaces it. A successful result from a superseded
 //!   state is still shown (it is newer than what was on screen), but an error
 //!   from a superseded state is held back, so errors never flash up for code
 //!   the user has already changed. It appears only if the user undoes back
-//!   to that state, which won't run again by itself.
+//!   to that state, which won't run again by itself. A compile error depends
+//!   only on the module, so for one "the same state" means the same module,
+//!   whatever the test strings.
 
 /// How many past type-check verdicts are remembered for undo.
 pub const VERDICTS_KEPT: usize = 32;
@@ -154,7 +164,8 @@ pub struct Shown {
     pub id: RunId,
     pub snapshot: Snapshot,
     pub outcome: Outcome,
-    /// The editors no longer hold the state this run used: draw it dimmed.
+    /// The editors no longer hold the state this run used (for a compile
+    /// error, its module): draw it dimmed.
     pub stale: bool,
 }
 
@@ -197,8 +208,9 @@ pub struct Scheduler {
     syntax: SyntaxHint,
     /// Time of the last edit, or `None` before the first one.
     last_edit_at: Option<Millis>,
-    /// The Run button was pressed and its run hasn't started yet.
-    forced: bool,
+    /// The Run button was pressed on this state and its run hasn't started
+    /// yet. An edit to another state cancels it.
+    forced: Option<Snapshot>,
     in_flight: Option<StartRun>,
     next_id: RunId,
     /// Snapshot of the last run started, in flight or finished.
@@ -224,7 +236,7 @@ impl Scheduler {
             current: initial,
             syntax,
             last_edit_at: None,
-            forced: false,
+            forced: None,
             in_flight: None,
             next_id: 1,
             last_started: None,
@@ -263,6 +275,9 @@ impl Scheduler {
             }
             Edit::Examples { key } => self.current.examples = key,
         }
+        if self.forced != Some(self.current) {
+            self.forced = None;
+        }
         self.last_edit_at = Some(now);
     }
 
@@ -276,9 +291,14 @@ impl Scheduler {
     }
 
     /// The user pressed Run: run the current state as soon as the worker is
-    /// free, with no pause, even if this state already ran.
+    /// free, with no pause, even if this state already ran. A later edit to
+    /// another state cancels the press.
     pub fn run_now(&mut self) {
-        self.forced = true;
+        self.forced = Some(self.current);
+    }
+
+    fn pressed(&self) -> bool {
+        self.forced == Some(self.current)
     }
 
     /// The current module differs from what the worker holds compiled, so
@@ -299,15 +319,28 @@ impl Scheduler {
         }
     }
 
-    /// The editors differ from the last run started.
+    /// The editors differ from the last run started, and a run would tell
+    /// the user something new.
     fn dirty(&self) -> bool {
-        self.last_started != Some(self.current)
+        self.last_started != Some(self.current) && !self.holds_compile_error()
+    }
+
+    /// The last run started has finished with a compile error for the
+    /// current module, so a run with other test strings would only repeat
+    /// that error.
+    fn holds_compile_error(&self) -> bool {
+        self.in_flight.is_none()
+            && self.problem.is_some_and(|p| {
+                p.outcome == Outcome::CompileError
+                    && p.id + 1 == self.next_id
+                    && p.snapshot.source == self.current.source
+            })
     }
 
     /// When a run of the current state is due, or `None` if none is wanted.
     /// Ignores whether the worker is busy.
     pub fn due_at(&self) -> Option<Millis> {
-        if self.forced {
+        if self.pressed() {
             return Some(0);
         }
         if !self.dirty() {
@@ -336,7 +369,7 @@ impl Scheduler {
         let kind = if self.needs_compile() { RunKind::Compile } else { RunKind::ExamplesOnly };
         let run = StartRun { id: self.next_id, snapshot: self.current, kind };
         self.next_id += 1;
-        self.forced = false;
+        self.forced = None;
         self.last_started = Some(self.current);
         if kind == RunKind::Compile {
             // The worker forgets its compiled module when it starts compiling.
@@ -379,13 +412,23 @@ impl Scheduler {
             // The replacement worker has compiled nothing yet.
             self.worker_has = None;
         }
-        let done =
-            Finished { id, snapshot: run.snapshot, outcome, arrived_current: run.snapshot == self.current };
+        let done = Finished { id, snapshot: run.snapshot, outcome, arrived_current: false };
+        let done = Finished { arrived_current: self.is_current(&done), ..done };
         if outcome == Outcome::Ran {
             self.results = Some(done);
             self.problem = None;
         } else {
             self.problem = Some(done);
+        }
+    }
+
+    /// The editors hold the state `f` reports on: the same module for a
+    /// compile error, otherwise the same module and test strings.
+    fn is_current(&self, f: &Finished) -> bool {
+        if f.outcome == Outcome::CompileError {
+            f.snapshot.source == self.current.source
+        } else {
+            f.snapshot == self.current
         }
     }
 
@@ -395,7 +438,7 @@ impl Scheduler {
             id: f.id,
             snapshot: f.snapshot,
             outcome: f.outcome,
-            stale: f.snapshot != self.current,
+            stale: !self.is_current(&f),
         };
         let verdict = self.verdicts.iter().find(|(k, _)| *k == self.current.source);
         let type_check = match (self.checking, verdict) {
@@ -409,9 +452,9 @@ impl Scheduler {
             // An error that arrived after its code had changed stays hidden,
             // unless the editors go back to that state (an undo), because
             // that state won't run again by itself.
-            problem: self.problem.filter(|p| p.arrived_current || p.snapshot == self.current).map(shown),
+            problem: self.problem.filter(|p| p.arrived_current || self.is_current(p)).map(shown),
             running: self.in_flight.is_some(),
-            pending: self.forced || self.dirty(),
+            pending: self.pressed() || self.dirty(),
             type_check,
             syntax: self.syntax,
         }

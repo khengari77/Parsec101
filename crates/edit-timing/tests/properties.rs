@@ -8,6 +8,15 @@
 //! compiled, and what MicroHs said about each module. Every step is checked
 //! against that truth.
 //!
+//! Whether a module compiles is fixed per module key, as it is for MicroHs:
+//! the same text always gets the same verdict. The worker holds a module
+//! only after compiling it successfully, and forgets it when it starts a
+//! compile or is replaced, as `MhsSession` does. Some checks are stated from
+//! what the user sees rather than from the rules (a red type-check badge
+//! always has its error on screen once things are quiet; a rejected module
+//! is never recompiled just because the test strings changed), so a rule
+//! that is wrong in both the scheduler and this file can still be caught.
+//!
 //! Set P101_QC_SCALE to multiply every property's case count (for example
 //! `P101_QC_SCALE=5 cargo test -p edit-timing --release`), P101_QC_SEED to replay a
 //! seed, or QUICKCHECK_TESTS to run a fixed number of cases.
@@ -51,6 +60,14 @@ enum Act {
     /// The parse check's answer for the current module arrives late.
     LateSyntax(SyntaxHint),
     RunButton,
+    /// The UI changes the pauses.
+    SetTiming(Timing),
+    /// A late or duplicate report for a run that isn't in flight.
+    Stray {
+        pick: u64,
+        ok: bool,
+        outcome: Outcome,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -73,6 +90,8 @@ struct Session {
     timing: Timing,
     /// Parse check answer per module key (a late answer can change it).
     syntax: Vec<SyntaxHint>,
+    /// Per module key: MicroHs rejects it.
+    broken: Vec<bool>,
     events: Vec<UserEvent>,
     worker: Vec<WorkerRun>,
 }
@@ -90,11 +109,13 @@ impl Arbitrary for UserEvent {
     fn arbitrary(g: &mut Gen) -> Self {
         // Mostly typing speed, sometimes a pause, sometimes a long break.
         let gap = ms(g, &[(0, 0), (20, 250), (20, 250), (100, 600), (200, 2500), (1000, 6000)]);
-        let act = match u8::arbitrary(g) % 10 {
-            0..=3 => Act::Source(u64::arbitrary(g) % KEYS),
-            4..=7 => Act::Examples(u64::arbitrary(g) % KEYS),
-            8 => Act::LateSyntax(hint(g)),
-            _ => Act::RunButton,
+        let act = match u8::arbitrary(g) % 24 {
+            0..=7 => Act::Source(u64::arbitrary(g) % KEYS),
+            8..=15 => Act::Examples(u64::arbitrary(g) % KEYS),
+            16..=17 => Act::LateSyntax(hint(g)),
+            18..=20 => Act::RunButton,
+            21 => Act::SetTiming(timing(g)),
+            _ => Act::Stray { pick: u64::arbitrary(g), ok: bool::arbitrary(g), outcome: outcome(g) },
         };
         UserEvent { gap, act }
     }
@@ -105,21 +126,35 @@ impl Arbitrary for UserEvent {
     }
 }
 
+fn outcome(g: &mut Gen) -> Outcome {
+    *g.choose(&[
+        Outcome::Ran,
+        Outcome::Ran,
+        Outcome::Ran,
+        Outcome::Ran,
+        Outcome::CompileError,
+        Outcome::RuntimeError,
+        Outcome::Timeout,
+        Outcome::Crash,
+    ])
+    .unwrap()
+}
+
+fn timing(g: &mut Gen) -> Timing {
+    if bool::arbitrary(g) {
+        Timing::default()
+    } else {
+        let mut t = || ms(g, &[(0, 0), (1, 50), (50, 2000)]);
+        Timing { examples: t(), code_clean: t(), code_errors: t(), code_unknown: t() }
+    }
+}
+
 impl Arbitrary for WorkerRun {
+    /// `outcome` is what happens if the module compiles: a `CompileError`
+    /// here reads as `Ran`, because whether a module compiles is fixed by
+    /// `Session::broken`.
     fn arbitrary(g: &mut Gen) -> Self {
-        let outcome = *g
-            .choose(&[
-                Outcome::Ran,
-                Outcome::Ran,
-                Outcome::Ran,
-                Outcome::Ran,
-                Outcome::CompileError,
-                Outcome::CompileError,
-                Outcome::RuntimeError,
-                Outcome::Timeout,
-                Outcome::Crash,
-            ])
-            .unwrap();
+        let outcome = outcome(g);
         WorkerRun {
             compile_ms: ms(g, &[(0, 0), (1, 100), (250, 600), (300, 2000)]),
             run_ms: ms(g, &[(0, 0), (1, 100), (100, 900), (500, 5000)]),
@@ -131,18 +166,14 @@ impl Arbitrary for WorkerRun {
 
 impl Arbitrary for Session {
     fn arbitrary(g: &mut Gen) -> Self {
-        let timing = if bool::arbitrary(g) {
-            Timing::default()
-        } else {
-            let mut t = || ms(g, &[(0, 0), (1, 50), (50, 2000)]);
-            Timing { examples: t(), code_clean: t(), code_errors: t(), code_unknown: t() }
-        };
+        let timing = timing(g);
         let syntax = (0..KEYS).map(|_| hint(g)).collect();
+        let broken = (0..KEYS).map(|_| u8::arbitrary(g) % 3 == 0).collect();
         let mut worker: Vec<WorkerRun> = Arbitrary::arbitrary(g);
         if worker.is_empty() {
             worker.push(WorkerRun { compile_ms: 400, run_ms: 300, outcome: Outcome::Ran, early: true });
         }
-        Session { timing, syntax, events: Arbitrary::arbitrary(g), worker }
+        Session { timing, syntax, broken, events: Arbitrary::arbitrary(g), worker }
     }
 
     fn shrink(&self) -> Box<dyn Iterator<Item = Self>> {
@@ -181,7 +212,7 @@ fn fail(msg: String) -> Result<Report, String> {
 
 /// Run one session; `Err` names the first broken rule.
 fn simulate(s: &Session) -> Result<Report, String> {
-    let timing = s.timing;
+    let mut timing = s.timing;
     let syntax_of = |table: &[SyntaxHint], k: u64| table[k as usize];
     let mut syntax = s.syntax.clone();
     let mut current = Snapshot { source: 0, examples: 0 };
@@ -191,15 +222,23 @@ fn simulate(s: &Session) -> Result<Report, String> {
     let mut worker_holds: Option<u64> = None;
     let mut truth: HashMap<u64, bool> = HashMap::new();
     let mut last_edit: Option<Millis> = None;
-    let mut pressed = false;
+    // The state the Run button was pressed on, until its run starts or the
+    // editors move to another state.
+    let mut pressed: Option<Snapshot> = None;
     let mut last_started: Option<Snapshot> = None;
+    let mut last_finished: Option<(RunId, Snapshot, Outcome)> = None;
     let mut busy: Option<Busy> = None;
     let mut last_results_id = 0;
     let mut last_problem_id = 0;
     let mut starts = 0usize;
     let mut next_run = 0usize;
 
-    let max_pause = timing.examples.max(timing.code_clean).max(timing.code_errors).max(timing.code_unknown);
+    let longest = |t: &Timing| t.examples.max(t.code_clean).max(t.code_errors).max(t.code_unknown);
+    let max_pause = s
+        .events
+        .iter()
+        .filter_map(|e| if let Act::SetTiming(t) = &e.act { Some(longest(t)) } else { None })
+        .fold(longest(&timing), Millis::max);
     let mut at = 0;
     let user: Vec<(Millis, Act)> = s
         .events
@@ -246,10 +285,11 @@ fn simulate(s: &Session) -> Result<Report, String> {
                     worker_holds = None;
                 }
                 sched.finished(b.run.id, b.outcome);
+                last_finished = Some((b.run.id, b.run.snapshot, b.outcome));
                 let v = sched.view();
                 if let Some(p) = v.problem
                     && p.id == b.run.id
-                    && b.run.snapshot != current
+                    && !reports_on(b.outcome, b.run.snapshot, current)
                 {
                     return fail(format!("error for superseded run {} shown", b.run.id));
                 }
@@ -267,11 +307,13 @@ fn simulate(s: &Session) -> Result<Report, String> {
             match act {
                 Act::Source(k) => {
                     current.source = *k;
+                    pressed = pressed.filter(|p| *p == current);
                     sched.edit(now, Edit::Source { key: *k, syntax: syntax_of(&syntax, *k) });
                     last_edit = Some(now);
                 }
                 Act::Examples(k) => {
                     current.examples = *k;
+                    pressed = pressed.filter(|p| *p == current);
                     sched.edit(now, Edit::Examples { key: *k });
                     last_edit = Some(now);
                 }
@@ -280,8 +322,26 @@ fn simulate(s: &Session) -> Result<Report, String> {
                     sched.set_syntax(current.source, *h);
                 }
                 Act::RunButton => {
-                    pressed = true;
+                    pressed = Some(current);
                     sched.run_now();
+                }
+                Act::SetTiming(t) => {
+                    timing = *t;
+                    sched.set_timing(*t);
+                }
+                Act::Stray { pick, ok, outcome } => {
+                    // Any id from 0 to two past the last run, except the run
+                    // in flight.
+                    let ids: Vec<RunId> = (0..=starts as RunId + 2)
+                        .filter(|id| busy.as_ref().is_none_or(|b| b.run.id != *id))
+                        .collect();
+                    let id = ids[(*pick % ids.len() as u64) as usize];
+                    let before = sched.view();
+                    sched.compiled(id, *ok);
+                    sched.finished(id, *outcome);
+                    if sched.view() != before {
+                        return fail(format!("a report for run {id}, not in flight, changed the view"));
+                    }
                 }
             }
             ui += 1;
@@ -299,7 +359,14 @@ fn simulate(s: &Session) -> Result<Report, String> {
             }
         };
         let due = last_edit.map_or(0, |e| e + expected_pause);
-        let wanted = pressed || last_started != Some(current);
+        let pressed_now = pressed == Some(current);
+        // The last run started ended in a compile error for this module, so
+        // a run with other test strings would only repeat it.
+        let holds = busy.is_none()
+            && last_finished.is_some_and(|(id, snap, o)| {
+                id == starts as RunId && o == Outcome::CompileError && snap.source == current.source
+            });
+        let wanted = pressed_now || (last_started != Some(current) && !holds);
         let polled = sched.poll(now);
         match polled {
             Some(run) => {
@@ -315,7 +382,7 @@ fn simulate(s: &Session) -> Result<Report, String> {
                 if !wanted {
                     return fail(format!("run {} repeats the last run without a Run press", run.id));
                 }
-                if !pressed && now < due {
+                if !pressed_now && now < due {
                     return fail(format!("run {} started at {now}, before the pause ended at {due}", run.id));
                 }
                 let expect_kind = if needs_compile { RunKind::Compile } else { RunKind::ExamplesOnly };
@@ -325,15 +392,24 @@ fn simulate(s: &Session) -> Result<Report, String> {
                         run.id, run.kind, expect_kind
                     ));
                 }
-                pressed = false;
+                if needs_compile
+                    && truth.get(&current.source) == Some(&false)
+                    && !pressed_now
+                    && last_started.is_some_and(|l| l.source == current.source)
+                {
+                    return fail(format!("run {} recompiles a module MicroHs just rejected", run.id));
+                }
+                pressed = None;
                 last_started = Some(current);
                 starts += 1;
                 let spec = &s.worker[next_run % s.worker.len()];
                 next_run += 1;
-                // The worker only fails to compile when it compiles.
-                let outcome = match (needs_compile, spec.outcome) {
+                // The worker only fails to compile when it compiles, and then
+                // exactly when the module is broken.
+                let outcome = match (needs_compile && s.broken[current.source as usize], spec.outcome) {
+                    (true, _) => Outcome::CompileError,
                     (false, Outcome::CompileError) => Outcome::Ran,
-                    (_, o) => o,
+                    (false, o) => o,
                 };
                 let compile_ms = if needs_compile { spec.compile_ms } else { 0 };
                 if needs_compile {
@@ -353,10 +429,10 @@ fn simulate(s: &Session) -> Result<Report, String> {
             }
             None => {
                 // Promptness: an idle worker never waits past the pause.
-                if busy.is_none() && wanted && (pressed || now >= due) {
-                    return fail(format!("idle at {now} with a run due at {due} (pressed: {pressed})"));
+                if busy.is_none() && wanted && (pressed_now || now >= due) {
+                    return fail(format!("idle at {now} with a run due at {due} (pressed: {pressed_now})"));
                 }
-                if busy.is_none() && wanted && !pressed && sched.next_wakeup() != Some(due) {
+                if busy.is_none() && wanted && !pressed_now && sched.next_wakeup() != Some(due) {
                     return fail(format!("timer set for {:?}, run due at {due}", sched.next_wakeup()));
                 }
             }
@@ -367,12 +443,17 @@ fn simulate(s: &Session) -> Result<Report, String> {
         if v.running != busy.is_some() {
             return fail(format!("running = {} but worker busy = {}", v.running, busy.is_some()));
         }
-        if v.pending != (pressed || last_started != Some(current)) {
+        let holds = busy.is_none()
+            && last_finished.is_some_and(|(id, snap, o)| {
+                id == starts as RunId && o == Outcome::CompileError && snap.source == current.source
+            });
+        let wanted = pressed == Some(current) || (last_started != Some(current) && !holds);
+        if v.pending != wanted {
             return fail(format!("pending = {} at {now}", v.pending));
         }
         for (what, shown) in [("results", v.results), ("problem", v.problem)] {
             if let Some(r) = shown
-                && r.stale != (r.snapshot != current)
+                && r.stale == reports_on(r.outcome, r.snapshot, current)
             {
                 return fail(format!("{what} of run {} stale = {}", r.id, r.stale));
             }
@@ -415,13 +496,24 @@ fn simulate(s: &Session) -> Result<Report, String> {
         if v.syntax != syntax_of(&syntax, current.source) {
             return fail(format!("syntax {:?} for module {}", v.syntax, current.source));
         }
+        // A red badge with nothing going on always has its error on screen.
+        if v.type_check == TypeCheck::Failed
+            && !v.running
+            && !v.pending
+            && !v.problem.is_some_and(|p| p.outcome == Outcome::CompileError && !p.stale)
+        {
+            return fail(format!("type check Failed at {now} but no compile error shown: {v:?}"));
+        }
     }
 
     // The session is over and everything has settled.
     if busy.is_some() || sched.next_wakeup().is_some() {
         return fail("did not settle".into());
     }
-    if last_started != Some(current) {
+    let holds = last_finished.is_some_and(|(id, snap, o)| {
+        id == starts as RunId && o == Outcome::CompileError && snap.source == current.source
+    });
+    if last_started != Some(current) && !holds {
         return fail(format!("ended without running the final state {current:?}"));
     }
     let v = sched.view();
@@ -440,6 +532,13 @@ fn simulate(s: &Session) -> Result<Report, String> {
         return fail(format!("settled at {now}, later than {bound}"));
     }
     Ok(Report { starts, end: now, last_event })
+}
+
+/// A finished run reports on the editors' state: for a compile error, which
+/// depends only on the module, the same module; otherwise the same module
+/// and test strings.
+fn reports_on(outcome: Outcome, ran: Snapshot, current: Snapshot) -> bool {
+    if outcome == Outcome::CompileError { ran.source == current.source } else { ran == current }
 }
 
 #[test]
@@ -472,6 +571,7 @@ fn bursts_start_at_most_one_run() {
         let s = Session {
             timing: Timing::default(),
             syntax: vec![SyntaxHint::Clean; KEYS as usize],
+            broken: vec![false; KEYS as usize],
             events,
             worker: vec![WorkerRun { compile_ms: 400, run_ms: 300, outcome: Outcome::Ran, early: true }],
         };

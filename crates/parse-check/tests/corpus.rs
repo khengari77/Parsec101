@@ -1,7 +1,7 @@
 //! Fixed cases: everything we ship or test with must check clean (a false
 //! alarm costs the user the long pause), and plainly broken code must not.
 
-use parse_check::{Checker, Syntax};
+use parse_check::{Checker, Syntax, utf16_offset};
 
 mod common;
 use common::CORPUS;
@@ -64,4 +64,40 @@ fn incremental_check_follows_typing() {
         }
     }
     assert_eq!(inc.check(&typed), Syntax::Clean);
+}
+
+#[test]
+fn positions_in_utf16_skip_non_ascii_text() {
+    // Review B of PR 16: tree-sitter counts bytes, a JavaScript editor counts
+    // UTF-16 code units.
+    let mut c = Checker::new();
+    let src = "module M where\nx = \"مرحبا 🙂\" ++ ) ++ y\n";
+    match c.check_fresh(src) {
+        Syntax::Errors(ps) => {
+            let p = ps.iter().find(|p| p.row == 1).expect("a problem on line 2");
+            let utf16: Vec<u16> = src.encode_utf16().collect();
+            assert_eq!(p.start_utf16, src[..p.start_byte].encode_utf16().count());
+            assert!(p.column_utf16 < p.column, "the line has multi-byte characters before the problem");
+            assert_eq!(
+                String::from_utf16(&utf16[p.start_utf16 - p.column_utf16..p.start_utf16]).unwrap(),
+                &src[p.start_byte - p.column..p.start_byte]
+            );
+        }
+        Syntax::Clean => panic!("should not be clean"),
+    }
+    assert_eq!(utf16_offset("aé🙂b", 7), 4);
+    assert_eq!(utf16_offset("é", 1), 1, "an offset inside a character counts the character it is in");
+    assert_eq!(utf16_offset("ab", 99), 2);
+}
+
+#[test]
+fn review_b_false_alarms_stay_documented() {
+    // tree-sitter-haskell reads these valid Haskell 98 forms as quasiquotes,
+    // so they check as errors. The scheduler only waits longer on them
+    // (docs/edit-timing.md). If tree-sitter fixes this, move them to the
+    // clean corpus.
+    let mut c = Checker::new();
+    for src in ["module M where\nf xs = [x|x<-xs]\n", "module M where\ng c = ['|', c]\n"] {
+        assert!(!c.check_fresh(src).is_clean(), "now checks clean, move it to the corpus:\n{src}");
+    }
 }

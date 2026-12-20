@@ -14,13 +14,18 @@
 use tree_sitter::{InputEdit, Node, Parser, Point, Tree};
 
 /// Where tree-sitter found a problem. Byte offsets into the source and
-/// zero-based row and column (column in bytes), as tree-sitter reports them.
+/// zero-based row and column (column in bytes), as tree-sitter reports them,
+/// and the same places in UTF-16 code units, which is what a JavaScript
+/// editor counts in. The two differ on any line with non-ASCII text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Problem {
     pub start_byte: usize,
     pub end_byte: usize,
     pub row: usize,
     pub column: usize,
+    pub start_utf16: usize,
+    pub end_utf16: usize,
+    pub column_utf16: usize,
     /// True when tree-sitter inserted a missing token (for example a `)`),
     /// false when it skipped text it could not parse.
     pub missing: bool,
@@ -94,7 +99,7 @@ impl Checker {
         self.parser.reset();
         match self.parser.parse(source, old) {
             Some(tree) => {
-                let s = syntax_of(&tree);
+                let s = syntax_of(&tree, source);
                 self.last = Some((source.to_owned(), tree));
                 s
             }
@@ -145,14 +150,26 @@ fn point_at(text: &str, at: usize) -> Point {
     Point { row, column }
 }
 
-fn syntax_of(tree: &Tree) -> Syntax {
+fn syntax_of(tree: &Tree, source: &str) -> Syntax {
     let root = tree.root_node();
     if !root.has_error() {
         return Syntax::Clean;
     }
     let mut problems = Vec::new();
     collect(root, &mut problems);
+    for p in &mut problems {
+        p.start_utf16 = utf16_offset(source, p.start_byte);
+        p.end_utf16 = utf16_offset(source, p.end_byte);
+        p.column_utf16 = p.start_utf16 - utf16_offset(source, p.start_byte - p.column);
+    }
     Syntax::Errors(problems)
+}
+
+/// The UTF-16 offset of byte offset `byte` in `text`: the code units of every
+/// character that starts before `byte`. Never panics, even for an offset
+/// inside a character or past the end.
+pub fn utf16_offset(text: &str, byte: usize) -> usize {
+    text.char_indices().take_while(|(i, _)| *i < byte).map(|(_, c)| c.len_utf16()).sum()
 }
 
 fn collect(node: Node, out: &mut Vec<Problem>) {
@@ -166,6 +183,10 @@ fn collect(node: Node, out: &mut Vec<Problem>) {
             end_byte: node.end_byte(),
             row: p.row,
             column: p.column,
+            // Filled in by `syntax_of`, which has the source.
+            start_utf16: 0,
+            end_utf16: 0,
+            column_utf16: 0,
             missing: node.is_missing(),
         });
         // An ERROR node's children are the text it skipped; reporting them
@@ -181,8 +202,10 @@ fn collect(node: Node, out: &mut Vec<Problem>) {
     }
 }
 
-/// C ABI for timing the wasm build from Node. Returns 0 when clean, 1 when
-/// not. `p101_alloc` and `p101_free` manage the input buffer.
+/// C ABI for timing the wasm build from Node. `p101_check` returns 0 when
+/// clean, 1 when not, and 2 when the input isn't UTF-8 (then nothing is
+/// checked and the cached tree is kept). `p101_alloc` and `p101_free` manage
+/// the input buffer.
 #[cfg(feature = "ffi")]
 pub mod ffi {
     use super::Checker;
@@ -213,7 +236,9 @@ pub mod ffi {
     pub unsafe extern "C" fn p101_check(ptr: *const u8, len: usize) -> u32 {
         // SAFETY: the caller guarantees `ptr` points to `len` readable bytes.
         let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
-        let src = std::str::from_utf8(bytes).unwrap_or("");
+        // Invalid input is reported, not checked as an empty module: that
+        // would answer "clean" and throw away the cached tree.
+        let Ok(src) = std::str::from_utf8(bytes) else { return 2 };
         CHECKER.with(|c| u32::from(!c.borrow_mut().check(src).is_clean()))
     }
 }

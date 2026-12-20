@@ -258,3 +258,91 @@ fn a_held_back_error_shows_after_undo() {
     assert_eq!(s.poll(9000), None, "B already ran");
     assert_eq!(s.view().problem.map(|p| (p.id, p.stale)), Some((r.id, false)));
 }
+
+#[test]
+fn run_pressed_then_more_typing_waits_for_the_pause() {
+    // Review B of PR 16: the press applied to whatever the editors held when
+    // the worker came free, so half-typed code ran with no pause.
+    let mut s = settled();
+    s.edit(1000, Edit::Source { key: B, syntax: SyntaxHint::Clean });
+    let r = s.poll(1300).unwrap();
+    s.run_now();
+    s.edit(1310, Edit::Source { key: C, syntax: SyntaxHint::Errors });
+    s.compiled(r.id, true);
+    s.finished(r.id, Outcome::Ran);
+    assert_eq!(s.poll(1320), None);
+    assert_eq!(s.next_wakeup(), Some(1310 + 1500));
+}
+
+#[test]
+fn run_pressed_on_a_state_survives_an_edit_back_to_it() {
+    let mut s = settled();
+    s.run_now();
+    s.edit(1000, Edit::Examples { key: B });
+    s.edit(1010, Edit::Examples { key: A });
+    assert_eq!(s.next_wakeup(), None, "the edit to B cancelled the press");
+}
+
+#[test]
+fn a_compile_error_shows_when_only_the_test_strings_changed() {
+    // Review B of PR 16: the error was hidden because the test strings had
+    // changed during the run, though it depends only on the module.
+    let mut s = settled();
+    s.edit(1000, Edit::Source { key: B, syntax: SyntaxHint::Clean });
+    let r = s.poll(1300).unwrap();
+    s.edit(1350, Edit::Examples { key: B });
+    s.compiled(r.id, false);
+    s.finished(r.id, Outcome::CompileError);
+    let v = s.view();
+    assert_eq!(v.type_check, TypeCheck::Failed);
+    assert_eq!(v.problem.map(|p| (p.id, p.stale)), Some((r.id, false)));
+}
+
+#[test]
+fn a_rejected_module_is_not_recompiled_for_test_string_edits() {
+    let mut s = settled();
+    s.edit(1000, Edit::Source { key: B, syntax: SyntaxHint::Clean });
+    let r = s.poll(1300).unwrap();
+    s.finished(r.id, Outcome::CompileError);
+    for (i, k) in [B, C, A, B].into_iter().enumerate() {
+        let t = 2000 + 1000 * i as Millis;
+        s.edit(t, Edit::Examples { key: k });
+        assert_eq!(s.poll(t + 5000), None, "test-string edit {i} recompiled B");
+        let v = s.view();
+        assert!(!v.pending);
+        assert_eq!(v.problem.map(|p| (p.id, p.stale)), Some((r.id, false)));
+    }
+    s.run_now();
+    assert_eq!(s.poll(7000).map(|r| r.kind), Some(RunKind::Compile), "Run still reruns it");
+}
+
+#[test]
+fn an_examples_only_run_that_fails_to_compile_records_the_verdict() {
+    // The worker lost its module without the scheduler knowing.
+    let mut s = settled();
+    s.edit(2000, Edit::Examples { key: B });
+    let r = s.poll(2200).unwrap();
+    assert_eq!(r.kind, RunKind::ExamplesOnly);
+    s.finished(r.id, Outcome::CompileError);
+    let v = s.view();
+    assert_eq!(v.type_check, TypeCheck::Failed);
+    assert_eq!(v.problem.map(|p| (p.id, p.outcome, p.stale)), Some((r.id, Outcome::CompileError, false)));
+    assert!(s.needs_compile(), "the next run compiles");
+}
+
+#[test]
+fn verdicts_past_the_limit_are_forgotten() {
+    let mut s = settled();
+    let mut t = 1000;
+    for k in 10..10 + VERDICTS_KEPT as u64 {
+        s.edit(t, Edit::Source { key: k, syntax: SyntaxHint::Clean });
+        let r = s.poll(t + 300).unwrap();
+        s.compiled(r.id, true);
+        s.finished(r.id, Outcome::Ran);
+        t += 1000;
+    }
+    s.edit(t, Edit::Source { key: A, syntax: SyntaxHint::Clean });
+    assert_eq!(s.view().type_check, TypeCheck::Unknown, "A's verdict was the oldest of 33");
+    s.edit(t + 10, Edit::Source { key: 10 + VERDICTS_KEPT as u64 - 1, syntax: SyntaxHint::Clean });
+    assert_eq!(s.view().type_check, TypeCheck::Ok);
+}
