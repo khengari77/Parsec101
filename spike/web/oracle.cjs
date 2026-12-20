@@ -43,5 +43,6 @@ const TIMEOUT_MS = Number(process.env.P101_ORACLE_TIMEOUT_MS || 120000);
       process.stdout.write(r.phase + '\n' + (r.phase === 'run' ? r.json : '') + '\n');
     });
   });
-  rl.on('close', () => queue.then(() => process.exit(0)));
+  // Exit only once everything written so far has reached the pipe.
+  rl.on('close', () => queue.then(() => process.stdout.write('', () => process.exit(0))));
 })().catch((e) => { console.error(e); process.exit(1); });

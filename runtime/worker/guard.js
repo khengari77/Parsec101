@@ -1,4 +1,5 @@
-// Refuses user modules that could reach stdin or the FFI, before compiling.
+// Refuses user modules that could reach stdin, the FFI or the runtime's
+// files, before compiling.
 //
 // User code shares stdin with the REPL: code that read stdin would swallow
 // the REPL's next command (#18). A parser of type `Parsec String () a` is
@@ -23,8 +24,14 @@
   /** @type {[RegExp, string, boolean][]} */
   const RULES = [
     [/\bforeign\s+import\b/g, '`foreign import` ' + WHY, false],
-    [/\b(unsafePerformIO|unsafeDupablePerformIO|unsafeInterleaveIO|unsafeDupableInterleaveIO|unsafeIOToST|unsafeIOToSTM|unsafeFixIO)\b/g, '`$1` ' + WHY, false],
-    [/^[ \t]*import\s+(?:qualified\s+)?(System\.IO\.Unsafe|GHC\.IO\.Unsafe|GHC\.IO|Foreign(?:\.[A-Z][\w.]*)?)(?![\w.])/gm, 'importing `$1` ' + WHY, true],
+    // `_primitive` is MicroHs's keyword for a runtime primitive, and
+    // `_primitive "IO.performIO"` is unsafePerformIO under another name.
+    [/(?<![\w'])(_primitive)\b/g, '`$1` ' + WHY, false],
+    [/\b(unsafePerformIO|unsafeDupablePerformIO|unsafeInterleaveIO|unsafeDupableInterleaveIO|unsafeIOToST|unsafeIOToSTM|unsafeFixIO|unsafeLocalState|primPerformIO|accursedUnutterablePerformIO)\b/g, '`$1` ' + WHY, false],
+    // An import starts a line or follows `{` or `;` (explicit layout).
+    // Primitives and Mhs.* are MicroHs's internals; any module named
+    // *.Unsafe exports escapes from IO or ST.
+    [/(?:^|[{;])[ \t]*import\s+(?:qualified\s+)?(System\.IO\.Unsafe|GHC\.IO(?:\.[A-Z][\w.]*)?|Foreign(?:\.[A-Z][\w.]*)?|Primitives|Mhs(?:\.[A-Z][\w.]*)?|(?:[A-Z]\w*\.)+Unsafe)(?![\w.])/gm, 'importing `$1` ' + WHY, true],
   ];
 
   const SYMBOL = new Set('!#$%&*+./<=>?@\\^|-~:');

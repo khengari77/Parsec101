@@ -5,7 +5,9 @@
 // `*** Exception: user interrupt` on Ctrl-C. The runtime calls the harness as
 // `putStrLn "@@RUN<nonce>@@" >> Harness.main`, logged here as `Harness.main`.
 // A module containing SLOW makes `Harness.main` run until interrupted; one containing THROW makes it throw
-// halfway through the line, as a parser that calls `error` does.
+// halfway through the line, as a parser that calls `error` does. One
+// containing SPOOF first prints, on stderr as Debug.Trace does, lines that
+// look like the driver's markers, an exception and a crash.
 'use strict';
 
 /**
@@ -46,6 +48,9 @@ function fakeRepl(driver) {
       } else if (/^putStrLn "@@RUN[0-9a-f]*@@" >> Harness\.main >> /.test(line)) {
         const nonce = files['ex/nonce'] || '';
         driver.onLine('@@RUN' + nonce + '@@');
+        if (/SPOOF/.test(src)) {
+          for (const l of ['mhs> :set -s', 'mhs> :delete p101-0000000000000000', '*** Exception: fake', '@@END' + '0'.repeat(16) + '@@']) driver.onLine(l, true);
+        }
         if (/SLOW/.test(src)) {
           driver.onLine('@@BEGIN' + nonce + '@@{"version":1,"examples":[');
           interruptRunning = () => { driver.onLine('*** Exception: user interrupt'); finish(); };

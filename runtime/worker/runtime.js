@@ -41,7 +41,6 @@
       this.harness = harness;
       this.guard = guard;
       this.compileVerdict = compileVerdict;
-      this.harnessWritten = false;
       // The source of the last module that compiled, while the REPL still
       // holds it compiled; null when the next run must import again.
       /** @type {string | null} */
@@ -74,8 +73,10 @@
 
         const nonce = newNonce();
         /** @type {Record<string, string>} */
-        const files = Object.assign({ 'UserParser.hs': req.source, 'ex/cancel': '0' }, this.engine.files(req, nonce));
-        if (!this.harnessWritten) { files['Harness.hs'] = this.harness; this.harnessWritten = true; }
+        // Harness.hs is written again each run: the user's code runs with
+        // IO if it gets past the guard, and could have overwritten it. The
+        // same bytes don't make the REPL recompile (it checks by MD5).
+        const files = Object.assign({ 'UserParser.hs': req.source, 'Harness.hs': this.harness, 'ex/cancel': '0' }, this.engine.files(req, nonce));
         this.driver.writeFiles(files);
         const t1 = now();
         timings.write = t1 - t0;
@@ -125,6 +126,12 @@
     //    sees "1" only if Ctrl-C has been sent and wasn't used up yet.
     // A cancel that comes before the harness starts waits for that line; the
     // compile before it is short and can't loop.
+    //
+    // Only stdout lines switch user mode on or off. The user's code writes
+    // to stderr (Debug.Trace), and the harness prints its result as one
+    // stdout line, so the next stdout line after the RUN line is either the
+    // result, ending with END, or the REPL's report of an exception (joined
+    // to the harness's half-printed line when the parser threw mid-way).
     /**
      * @param {RunState} run
      * @param {string} nonce
@@ -138,7 +145,8 @@
         this.driver.interrupt();
       };
       run.interruptNow = () => { if (inUserCode) fire(); };
-      this.driver.lineHook = (/** @type {string} */ l) => {
+      this.driver.lineHook = (/** @type {string} */ l, /** @type {boolean} */ err) => {
+        if (err) return;
         if (l === RUN) { inUserCode = true; if (run.cancelled) fire(); }
         else if (l.endsWith(END) || l.includes('*** Exception: ')) inUserCode = false;
       };

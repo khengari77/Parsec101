@@ -6,8 +6,12 @@
 //! not), crash, and keep talking after they were terminated, plus duplicate
 //! and stray messages. The simulation carries out the supervisor's commands
 //! as the browser shell would and checks every step against its own record
-//! of what the workers are doing. At the end it lets every worker behave and
-//! checks that every run got its answer.
+//! of what the workers are doing: every answer has a cause (a user cancel, a
+//! newer run, an expired deadline, a broken runtime, or the worker's own
+//! outcome), runs go only to the active worker, and no timer is ever owed
+//! (a tick at any moment after the requested wakeups does nothing). Broken
+//! sessions are restarted now and then, so they don't go vacuous. At the end
+//! it lets every worker behave and checks that every run got its answer.
 //!
 //! Set P101_QC_SCALE to multiply the case count, P101_QC_SEED to replay a
 //! seed, or QUICKCHECK_TESTS to run a fixed number of cases.
@@ -113,6 +117,12 @@ struct Sim {
     /// What each run's worker said it ended with, for checking Done answers.
     sent_outcome: BTreeMap<RunId, Outcome>,
     spare_policy: Spare,
+    /// Runs the test cancelled.
+    user_cancelled: BTreeSet<RunId>,
+    /// When each run times out, from when it was sent and the run timeout
+    /// then.
+    deadline: BTreeMap<RunId, Millis>,
+    run_timeout: Millis,
 }
 
 type Check = Result<(), String>;
@@ -138,7 +148,7 @@ impl Sim {
                     let r = self.rng.below(100);
                     if !self.wild || r < 85 {
                         self.schedule(at, Event::Msg(worker, ready()));
-                    } else if r < 92 {
+                    } else if r < 95 {
                         self.schedule(at, Event::Error(worker, CrashKind::Load));
                     } else if r < 96 {
                         self.schedule(
@@ -169,6 +179,13 @@ impl Sim {
                             if self.answered.contains_key(&run_id) {
                                 return Err(format!("run {run_id} sent after its answer"));
                             }
+                            if self.s.workers().first() != Some(&worker) {
+                                return Err(format!(
+                                    "run {run_id} sent to worker {worker}, not the active one ({:?})",
+                                    self.s.workers()
+                                ));
+                            }
+                            self.deadline.insert(run_id, self.now + self.run_timeout);
                             let plan = if self.wild { self.rng.below(100) } else { 0 };
                             let cancellable = plan < 90;
                             w.running = Some((run_id, cancellable));
@@ -243,7 +260,7 @@ impl Sim {
                     if let Some(old) = self.answered.get(&run) {
                         return Err(format!("run {run} answered twice: {old:?} then {answer:?}"));
                     }
-                    if let Answer::Done { outcome: o } = &answer
+                    if let Answer::Done { outcome: o, .. } = &answer
                         && self.sent_outcome.get(&run) != Some(o)
                     {
                         return Err(format!(
@@ -251,6 +268,7 @@ impl Sim {
                             self.sent_outcome.get(&run)
                         ));
                     }
+                    self.check_cause(run, &answer)?;
                     self.answered.insert(run, answer);
                 }
             }
@@ -264,6 +282,22 @@ impl Sim {
             return Err(format!("supervisor thinks {:?} are alive, {alive} are", self.s.workers()));
         }
         Ok(())
+    }
+
+    /// Every answer but Done needs a cause.
+    fn check_cause(&self, run: RunId, answer: &Answer) -> Check {
+        let ok = match answer {
+            Answer::Done { .. } | Answer::Crashed { .. } => true,
+            Answer::Cancelled => self.user_cancelled.contains(&run),
+            Answer::Superseded => self.requested.iter().next_back().is_some_and(|last| *last > run),
+            Answer::TimedOut => self.deadline.get(&run).is_some_and(|d| self.now >= *d),
+            Answer::Broken { .. } => self.s.status() == worker_client::supervisor::Status::Broken,
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err(format!("run {run} answered {answer:?} at {} without a cause", self.now))
+        }
     }
 
     /// Delivers the next due event, if any is due by `until`.
@@ -346,9 +380,14 @@ impl Sim {
                 _ => break,
             }
         }
+        // Every due wakeup was handled: a tick now must find nothing to do,
+        // or the supervisor failed to ask for a wakeup it needed.
         self.now = self.now.max(to);
         let out = self.s.tick(self.now);
-        self.apply(out)
+        if !out.is_empty() {
+            return Err(format!("a tick at {} did something no wakeup asked for: {out:?}", self.now));
+        }
+        Ok(())
     }
 }
 
@@ -391,6 +430,9 @@ fn simulate(session: &Session) -> Check {
         answered: BTreeMap::new(),
         sent_outcome: BTreeMap::new(),
         spare_policy: session.spare,
+        user_cancelled: BTreeSet::new(),
+        deadline: BTreeMap::new(),
+        run_timeout: config.run_timeout,
     };
     sim.apply(out)?;
     for _ in 0..session.steps {
@@ -416,6 +458,7 @@ fn simulate(session: &Session) -> Check {
                     let ids: Vec<RunId> = sim.requested.iter().copied().collect();
                     let pick = ids[usize::try_from(sim.rng.below(ids.len() as u64)).expect("small")];
                     let before = sim.answered.contains_key(&pick);
+                    sim.user_cancelled.insert(pick);
                     let out = sim.s.cancel(sim.now, pick);
                     if before && !out.is_empty() {
                         return Err(format!("cancel of answered run {pick} did something: {out:?}"));
@@ -428,10 +471,23 @@ fn simulate(session: &Session) -> Check {
                     .get(usize::try_from(sim.rng.below(3)).expect("small"))
                     .expect("in range");
                 config.spare = if sim.rng.chance(50) { Spare::Warm } else { Spare::None };
+                config.run_timeout = 1_000 + sim.rng.below(8_000);
+                config.cancel_grace = 500 + sim.rng.below(4_000);
+                config.boot_timeout = 5_000 + sim.rng.below(60_000);
+                sim.run_timeout = config.run_timeout;
                 // The limit on live workers changes only once a spare that is
                 // no longer wanted has been terminated, which set_config does.
                 let out = sim.s.set_config(sim.now, config.clone());
                 sim.spare_policy = config.spare;
+                sim.apply(out)?;
+            }
+            85..=87 => {
+                // The user presses Retry: only does something when broken.
+                let broken = sim.s.status() == worker_client::supervisor::Status::Broken;
+                let out = sim.s.restart(sim.now);
+                if !broken && !out.is_empty() {
+                    return Err(format!("restart while not broken did something: {out:?}"));
+                }
                 sim.apply(out)?;
             }
             _ => {

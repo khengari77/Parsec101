@@ -110,7 +110,13 @@ fn a_run_waits_for_the_boot_and_is_answered_once() {
     let out = s.message(900, 1, FromWorker::Compiled { run_id: r, ok: true });
     assert_eq!(out, vec![Command::Compiled { run: r, ok: true }]);
     let out = s.message(1500, 1, result(r));
-    assert_eq!(finished(&out), vec![(r, Answer::Done { outcome: Outcome::Run { json: "{}".into() } })]);
+    assert_eq!(
+        finished(&out),
+        vec![(
+            r,
+            Answer::Done { outcome: Outcome::Run { json: "{}".into() }, timings: serde_json::Map::new() }
+        )]
+    );
     // A duplicate answer changes nothing.
     assert!(s.message(1600, 1, result(r)).is_empty());
     assert_eq!(s.status(), Status::Idle);
@@ -246,35 +252,120 @@ fn user_cancel_of_the_run_in_flight_answers_cancelled() {
 }
 
 #[test]
-fn repeated_boot_failures_break_the_supervisor() {
+fn repeated_boot_failures_back_off_then_break_the_supervisor() {
     let (mut s, _) = Supervisor::new(config(Supersede::Cancel, Spare::None), 0);
     let (a, _) = s.run(1, req("a"));
     let out = s.worker_error(10, 1, CrashKind::Load, "404".into());
+    assert!(spawned(&out).is_empty(), "the retry waits");
+    assert_eq!(s.status(), Status::Booting);
+    assert_eq!(s.next_wakeup(), Some(1_010), "1 s after the first failure");
+    assert!(s.tick(1_009).is_empty());
+    let out = s.tick(1_010);
     assert_eq!(spawned(&out), vec![2]);
-    let out = s.tick(10 + 60_000);
-    assert_eq!(spawned(&out), vec![3], "a boot timeout counts as a failure too");
-    let out =
-        s.message(60_100, 3, FromWorker::Crash { kind: CrashKind::Protocol, reason: "protocol 2".into() });
+    let out = s.tick(1_010 + 60_000);
+    assert!(spawned(&out).is_empty(), "a boot timeout counts as a failure too");
+    assert_eq!(s.next_wakeup(), Some(61_010 + 3_000), "then 3 s");
+    let out = s.tick(64_010);
+    assert_eq!(spawned(&out), vec![3]);
+    let out = s.message(64_100, 3, FromWorker::Crash { kind: CrashKind::Trap, reason: "trap".into() });
     assert!(spawned(&out).is_empty());
     assert!(matches!(&finished(&out)[..], [(r, Answer::Broken { .. })] if *r == a));
     assert_eq!(s.status(), Status::Broken);
-    let (b, out) = s.run(60_200, req("b"));
+    let (b, out) = s.run(64_200, req("b"));
     assert!(matches!(&finished(&out)[..], [(r, Answer::Broken { .. })] if *r == b));
     assert_eq!(s.next_wakeup(), None);
+    assert!(s.workers().is_empty());
 }
 
 #[test]
-fn a_good_boot_resets_the_failure_count() {
+fn restart_after_broken_starts_over() {
+    let (mut s, _) = Supervisor::new(config(Supersede::Cancel, Spare::None), 0);
+    assert!(s.restart(5).is_empty(), "not broken: nothing to do");
+    s.worker_error(10, 1, CrashKind::Protocol, "protocol 2".into());
+    assert_eq!(s.status(), Status::Broken);
+    let out = s.restart(20);
+    assert_eq!(spawned(&out), vec![2]);
+    assert_eq!(s.status(), Status::Booting);
+    let (a, _) = s.run(30, req("a"));
+    let out = s.message(40, 2, ready());
+    assert_eq!(posted_runs(&out), vec![(2, a)]);
+}
+
+#[test]
+fn another_protocol_breaks_at_once() {
+    let (mut s, _) = Supervisor::new(config(Supersede::Cancel, Spare::None), 0);
+    let (a, _) = s.run(1, req("a"));
+    let out = s.worker_error(10, 1, CrashKind::Protocol, "the worker speaks protocol 2".into());
+    assert!(spawned(&out).is_empty());
+    assert!(
+        matches!(&finished(&out)[..], [(r, Answer::Broken { reason })] if *r == a && reason.contains("protocol 2"))
+    );
+    assert_eq!(s.status(), Status::Broken);
+}
+
+#[test]
+fn a_worker_that_dies_after_ready_before_any_run_is_a_failed_boot() {
+    let (mut s, _) = Supervisor::new(config(Supersede::Cancel, Spare::None), 0);
+    s.message(10, 1, ready());
+    let out = s.message(20, 1, FromWorker::Crash { kind: CrashKind::Trap, reason: "x".into() });
+    assert!(spawned(&out).is_empty(), "backs off like a failed boot");
+    assert_eq!(s.next_wakeup(), Some(1_020));
+}
+
+#[test]
+fn a_run_resets_the_failure_count() {
     let (mut s, _) = Supervisor::new(config(Supersede::Cancel, Spare::None), 0);
     s.worker_error(10, 1, CrashKind::Load, "x".into());
-    s.worker_error(20, 2, CrashKind::Load, "x".into());
-    s.message(30, 3, ready());
-    let (a, _) = s.run(40, req("a"));
-    s.message(50, 3, FromWorker::Crash { kind: CrashKind::Trap, reason: "x".into() });
-    s.worker_error(60, 4, CrashKind::Load, "x".into());
-    s.worker_error(70, 5, CrashKind::Load, "x".into());
-    assert_ne!(s.status(), Status::Broken);
-    let _ = a;
+    s.tick(1_010);
+    s.worker_error(1_020, 2, CrashKind::Load, "x".into());
+    s.tick(4_020);
+    s.message(4_030, 3, ready());
+    let (a, out) = s.run(4_040, req("a"));
+    assert_eq!(posted_runs(&out), vec![(3, a)]);
+    // A crash in a run is the module's doing, not a failed boot.
+    let out = s.message(4_050, 3, FromWorker::Crash { kind: CrashKind::Trap, reason: "x".into() });
+    assert_eq!(spawned(&out), vec![4], "replaced at once");
+    s.worker_error(4_060, 4, CrashKind::Load, "x".into());
+    s.tick(5_060);
+    s.worker_error(5_070, 5, CrashKind::Load, "x".into());
+    assert_ne!(s.status(), Status::Broken, "two failures since the last run");
+}
+
+#[test]
+fn spare_boot_failures_never_break_a_working_supervisor() {
+    let mut s = booted(config(Supersede::Cancel, Spare::Warm));
+    let mut next = 2;
+    for t in 0..5 {
+        let (r, _) = s.run(100 + t * 100, req("a"));
+        let out = s.message(110 + t * 100, 1, result(r));
+        let sp = spawned(&out);
+        if t < 3 {
+            assert_eq!(sp, vec![next]);
+            s.worker_error(120 + t * 100, next, CrashKind::Load, "x".into());
+            next += 1;
+        } else {
+            assert!(sp.is_empty(), "no more spares after 3 failures");
+        }
+        assert_ne!(s.status(), Status::Broken);
+    }
+    assert_eq!(s.workers(), vec![1]);
+}
+
+#[test]
+fn done_carries_the_timings_and_ready_info_is_kept() {
+    let mut s = booted(config(Supersede::Cancel, Spare::None));
+    assert_eq!(s.ready_info().map(|i| i.boot_ms), Some(1.0));
+    let (a, _) = s.run(20, req("a"));
+    let mut timings = serde_json::Map::new();
+    timings.insert("compileMs".into(), serde_json::json!(812.5));
+    let out = s.message(
+        30,
+        1,
+        FromWorker::Result { run_id: a, outcome: Outcome::Run { json: "{}".into() }, timings },
+    );
+    let [(_, answer)] = &finished(&out)[..] else { panic!("one answer") };
+    assert_eq!(answer.timing("compileMs"), Some(812.5));
+    assert_eq!(answer.timing("runMs"), None);
 }
 
 #[test]

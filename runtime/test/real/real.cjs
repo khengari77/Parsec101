@@ -132,12 +132,17 @@ else (async () => {
     check(`  then the same request gives the reference`, after.phase === 'run' && after.json === ref.json, after);
   }
 
-  // Runaways: cancel each after a second; it must stop quickly and the
-  // worker must still work.
+  // Runaways: cancel each once it is running the user's code; it must stop
+  // quickly and the worker must still work. The clock starts only once the
+  // harness has started (its @@RUN line), since a cancel during the compile
+  // waits for the compile, which takes longer on a loaded machine.
   for (const name of ['Spin', 'Hog', 'LeftRecursion']) {
+    const from = h.driver.lines.length;
     const p = run(fs.readFileSync(path.join(runaway, name + '.hs'), 'utf8'), ['1+2']);
     const myId = id;
-    await sleep(1000);
+    const started = performance.now();
+    while (!h.driver.lines.slice(from).some((/** @type {string} */ l) => l.startsWith('@@RUN')) && performance.now() - started < 30000) await sleep(10);
+    await sleep(300);
     const t0 = performance.now();
     rt.cancel(myId);
     const r = await Promise.race([p, sleep(GRACE_MS * 2).then(() => ({ phase: 'still running' }))]);

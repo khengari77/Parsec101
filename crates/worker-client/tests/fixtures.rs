@@ -24,7 +24,16 @@ fn fixtures(sub: &str) -> Vec<(String, String)> {
     out
 }
 
+// A null optional field means absent, and encoding leaves absent fields out.
+fn without_nulls(v: &mut serde_json::Value) {
+    if let Some(o) = v.as_object_mut() {
+        o.retain(|_, x| !x.is_null());
+        o.values_mut().for_each(without_nulls);
+    }
+}
+
 fn with_default_options(mut v: serde_json::Value) -> serde_json::Value {
+    without_nulls(&mut v);
     if let Some(o) = v.as_object_mut()
         && o.get("type") == Some(&serde_json::json!("run"))
     {

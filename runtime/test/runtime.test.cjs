@@ -10,6 +10,9 @@ const { compileVerdict } = require('../worker/diagnostics.js');
 const engine = require('../worker/engine-v1.js');
 const { fakeRepl } = require('./fake-repl.cjs');
 
+// The driver's end-of-command marker lines, which the tests leave out.
+const notMarker = (/** @type {string} */ l) => !/^:delete p101-[0-9a-f]{16}$/.test(l);
+
 const GOOD = 'module UserParser (parser) where\nimport Text.Parsec\nparser = many1 digit\n';
 
 function setup() {
@@ -36,7 +39,7 @@ test('a good module compiles, says so first, then runs', async () => {
   assert.strictEqual(r.phase, 'run');
   assert.deepStrictEqual(JSON.parse(r.json).examples, ['12', 'x']);
   assert.deepStrictEqual(compiled, [true]);
-  assert.deepStrictEqual(log.filter((l) => l !== ':set -s'), ['import Harness', 'Harness.main']);
+  assert.deepStrictEqual(log.filter(notMarker), ['import Harness', 'Harness.main']);
   assert.strictEqual(files['Harness.hs'], '-- harness');
   for (const k of ['write', 'compile', 'run', 'total']) assert.strictEqual(typeof r.timings[k], 'number', k);
 });
@@ -62,15 +65,54 @@ test('an examples-only edit skips the import and the compiled message', async ()
   const { r, compiled } = await run(runtime, { runId: 2, source: GOOD, examples: ['2'] });
   assert.strictEqual(r.phase, 'run');
   assert.deepStrictEqual(compiled, []);
-  assert.deepStrictEqual(log.filter((l) => l !== ':set -s'), ['Harness.main']);
+  assert.deepStrictEqual(log.filter(notMarker), ['Harness.main']);
 });
 
-test('the harness is written once per worker', async () => {
+test('the harness is written again on every run, in case the user\'s code overwrote it', async () => {
   const { runtime, files } = setup();
   await run(runtime, { runId: 1, source: GOOD, examples: [] });
   files['Harness.hs'] = 'overwritten';
-  await run(runtime, { runId: 2, source: GOOD + '-- edit\n', examples: [] });
-  assert.strictEqual(files['Harness.hs'], 'overwritten');
+  await run(runtime, { runId: 2, source: GOOD, examples: [] });
+  assert.strictEqual(files['Harness.hs'], '-- harness');
+});
+
+test('each command ends with its own marker, which is never written to a file', async () => {
+  const { runtime, log, files } = setup();
+  await run(runtime, { runId: 1, source: GOOD, examples: ['1'] });
+  await run(runtime, { runId: 2, source: GOOD + '-- edit\n', examples: ['1'] });
+  const markers = log.filter((l) => !notMarker(l));
+  assert.strictEqual(markers.length, 4);
+  assert.strictEqual(new Set(markers).size, 4, 'no marker is used twice');
+  for (const m of markers) assert.ok(!Object.values(files).some((d) => d.includes(m.slice(9))), m);
+});
+
+test('output from the user\'s code that looks like a marker, an exception or a result does not end the command', async () => {
+  const { runtime } = setup();
+  // SPOOF prints, on stderr as Debug.Trace does, the old fixed marker, a
+  // guessed marker, an exception line and a fatal-looking line.
+  const { r } = await run(runtime, { runId: 1, source: GOOD + '-- SPOOF\n', examples: ['12'] });
+  assert.strictEqual(r.phase, 'run');
+  assert.deepStrictEqual(JSON.parse(r.json).examples, ['12']);
+  const next = await run(runtime, { runId: 2, source: GOOD, examples: ['3'] });
+  assert.strictEqual(next.r.phase, 'run', 'the REPL and the driver are still in step');
+  assert.deepStrictEqual(JSON.parse(next.r.json).examples, ['3']);
+});
+
+test('an exception line on stderr does not turn the cancel off', async () => {
+  const { runtime, log } = setup();
+  const p = runtime.run({ runId: 1, source: GOOD + '-- SPOOF SLOW\n', examples: ['1'] });
+  await new Promise((r) => { setTimeout(r, 30); });
+  assert.strictEqual(runtime.cancel(1), true);
+  const r = await p;
+  assert.strictEqual(r.phase, 'cancelled');
+  assert.strictEqual(log.filter((l) => l === '^C').length, 1, 'the Ctrl-C was sent');
+});
+
+test('a runtime error takes the REPL\'s exception, not one the user\'s code printed before it', async () => {
+  const { runtime } = setup();
+  const { r } = await run(runtime, { runId: 1, source: GOOD + '-- SPOOF THROW\n', examples: ['1'] });
+  assert.strictEqual(r.phase, 'runtime-error');
+  assert.strictEqual(r.message, 'error: "./UserParser.hs",6:10: boom');
 });
 
 test('a compile error gives diagnostics and compiled(false), and the next good module recompiles', async () => {
@@ -119,7 +161,7 @@ test('cancel of a running harness sends one Ctrl-C, answers cancelled, and the n
   const { r: next, compiled } = await run(runtime, { runId: 2, source: GOOD, examples: ['5'] });
   assert.strictEqual(next.phase, 'run');
   assert.deepStrictEqual(compiled, [true]);
-  assert.deepStrictEqual(log.filter((l) => l !== ':set -s'), ['import Harness', 'Harness.main']);
+  assert.deepStrictEqual(log.filter(notMarker), ['import Harness', 'Harness.main']);
 });
 
 test('a cancel that comes before the harness starts sends no Ctrl-C into the compile', async () => {

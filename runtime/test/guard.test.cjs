@@ -52,3 +52,29 @@ test('blanking keeps positions and newlines', () => {
 test('Arabic and emoji in strings and comments are blanked like anything else', () => {
   assert.deepStrictEqual(check(head + 'parser = string "رقم 😀" <?> "unsafePerformIO" -- 😀 unsafeInterleaveIO\n'), []);
 });
+
+test('MicroHs\'s own ways out of IO are refused', () => {
+  assert.deepStrictEqual(check(head + 'import Primitives (primPerformIO)\n').map((d) => [d.line, d.column]), [[3, 8], [3, 20]]);
+  assert.deepStrictEqual(check(head + 'x = _primitive "IO.performIO" y\n').map((d) => [d.line, d.column]), [[3, 5]]);
+  for (const name of ['unsafeLocalState', 'accursedUnutterablePerformIO', 'Primitives.primPerformIO']) {
+    assert.strictEqual(check(head + 'x = ' + name + ' y\n').length, 1, name);
+  }
+  for (const m of ['Mhs.Wasm.Prim', 'Mhs.Arr', 'Control.Monad.ST.Unsafe', 'Control.Monad.ST.Lazy.Unsafe', 'GHC.IO.Unsafe']) {
+    assert.strictEqual(check(head + 'import ' + m + '\n').length, 1, m);
+  }
+  assert.strictEqual(check(head + 'import "base" Primitives\n').length, 1, 'a package import');
+});
+
+test('imports in explicit layout, after { or ;, are checked too', () => {
+  assert.deepStrictEqual(check('module UserParser (parser) where { import Text.Parsec; import System.IO.Unsafe; parser = digit }\n').map((d) => [d.line, d.column]), [[1, 63]]);
+  assert.deepStrictEqual(check(head + 'import Data.Char; import Primitives\n').map((d) => [d.line, d.column]), [[3, 26]]);
+});
+
+test('names that only contain the refused words pass', () => {
+  for (const src of [
+    head + 'foo_primitive = 1\nparser = digit\n',
+    head + 'import Data.Map.Internal\nparser = digit\n',
+    head + 'import Mhsx\nimport MyPrimitives\nparser = digit\n',
+    head + 'primPerformIOx = 1\nparser = digit\n',
+  ]) assert.deepStrictEqual(check(src), [], src);
+});

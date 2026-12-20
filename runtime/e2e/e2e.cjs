@@ -87,6 +87,9 @@ function serve() {
   const cancel = (name, id) => page.evaluate(([n, i]) => /** @type {any} */ (globalThis).p101.cancel(n, i), /** @type {[string, number]} */ ([name, id]));
   /** @param {string} name */
   const workers = (name) => page.evaluate((n) => /** @type {any} */ (globalThis).p101.workers(n), name);
+  const spawned = () => page.evaluate(() => /** @type {any} */ (globalThis).p101.spawned());
+  /** @param {string} name */
+  const drop = (name) => page.evaluate((n) => /** @type {any} */ (globalThis).p101.drop(n), name);
   /** @param {number} ms */
   const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
@@ -125,11 +128,13 @@ function serve() {
   // Runaways: each times out (soft cancel), and the same worker answers the
   // next run.
   for (const name of ['Spin', 'Hog', 'LeftRecursion']) {
+    const before = await spawned();
     const r = await run('main', read(`runaway/${name}.hs`), ['1+2']);
     check(`${name}: timed out (${Math.round(r.ms)} ms)`, r.answer.answer === 'timed-out' && r.ms < 3000 + 3000 + 1000, r.answer);
     const after = await run('main', good, ['123', 'x']);
     check(`${name}: the next run gives the reference`, after.answer.outcome?.json === refJson, after.answer);
-    check(`${name}: still one worker`, (await workers('main')) === 1, await workers('main'));
+    const started = (await spawned()) - before;
+    check(`${name}: the same worker answered, none was started`, started === 0 && (await workers('main')) === 1, { started, workers: await workers('main') });
   }
 
   // A newer run supersedes the run in flight; the newer one answers.
@@ -154,11 +159,14 @@ function serve() {
 
   // A recursion deep in C exhausts the engine's stack: a crash of kind
   // stack, and a new worker answers the next run.
+  const beforeCrash = await spawned();
   const deep = await run('main', head + 'parser :: Parsec String () Integer\nparser = return (foldr (+) 0 [1 .. 100000])\n', ['x']);
   check('foldr over 100,000 Integers crashes with kind stack', deep.answer.answer === 'crashed' && deep.answer.kind === 'stack', deep.answer);
   const afterCrash = await run('main', good, ['123', 'x']);
   check(`after a crash a new worker answers (${Math.round(afterCrash.ms)} ms)`, afterCrash.answer.outcome?.json === refJson, afterCrash.answer);
   record('afterCrashMs', afterCrash.ms);
+  check('the crash started a new worker', (await spawned()) - beforeCrash === 1, (await spawned()) - beforeCrash);
+  await drop('main');
 
   // Recycling: after 2 compiles the idle worker is replaced, and the next run
   // is answered by the new one.
@@ -170,11 +178,14 @@ function serve() {
   const rc3 = await run('rc', good, ['123', 'x']);
   check(`a recycled runtime answers the next run (${Math.round(rc3.ms)} ms)`, rc3.answer.outcome?.json === refJson, rc3.answer);
   record('afterRecycleMs', rc3.ms);
+  await drop('rc');
 
-  // A worker that speaks another protocol: refused, then broken after three tries.
+  // A worker that speaks another protocol: refused, and broken at once (a
+  // version mismatch is a stale bundle, which retrying can't fix).
   await page.evaluate(() => /** @type {any} */ (globalThis).p101.make('v2', {}, 'worker/fake-worker-v2.js'));
   const v2 = await run('v2', good, ['1']);
   check('a worker speaking protocol 2 leaves the runtime broken', v2.answer.answer === 'broken' && /protocol 2/.test(v2.answer.reason), v2.answer);
+  await drop('v2');
 
   check('no uncaught errors on the page', consoleErrors.length === 0, consoleErrors);
   await browser.close();

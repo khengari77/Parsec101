@@ -5,7 +5,7 @@
 // settings rather than URL parameters. Runs are answered one at a time, in
 // order. A crash is reported once, and then the worker answers nothing more:
 // the client terminates and replaces it.
-importScripts('protocol.js', 'repl-driver.js', 'diagnostics.js', 'guard.js', 'engine-v1.js', 'runtime.js');
+importScripts('protocol.js', 'crash.js', 'repl-driver.js', 'diagnostics.js', 'guard.js', 'engine-v1.js', 'runtime.js');
 /** @type {any} */
 const g = self; // classic worker: the scripts share this global scope
 const P = g.P101Protocol;
@@ -23,8 +23,12 @@ let bootDone = () => {};
 const booted = new Promise((resolve) => { bootDone = resolve; });
 /** @type {Promise<unknown>} */
 let chain = booted;
-// Cancels for runs that haven't started yet.
+// Cancels for runs that haven't started yet. Run ids only grow, so a cancel
+// for an id at or below the last run started is for a run that is over, and
+// each run start drops the cancels below its id.
+/** @type {Set<number>} */
 const cancelledEarly = new Set();
+let lastStarted = 0;
 
 /** @param {Record<string, unknown>} msg */
 function send(msg) { if (!crashed) postMessage(Object.assign({ protocol: P.PROTOCOL }, msg)); }
@@ -39,41 +43,15 @@ function crash(kind, reason) {
   crashed = true;
 }
 
-// MicroHs's runtime reports fatal errors on stderr and then exits. Match
-// only the exact lines of its runtime (src/runtime/eval.c at the pinned
-// commit) that a user's parser can cause, so a parser that writes "ERR ..."
-// itself (Debug.Trace) doesn't kill the worker. FATAL is an internal error.
-// "<program>: uncaught exception: ..." means the REPL itself died, which an
-// interrupt that misses the user's code can cause (runtime.js, harnessMain).
-const FATAL_LINE = new RegExp('^(?:FATAL: .*|ERR: (?:' + [
-  'Out of memory', 'stack overflow', 'heap exhausted', 'deadlock', 'alloc_node',
-  'ARR_ALLOC', 'recursive rnf\\(\\)', 'exception while trying to die', 'mhs error: .*',
-].join('|') + '))$|^\\S+: uncaught exception: ');
-/** @param {string} line */
-function crashKind(line) {
-  if (/^ERR: (?:Out of memory|heap exhausted|alloc_node|ARR_ALLOC)/.test(line)) return 'oom';
-  if (/^ERR: stack overflow/.test(line)) return 'stack';
-  return 'exit';
-}
+const C = g.P101Crash;
 
-// What a JavaScript error out of the runtime means. A recursion that is deep
-// in C (Integer arithmetic under foldr) exhausts the engine's own stack
-// before MicroHs's evaluation stack, and surfaces as a RangeError; either
-// way the runtime's state is gone.
-/** @param {unknown} err */
-function errorKind(err) {
-  const text = err instanceof Error ? err.name + ': ' + err.message : String(err);
-  if (/Maximum call stack size exceeded|too much recursion/i.test(text)) return 'stack';
-  if (/RuntimeError|unreachable|Aborted/.test(text)) return 'trap';
-  return 'internal';
-}
 self.addEventListener('error', (e) => {
   e.preventDefault();
-  crash(errorKind(e.error ?? e.message), e.message || String(e.error));
+  crash(C.errorKind(e.error ?? e.message), e.message || String(e.error));
 });
 self.addEventListener('unhandledrejection', (e) => {
   e.preventDefault();
-  crash(errorKind(e.reason), String(e.reason));
+  crash(C.errorKind(e.reason), String(e.reason));
 });
 
 /** @param {any} init */
@@ -103,7 +81,7 @@ async function boot(init) {
   }, driver.moduleOptions());
   const printErr = g.Module.printErr;
   /** @param {string} s */
-  g.Module.printErr = (s) => { printErr(s); if (FATAL_LINE.test(s)) crash(crashKind(s), s); };
+  g.Module.printErr = (s) => { printErr(s); const kind = C.lineKind(s); if (kind) crash(kind, s); };
   try {
     importScripts(buildUrl + 'mhs-embed.js');
   } catch (e) {
@@ -146,13 +124,15 @@ self.onmessage = (e) => {
       // would drop every later run without an answer).
       chain = chain.then(async () => {
         if (crashed) return;
+        lastStarted = Math.max(lastStarted, m.runId);
+        for (const id of cancelledEarly) if (id < m.runId) cancelledEarly.delete(id);
         if (cancelledEarly.delete(m.runId)) { send({ type: 'result', runId: m.runId, phase: 'cancelled', timings: { total: 0 } }); return; }
         const r = await runtime.run(m, (/** @type {boolean} */ ok) => send({ type: 'compiled', runId: m.runId, ok }));
         send(Object.assign({ type: 'result', runId: m.runId }, r));
       }).catch((err) => crash('internal', 'worker: ' + (err instanceof Error ? err.message : String(err))));
       break;
     case 'cancel':
-      if (!runtime || !runtime.cancel(m.runId)) cancelledEarly.add(m.runId);
+      if ((!runtime || !runtime.cancel(m.runId)) && m.runId > lastStarted) cancelledEarly.add(m.runId);
       break;
     default:
       break;

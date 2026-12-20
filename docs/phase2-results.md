@@ -59,7 +59,7 @@ Firefox results: see the `e2e-firefox.json` artifact of the first green CI run o
 ## Checks behind this
 
 - Rust: 16 supervisor scenarios, 5 fixture round trips, and a QuickCheck simulation of whole sessions (random runs, cancels, crashes, slow and lost workers, recycling, config changes) checking that every run gets exactly one answer and no command is out of place. Four planted bugs in the supervisor were each caught.
-- JavaScript: 32 unit tests against a fake REPL, and `runtime/test/real/real.cjs` against the real build in Node.
+- JavaScript: 43 unit tests against a fake REPL, and `runtime/test/real/real.cjs` against the real build in Node.
 - `spike/test/Differential.hs` now cancels the first run of one case in five, at a random moment, and checks the next run still matches GHC.
 
 ## Left open

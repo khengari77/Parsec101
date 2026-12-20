@@ -6,6 +6,15 @@ import init, { JsClient } from './client/worker_client.js';
 await init();
 
 const here = new URL('.', location.href);
+
+// Counts the workers the clients start, so a test can tell the same worker
+// answering from a new one that replaced it.
+let spawned = 0;
+const RealWorker = window.Worker;
+window.Worker = class extends RealWorker {
+  /** @param {ConstructorParameters<typeof Worker>} args */
+  constructor(...args) { super(...args); spawned++; }
+};
 /** @type {Map<string, any>} */
 const clients = new Map();
 /** @type {Map<number, Promise<any>>} */
@@ -65,5 +74,10 @@ const pending = new Map();
   status(name) { return clients.get(name).status(); },
   /** @param {string} name */
   workers(name) { return clients.get(name).worker_count(); },
+  // How many workers have been started on this page, by any client.
+  spawned() { return spawned; },
+  // Frees a client, which terminates its workers.
+  /** @param {string} name */
+  drop(name) { clients.get(name).free(); clients.delete(name); },
 };
 /** @type {any} */ (window).p101ready = true;

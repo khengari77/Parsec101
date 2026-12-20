@@ -4,12 +4,16 @@
 //! the Playwright tests (`runtime/e2e/`) cover this layer.
 //!
 //! Callbacks run with no borrow held, so a callback may call back into the
-//! client (start a new run when one finishes, for example).
+//! client (start a new run when one finishes, for example). Commands are
+//! carried out in the order the supervisor gave them: those that a callback
+//! causes wait until the batch in progress is done.
+//!
+//! Dropping the last clone of a [`Client`] terminates its workers.
 
 use crate::protocol::{CrashKind, DecodeError, RunId, decode_from_worker, encode};
-use crate::supervisor::{Answer, Command, Config, Millis, Request, Status, Supervisor, WorkerId};
+use crate::supervisor::{Answer, Command, Config, Millis, ReadyInfo, Request, Status, Supervisor, WorkerId};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::rc::{Rc, Weak};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -23,7 +27,7 @@ struct LiveWorker {
     worker: web_sys::Worker,
     // Kept alive as long as the worker; dropped when it is terminated.
     _on_message: Closure<dyn FnMut(web_sys::MessageEvent)>,
-    _on_error: Closure<dyn FnMut(web_sys::ErrorEvent)>,
+    _on_error: Closure<dyn FnMut(web_sys::Event)>,
 }
 
 struct Inner {
@@ -33,7 +37,23 @@ struct Inner {
     compiled: HashMap<RunId, OnCompiled>,
     done: HashMap<RunId, OnDone>,
     timer: Option<(f64, Closure<dyn FnMut()>)>,
+    /// Commands not yet carried out, and whether `exec` is carrying them out.
+    queue: VecDeque<Command>,
+    draining: bool,
     me: Weak<RefCell<Inner>>,
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        for (_, w) in self.workers.drain() {
+            w.worker.set_onmessage(None);
+            w.worker.set_onerror(None);
+            w.worker.terminate();
+        }
+        if let (Some((handle, _)), Some(clear)) = (self.timer.take(), global_fn("clearTimeout")) {
+            let _ = clear.call1(&JsValue::NULL, &JsValue::from_f64(handle));
+        }
+    }
 }
 
 /// The worker client: one supervisor and its workers.
@@ -42,14 +62,21 @@ pub struct Client {
     inner: Rc<RefCell<Inner>>,
 }
 
-/// Milliseconds since the epoch, as the supervisor's clock.
+/// Milliseconds on a monotonic clock (`performance.now()`, which a change
+/// of the system clock doesn't move), as the supervisor's clock.
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    reason = "Date.now() is a positive whole number of milliseconds, far below 2^53"
+    reason = "performance.now() is positive milliseconds, far below 2^53"
 )]
 fn now() -> Millis {
-    js_sys::Date::now() as Millis
+    let perf = js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("performance"))
+        .ok()
+        .and_then(|p| p.dyn_into::<web_sys::Performance>().ok());
+    match perf {
+        Some(p) => p.now() as Millis,
+        None => js_sys::Date::now() as Millis,
+    }
 }
 
 fn global_fn(name: &str) -> Option<js_sys::Function> {
@@ -70,6 +97,8 @@ impl Client {
                 compiled: HashMap::new(),
                 done: HashMap::new(),
                 timer: None,
+                queue: VecDeque::new(),
+                draining: false,
                 me: me.clone(),
             })
         });
@@ -108,6 +137,19 @@ impl Client {
         self.inner.borrow().sup.status()
     }
 
+    /// Starts over after [`Status::Broken`] (a "Retry" button); does
+    /// nothing otherwise.
+    pub fn restart(&self) {
+        let cmds = self.inner.borrow_mut().sup.restart(now());
+        exec(&self.inner, cmds);
+    }
+
+    /// What the active worker said when it booted, once it has.
+    #[must_use]
+    pub fn ready_info(&self) -> Option<ReadyInfo> {
+        self.inner.borrow().sup.ready_info().cloned()
+    }
+
     /// The workers that are alive.
     #[must_use]
     pub fn workers(&self) -> Vec<WorkerId> {
@@ -115,52 +157,68 @@ impl Client {
     }
 }
 
-/// Carries out commands. Borrows `inner` only briefly for each, so the
-/// callbacks run with nothing borrowed.
+/// Carries out commands, after any queued before them. Borrows `inner`
+/// only briefly for each, so the callbacks run with nothing borrowed; a
+/// callback that calls into the client only queues more commands, which this
+/// loop then carries out in order.
 fn exec(inner: &Rc<RefCell<Inner>>, cmds: Vec<Command>) {
-    let mut more = Vec::new();
-    for cmd in cmds {
-        match cmd {
-            Command::Spawn { worker, init } => {
-                if let Err(reason) = spawn(inner, worker) {
-                    let mut i = inner.borrow_mut();
-                    more.extend(i.sup.worker_error(now(), worker, CrashKind::Load, reason));
-                    continue;
-                }
-                post(inner, worker, &encode(&init));
+    {
+        let mut i = inner.borrow_mut();
+        i.queue.extend(cmds);
+        if i.draining {
+            return;
+        }
+        i.draining = true;
+    }
+    loop {
+        let Some(cmd) = inner.borrow_mut().queue.pop_front() else { break };
+        run_command(inner, cmd);
+    }
+    inner.borrow_mut().draining = false;
+    arm_timer(inner);
+}
+
+fn run_command(inner: &Rc<RefCell<Inner>>, cmd: Command) {
+    match cmd {
+        Command::Spawn { worker, init } => {
+            if let Err(reason) = spawn(inner, worker) {
+                let mut i = inner.borrow_mut();
+                let more = i.sup.worker_error(now(), worker, CrashKind::Load, reason);
+                i.queue.extend(more);
+                return;
             }
-            Command::Post { worker, msg } => post(inner, worker, &encode(&msg)),
-            Command::Terminate { worker } => {
-                if let Some(w) = inner.borrow_mut().workers.remove(&worker) {
-                    w.worker.set_onmessage(None);
-                    w.worker.set_onerror(None);
-                    w.worker.terminate();
-                }
+            post(inner, worker, &encode(&init));
+        }
+        Command::Post { worker, msg } => post(inner, worker, &encode(&msg)),
+        Command::Terminate { worker } => {
+            if let Some(w) = inner.borrow_mut().workers.remove(&worker) {
+                w.worker.set_onmessage(None);
+                w.worker.set_onerror(None);
+                w.worker.terminate();
             }
-            Command::Compiled { run, ok } => {
-                let cb = inner.borrow_mut().compiled.remove(&run);
-                if let Some(mut cb) = cb {
-                    cb(ok);
-                    inner.borrow_mut().compiled.insert(run, cb);
-                }
-            }
-            Command::Finished { run, answer } => {
-                let cb = {
-                    let mut i = inner.borrow_mut();
-                    i.compiled.remove(&run);
-                    i.done.remove(&run)
-                };
-                if let Some(cb) = cb {
-                    cb(answer);
+        }
+        Command::Compiled { run, ok } => {
+            let cb = inner.borrow_mut().compiled.remove(&run);
+            if let Some(mut cb) = cb {
+                cb(ok);
+                // Put back for a later compile, unless the run has its answer.
+                let mut i = inner.borrow_mut();
+                if i.done.contains_key(&run) {
+                    i.compiled.insert(run, cb);
                 }
             }
         }
+        Command::Finished { run, answer } => {
+            let cb = {
+                let mut i = inner.borrow_mut();
+                i.compiled.remove(&run);
+                i.done.remove(&run)
+            };
+            if let Some(cb) = cb {
+                cb(answer);
+            }
+        }
     }
-    if !more.is_empty() {
-        exec(inner, more);
-        return;
-    }
-    arm_timer(inner);
 }
 
 fn spawn(inner: &Rc<RefCell<Inner>>, id: WorkerId) -> Result<(), String> {
@@ -189,10 +247,16 @@ fn spawn(inner: &Rc<RefCell<Inner>>, id: WorkerId) -> Result<(), String> {
         };
         exec(&inner, cmds);
     });
-    let on_error = Closure::<dyn FnMut(web_sys::ErrorEvent)>::new(move |e: web_sys::ErrorEvent| {
+    // A script that fails to load (a 404, a wrong MIME type) fires a plain
+    // `Event`, not an `ErrorEvent`, and has no message.
+    let on_error = Closure::<dyn FnMut(web_sys::Event)>::new(move |e: web_sys::Event| {
         e.prevent_default();
         let Some(inner) = me.upgrade() else { return };
-        let msg = e.message();
+        let msg = e
+            .dyn_ref::<web_sys::ErrorEvent>()
+            .map(web_sys::ErrorEvent::message)
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| "the worker script did not load".to_owned());
         let kind = if msg.contains("call stack") || msg.contains("too much recursion") {
             CrashKind::Stack
         } else {
@@ -238,8 +302,10 @@ fn arm_timer(inner: &Rc<RefCell<Inner>>) {
         };
         exec(&inner, cmds);
     });
-    #[allow(clippy::cast_precision_loss, reason = "a delay in milliseconds, far below 2^53")]
-    let delay = at.saturating_sub(now()) as f64;
+    // setTimeout fires at once for a delay above 2^31 - 1 ms; a longer
+    // wait just ticks early, which does nothing, and re-arms.
+    #[allow(clippy::cast_precision_loss, reason = "a delay in milliseconds, at most 2^31 - 1")]
+    let delay = at.saturating_sub(now()).min(0x7fff_ffff) as f64;
     if let Ok(handle) = set.call2(&JsValue::NULL, closure.as_ref(), &JsValue::from_f64(delay)) {
         inner.borrow_mut().timer = Some((handle.as_f64().unwrap_or(0.0), closure));
     }

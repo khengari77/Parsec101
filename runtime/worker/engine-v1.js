@@ -13,18 +13,18 @@
 
   /**
    * The files one run writes, apart from UserParser.hs and Harness.hs.
-   * @param {{ examples: string[], options?: { limit?: number, cap?: number, tokens?: boolean } }} req
+   * @param {{ examples: string[], options?: { limit?: number | null, cap?: number | null, tokens?: boolean | null } }} req
    * @param {string} nonce
    * @returns {Record<string, string>}
    */
   function files(req, nonce) {
-    /** @type {Record<string, string>} */
     const o = req.options ?? {};
+    /** @type {Record<string, string>} */
     const out = { 'ex/n': String(req.examples.length), 'ex/limit': String(o.limit ?? 200), 'ex/nonce': nonce };
     // Always written, since MEMFS keeps the last run's files: an empty file
     // is the harness's own default (a cap of 2000, no token events).
-    out['ex/cap'] = o.cap === undefined ? '' : String(o.cap);
-    out['ex/tokens'] = o.tokens === undefined ? '' : (o.tokens ? '1' : '0');
+    out['ex/cap'] = o.cap == null ? '' : String(o.cap);
+    out['ex/tokens'] = o.tokens == null ? '' : (o.tokens ? '1' : '0');
     req.examples.forEach((e, i) => { out['ex/' + i] = e; });
     return out;
   }
@@ -60,7 +60,9 @@
     return runtimeError(lines, 'the harness printed no result');
   }
 
-  // The message of the exception the run printed, or the fallback.
+  // The message of the last exception the run printed, or the fallback.
+  // The last: the REPL reports the exception after anything the user's code
+  // printed, and that could look like an exception too (Debug.Trace).
   /**
    * @param {string[]} lines
    * @param {string} fallback
@@ -69,7 +71,7 @@
     let message = fallback;
     for (const line of lines) {
       const at = line.indexOf(EXCEPTION);
-      if (at >= 0) { message = line.slice(at + EXCEPTION.length); break; }
+      if (at >= 0) message = line.slice(at + EXCEPTION.length);
     }
     return { phase: /** @type {'runtime-error'} */ ('runtime-error'), message, output: lines };
   }
