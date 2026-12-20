@@ -182,6 +182,7 @@ pub fn Layout() -> impl IntoView {
             >
                 <panels::match_info::MatchInfoPanel />
                 <panels::error::ErrorPanel />
+                <panels::explain::ExplainPanel />
                 <panels::quickref::QuickrefPanel />
                 <panels::status::RawAnswerPanel />
             </aside>
