@@ -40,6 +40,7 @@ pub fn Layout() -> impl IntoView {
             <aside class="p101-right-rail" aria-label="Results">
                 <panels::match_info::MatchInfoPanel />
                 <panels::error::ErrorPanel />
+                <panels::explain::ExplainPanel />
                 <panels::quickref::QuickrefPanel />
                 <panels::status::RawAnswerPanel />
             </aside>

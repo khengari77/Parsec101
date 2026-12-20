@@ -4,6 +4,7 @@
 pub mod analysis;
 pub mod debugger;
 pub mod error;
+pub mod explain;
 pub mod gallery;
 pub mod match_info;
 pub mod quickref;
