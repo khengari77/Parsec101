@@ -66,7 +66,7 @@ Panels read and write only these signals and never call each other. C alone writ
 
 - `flatten_spans(&[Span]) -> Vec<FlatSpan { path, name, start, end, depth }>`, in document order.
 - `highlight_marks(input, spans, selected, hovered) -> Vec<Mark { from, to, class, title }>`, in UTF-16.
-  - The class is `p101-span` plus `data-depth` (`depth % 6`), with `is-selected` or `is-hovered` when they apply.
+  - The class is `p101-span` plus `data-depth`, where top-level spans have depth 1 and `data-depth = ((depth - 1) mod 8) + 1`, from 1 to 8. The text, the tree swatch and the breadcrumb swatch all use this one mapping. Add `is-selected` or `is-hovered` when they apply.
 - `error_caret(input, &ParseError) -> usize`, in UTF-16.
 - `summary(&Example) -> StatusLine { status, spans, attempts, consumed }`.
 - Phase 4 adds `attempt_tree`, `step_view`, `span_node`, `failure_chain`, `alternatives_at` (each alternative carries a `reason`: reported, via, loop-end, replaced, superseded or dropped), `explain` and `error_step`.
@@ -84,7 +84,7 @@ Panels read and write only these signals and never call each other. C alone writ
 
 ## Styling
 
-- Use only the tokens and classes from `ui/style/theme.css` and `ui/style/base.css`. `ui/design/DESIGN.md` names them.
+- Use only the tokens and classes from `ui/style/theme.css` and `ui/style/base.css`. `ui/design/DESIGN.md` names them all, and `ui/design/prototype.html` (serve the repo root, open `/ui/design/prototype.html`) shows how they look together. Build to match it.
 - Until those land, use the class names in this list and no inline colours:
   - `p101-panel`, `p101-rail`, `p101-tab`, `p101-badge`, `p101-status`;
   - `p101-span` with `data-depth`.
