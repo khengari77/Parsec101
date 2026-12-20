@@ -5,6 +5,8 @@
 --
 --   * tracing changes no result: the traced run returns what 'runParser'
 --     returns, whatever the options;
+--   * the trace is exactly what a small reference model of the parse
+--     predicts: every label event in order, every span, and the result;
 --   * the offset is the number of code points consumed;
 --   * spans nest, siblings are in input order, and each span lies inside
 --     the consumed input and has its 'Ok' event;
@@ -15,6 +17,7 @@
 module Main (main) where
 
 import Control.Monad (unless)
+import Data.List (isPrefixOf)
 import System.Environment (lookupEnv)
 import Test.QuickCheck
 import Test.Tasty (TestTree, defaultMain, testGroup)
@@ -281,6 +284,20 @@ properties n =
           o = TraceOptions { traceTokens = withTokens, traceCap = k }
           (traced, _) = runParserTraced o (withRest p) () "" s
       in counterexample (show traced) (show traced === show plain)
+  , prop "the trace is what the model predicts" $ \(Case p s) ->
+      let (res, r) = tr (withRest p) s
+          (wantEvs, want) = model p (0, "") 0 s []
+          gotEvs = [ (evKind e, evLabel e, evAt e, endOf e, evDepth e)
+                   | e <- traceEvents r, not (evToken e) ]
+          got = case res of
+            Left _ -> Nothing
+            Right _ -> Just (traceConsumed r, traceSpans r)
+          wantRes = case want of
+            RErr _ -> Nothing
+            ROk _ end _ sps -> Just (end, reverse sps)
+      in counterexample ("events: " ++ show gotEvs) $
+         conjoin [ gotEvs === wantEvs
+                 , fmap (fmap (map spanTuple)) got === wantRes ]
   , prop "the offset is the code points consumed" $ \(Case p s) ->
       let (res, r) = tr (withRest p) s
       in case res of
@@ -319,6 +336,81 @@ check :: Testable p => Int -> p -> Assertion
 check n f = do
   res <- quickCheckWithResult stdArgs { maxSuccess = n, chatty = False } (checkCoverage f)
   unless (isSuccess res) $ assertFailure (output res)
+
+------------------------------------------------------------------------------
+-- The model: what each random parser does, worked out directly from
+-- parsec's documented behaviour (consumed or empty, ok or error), and the
+-- trace that behaviour must produce. A failure's end is left out: it is
+-- the error's offset, which depends on how parsec merges errors.
+
+type MSpan = (String, Int, Int, Int)
+type MEvent = (EventKind, String, Int, Maybe Int, Int)
+
+-- | Ok: consumed, offset after, input left, spans (newest first).
+-- Error: consumed.
+data Res = ROk Bool Int String [MSpan] | RErr Bool
+
+spanTuple :: Span -> MSpan
+spanTuple sp = (spanName sp, spanStart sp, spanEnd sp, spanDepth sp)
+
+endOf :: Event -> Maybe Int
+endOf e
+  | evKind e `elem` [EvEnter, EvOk] = Just (evEnd e)
+  | otherwise = Nothing
+
+-- | @model p (depth, innermost label) offset input spans@
+model :: P -> (Int, String) -> Int -> String -> [MSpan] -> ([MEvent], Res)
+model p ctx@(d, lab) off inp sps = case p of
+  Chr c -> lbl (show [c]) (\_ -> sat (== c))
+  AnyC -> sat (const True)
+  Str str
+    | str `isPrefixOf` inp -> ([], ROk True (off + length str) (drop (length str) inp) sps)
+    | take 1 str == take 1 inp -> ([], RErr True)
+    | otherwise -> ([], RErr False)
+  Fail -> ([], RErr False)
+  Pure -> ([], ROk False off inp sps)
+  Lbl name q -> lbl name (\ctx' -> model q ctx' off inp sps)
+  Seq a b -> case model a ctx off inp sps of
+    (e1, RErr c) -> (e1, RErr c)
+    (e1, ROk c1 o1 i1 s1) -> case model b ctx o1 i1 s1 of
+      (e2, ROk c2 o2 i2 s2) -> (e1 ++ e2, ROk (c1 || c2) o2 i2 s2)
+      (e2, RErr c2) -> (e1 ++ e2, RErr (c1 || c2))
+  Alt a b -> case model a ctx off inp sps of
+    (e1, RErr True) -> (e1 ++ [choiceEv EvCommit], RErr True)
+    (e1, RErr False) -> let (e2, r2) = model b ctx off inp sps in (e1 ++ e2, r2)
+    ok -> ok
+  Try q -> case model q ctx off inp sps of
+    (e, RErr True) -> (e ++ [choiceEv EvRewind], RErr False)
+    r -> r
+  Opt q -> model (Alt q Pure) ctx off inp sps
+  Many q -> manyLoop q False off inp sps []
+  Look q -> case model q ctx off inp sps of
+    (e, ROk {}) -> (e, ROk False off inp sps)
+    r -> r
+  -- notFollowedBy q = try (do { c <- try q; unexpected (show c) } <|> return ())
+  NotF q -> case model q ctx off inp sps of
+    (e, ROk True _ _ _) -> (e ++ [choiceEv EvCommit, choiceEv EvRewind], RErr False)
+    (e, ROk False _ _ _) -> (e, ROk False off inp sps)
+    (e, RErr True) -> (e ++ [choiceEv EvRewind], ROk False off inp sps)
+    (e, RErr False) -> (e, ROk False off inp sps)
+  where
+    choiceEv k = (k, lab, off, Nothing, d)
+    sat f = case inp of
+      x : xs | f x -> ([], ROk True (off + 1) xs sps)
+      _ -> ([], RErr False)
+    lbl name inner =
+      let (e, r) = inner (d + 1, name)
+          at k end = (k, name, off, end, d)
+      in case r of
+           ROk c o i s' -> ( at EvEnter (Just off) : e ++ [at EvOk (Just o)]
+                           , ROk c o i ((name, off, o, d) : s') )
+           RErr True -> (at EvEnter (Just off) : e ++ [at EvFailConsumed Nothing], RErr True)
+           RErr False -> (at EvEnter (Just off) : e ++ [at EvFailEmpty Nothing], RErr False)
+    manyLoop q c o i s acc = case model q ctx o i s of
+      (e, ROk True o' i' s') -> manyLoop q True o' i' s' (acc ++ e)
+      (_, ROk False _ _ _) -> error "model: many of a parser that accepts the empty string"
+      (e, RErr False) -> (acc ++ e, ROk c o i s)
+      (e, RErr True) -> (acc ++ e, RErr True)
 
 -- | Spans in finishing order: each label's children (depth + 1) finish
 -- before it and lie inside it, in input order; spans at the same depth

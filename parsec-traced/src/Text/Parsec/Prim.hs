@@ -118,7 +118,7 @@ import Text.Parsec.Pos
 import Text.Parsec.Pos.Internal ( sourceOffset, setSourceOffset )
 import Text.Parsec.Error
 import Text.Parsec.Prim.Internal ( ParsecT(..), State(..) )
-import Text.Parsec.Trace.Internal ( Cursor(..), Log(..), emptyCursor, offLog )
+import Text.Parsec.Trace.Internal ( Cursor(..), Log(..), Trace(..), offTrace )
 import qualified Text.Parsec.Trace.Internal as T
 
 unknownError :: State s u -> ParseError
@@ -137,8 +137,8 @@ sysUnExpectError msg pos  = Error (newErrorMessage (SysUnExpect msg) pos)
 
 unexpected :: (Stream s m t) => String -> ParsecT s u m a
 unexpected msg
-    = ParsecT $ \s _ l _ _ _ eerr ->
-      eerr (newErrorMessage (UnExpect msg) (statePos s)) l
+    = ParsecT $ \s t _ _ _ eerr ->
+      eerr (newErrorMessage (UnExpect msg) (statePos s)) (trLog t)
 
 -- | ParserT monad transformer and Parser type
 
@@ -153,10 +153,10 @@ unexpected msg
 -- unaffected, and gets nothing from inside @p@.
 runParsecT :: Monad m => ParsecT s u m a -> State s u -> m (Consumed (m (Reply s u a)))
 {-# INLINABLE runParsecT #-}
-runParsecT p s = unParser p s emptyCursor offLog cok cerr eok eerr
-    where cok a s' _ err _ = return . Consumed . return $ Ok a s' err
+runParsecT p s = unParser p s offTrace cok cerr eok eerr
+    where cok a s' err _ = return . Consumed . return $ Ok a s' err
           cerr err _ = return . Consumed . return $ Error err
-          eok a s' _ err _ = return . Empty . return $ Ok a s' err
+          eok a s' err _ = return . Empty . return $ Ok a s' err
           eerr err _ = return . Empty . return $ Error err
 
 -- | Low-level creation of the ParsecT type. You really shouldn't have to do this.
@@ -165,41 +165,41 @@ runParsecT p s = unParser p s emptyCursor offLog cok cerr eok eerr
 -- whatever the 'SourcePos' it returns carries.
 mkPT :: Monad m => (State s u -> m (Consumed (m (Reply s u a)))) -> ParsecT s u m a
 {-# INLINABLE mkPT #-}
-mkPT k = mkPTT $ \s c l -> do
+mkPT k = mkPTT $ \s t -> do
            cons <- k s
            return $ case cons of
-             Consumed mrep -> Consumed (fmap (traced c l) mrep)
-             Empty mrep -> Empty (fmap (traced c l) mrep)
-    where traced c l (Ok x s' err) = TOk x s' c err l
-          traced _ l (Error err) = TError err l
+             Consumed mrep -> Consumed (fmap (traced t) mrep)
+             Empty mrep -> Empty (fmap (traced t) mrep)
+    where traced t (Ok x s' err) = TOk x s' err t
+          traced t (Error err) = TError err (trLog t)
 
 -- Parsec101: 'runParsecT' and 'mkPT' with the trace passed through, for
 -- the instances below that must leave the continuations to run a parser.
-data TReply s u a = TOk a (State s u) Cursor ParseError Log
+data TReply s u a = TOk a (State s u) ParseError Trace
                   | TError ParseError Log
 
-runParsecTT :: Monad m => ParsecT s u m a -> State s u -> Cursor -> Log
+runParsecTT :: Monad m => ParsecT s u m a -> State s u -> Trace
             -> m (Consumed (m (TReply s u a)))
-runParsecTT p s c l = unParser p s c l cok cerr eok eerr
-    where cok a s' c' err l' = return . Consumed . return $ TOk a s' c' err l'
+runParsecTT p s t = unParser p s t cok cerr eok eerr
+    where cok a s' err t' = return . Consumed . return $ TOk a s' err t'
           cerr err l' = return . Consumed . return $ TError err l'
-          eok a s' c' err l' = return . Empty . return $ TOk a s' c' err l'
+          eok a s' err t' = return . Empty . return $ TOk a s' err t'
           eerr err l' = return . Empty . return $ TError err l'
 
-mkPTT :: Monad m => (State s u -> Cursor -> Log -> m (Consumed (m (TReply s u a))))
+mkPTT :: Monad m => (State s u -> Trace -> m (Consumed (m (TReply s u a))))
       -> ParsecT s u m a
-mkPTT k = ParsecT $ \s c l cok cerr eok eerr -> do
-           cons <- k s c l
+mkPTT k = ParsecT $ \s t cok cerr eok eerr -> do
+           cons <- k s t
            case cons of
              Consumed mrep -> do
                        rep <- mrep
                        case rep of
-                         TOk x s' c' err l' -> cok x s' c' err l'
+                         TOk x s' err t' -> cok x s' err t'
                          TError err l' -> cerr err l'
              Empty mrep -> do
                        rep <- mrep
                        case rep of
-                         TOk x s' c' err l' -> eok x s' c' err l'
+                         TOk x s' err t' -> eok x s' err t'
                          TError err l' -> eerr err l'
 
 type Parsec s u = ParsecT s u Identity
@@ -268,8 +268,8 @@ instance Functor (ParsecT s u m) where
 
 parsecMap :: (a -> b) -> ParsecT s u m a -> ParsecT s u m b
 parsecMap f p
-    = ParsecT $ \s c l cok cerr eok eerr ->
-      unParser p s c l (cok . f) cerr (eok . f) eerr
+    = ParsecT $ \s t cok cerr eok eerr ->
+      unParser p s t (cok . f) cerr (eok . f) eerr
 
 instance Applicative.Applicative (ParsecT s u m) where
     pure = parserReturn
@@ -304,7 +304,7 @@ instance (MonadIO m) => MonadIO (ParsecT s u m) where
 
 instance (MonadReader r m) => MonadReader r (ParsecT s u m) where
     ask = lift ask
-    local f p = mkPTT $ \s c l -> local f (runParsecTT p s c l)
+    local f p = mkPTT $ \s t -> local f (runParsecTT p s t)
 
 -- I'm presuming the user might want a separate, non-backtracking
 -- state aside from the Parsec user state.
@@ -313,31 +313,31 @@ instance (MonadState s m) => MonadState s (ParsecT s' u m) where
     put = lift . put
 
 instance (MonadCont m) => MonadCont (ParsecT s u m) where
-    callCC f = mkPTT $ \s cur l ->
+    callCC f = mkPTT $ \s t ->
           callCC $ \c ->
-          runParsecTT (f (\a -> mkPTT $ \s' cur' l' -> c (pack s' cur' l' a))) s cur l
+          runParsecTT (f (\a -> mkPTT $ \s' t' -> c (pack s' t' a))) s t
 
-     where pack s cur l a= Empty $ return (TOk a s cur (unknownError s) l)
+     where pack s t a= Empty $ return (TOk a s (unknownError s) t)
 
 instance (MonadError e m) => MonadError e (ParsecT s u m) where
     throwError = lift . throwError
-    p `catchError` h = mkPTT $ \s c l ->
-        runParsecTT p s c l `catchError` \e ->
-            runParsecTT (h e) s c l
+    p `catchError` h = mkPTT $ \s t ->
+        runParsecTT p s t `catchError` \e ->
+            runParsecTT (h e) s t
 
 parserReturn :: a -> ParsecT s u m a
 parserReturn x
-    = ParsecT $ \s c l _ _ eok _ ->
-      eok x s c (unknownError s) l
+    = ParsecT $ \s t _ _ eok _ ->
+      eok x s (unknownError s) t
 
 parserBind :: ParsecT s u m a -> (a -> ParsecT s u m b) -> ParsecT s u m b
 {-# INLINE parserBind #-}
 parserBind m k
-  = ParsecT $ \s c l cok cerr eok eerr ->
+  = ParsecT $ \s t cok cerr eok eerr ->
     let
         -- consumed-okay case for m
-        mcok x s c err l
-          | errorIsUnknown err = unParser (k x) s c l cok cerr cok cerr
+        mcok x s err t
+          | errorIsUnknown err = unParser (k x) s t cok cerr cok cerr
           | otherwise =
             let
                  -- if (k x) consumes, those go straight up
@@ -346,32 +346,32 @@ parserBind m k
 
                  -- if (k x) doesn't consume input, but is okay,
                  -- we still return in the consumed continuation
-                 peok x s c err' l = cok x s c (mergeError err err') l
+                 peok x s err' t = cok x s (mergeError err err') t
 
                  -- if (k x) doesn't consume input, but errors,
                  -- we return the error in the 'consumed-error'
                  -- continuation
                  peerr err' l = cerr (mergeError err err') l
-            in  unParser (k x) s c l pcok pcerr peok peerr
+            in  unParser (k x) s t pcok pcerr peok peerr
 
         -- empty-ok case for m
-        meok x s c err l
-          | errorIsUnknown err = unParser (k x) s c l cok cerr eok eerr
+        meok x s err t
+          | errorIsUnknown err = unParser (k x) s t cok cerr eok eerr
           | otherwise =
             let
                 -- in these cases, (k x) can return as empty
                 pcok = cok
-                peok x s c err' l = eok x s c (mergeError err err') l
+                peok x s err' t = eok x s (mergeError err err') t
                 pcerr = cerr
                 peerr err' l = eerr (mergeError err err') l
-            in  unParser (k x) s c l pcok pcerr peok peerr
+            in  unParser (k x) s t pcok pcerr peok peerr
         -- consumed-error case for m
         mcerr = cerr
 
         -- empty-error case for m
         meerr = eerr
 
-    in unParser m s c l mcok mcerr meok meerr
+    in unParser m s t mcok mcerr meok meerr
 
 
 mergeErrorReply :: ParseError -> Reply s u a -> Reply s u a
@@ -382,8 +382,8 @@ mergeErrorReply err1 reply -- XXX where to put it?
 
 parserFail :: String -> ParsecT s u m a
 parserFail msg
-    = ParsecT $ \s _ l _ _ _ eerr ->
-      eerr (newErrorMessage (Message msg) (statePos s)) l
+    = ParsecT $ \s t _ _ _ eerr ->
+      eerr (newErrorMessage (Message msg) (statePos s)) (trLog t)
 
 instance MonadPlus (ParsecT s u m) where
     mzero = parserZero
@@ -395,27 +395,27 @@ instance MonadPlus (ParsecT s u m) where
 
 parserZero :: ParsecT s u m a
 parserZero
-    = ParsecT $ \s _ l _ _ _ eerr ->
-      eerr (unknownError s) l
+    = ParsecT $ \s t _ _ _ eerr ->
+      eerr (unknownError s) (trLog t)
 
 parserPlus :: ParsecT s u m a -> ParsecT s u m a -> ParsecT s u m a
 {-# INLINE parserPlus #-}
 parserPlus m n
-    = ParsecT $ \s c l cok cerr eok eerr ->
+    = ParsecT $ \s t cok cerr eok eerr ->
       let
           meerr err l' =
               let
-                  neok y s' c' err' l'' = eok y s' c' (mergeError err err') l''
+                  neok y s' err' t' = eok y s' (mergeError err err') t'
                   neerr err' l'' = eerr (mergeError err err') l''
-              in unParser n s c l' cok cerr neok neerr
+              in unParser n s (T.resume t l') cok cerr neok neerr
           -- Parsec101: m failed after consuming, so n is skipped.
-          commit err l' = cerr err (T.emit (choiceEvent T.EvCommit s c err) l')
-      in unParser m s c l cok (if T.tracing l then commit else cerr) eok meerr
+          commit err l' = cerr err (T.emit (choiceEvent T.EvCommit s (trCursor t) err) l')
+      in unParser m s t cok (if T.tracing (trLog t) then commit else cerr) eok meerr
 
 instance MonadTrans (ParsecT s u) where
-    lift amb = ParsecT $ \s c l _ _ eok _ -> do
+    lift amb = ParsecT $ \s t _ _ eok _ -> do
                a <- amb
-               eok a s c (unknownError s) l
+               eok a s (unknownError s) t
 
 infix  0 <?>
 infixr 1 <|>
@@ -457,32 +457,31 @@ label p msg
 
 labels :: ParsecT s u m a -> [String] -> ParsecT s u m a
 labels p msgs =
-    ParsecT $ \s c l cok cerr eok eerr ->
-    let eok' x s' c' error l' = eok x s' c' (if errorIsUnknown error
+    ParsecT $ \s t cok cerr eok eerr ->
+    let eok' x s' error t' = eok x s' (if errorIsUnknown error
                   then error
-                  else setExpectErrors error msgs) l'
+                  else setExpectErrors error msgs) t'
         eerr' err l' = eerr (setExpectErrors err msgs) l'
 
-    in if not (T.tracing l) || null name
-       then unParser p s c l cok cerr eok' eerr'
+    in if not (T.tracing (trLog t)) || null name
+       then unParser p s t cok cerr eok' eerr'
        else
          -- Parsec101: record the attempt, and on success a span.
-         let at = sourceOffset (statePos s)
+         let Trace c l = t
+             at = sourceOffset (statePos s)
              d = curDepth c
              ev k end = T.Event k name at end d False
-             leave s' c' l' =
+             leave s' (Trace c' l') =
                  let end = sourceOffset (statePos s')
                  in T.pushSpan (T.Span name at end d)
                                c' { curDepth = d, curLabel = curLabel c }
                                (T.emit (ev T.EvOk end) l')
-             tcok x s' c' err l' =
-                 case leave s' c' l' of (c2, l2) -> cok x s' c2 err l2
-             teok x s' c' err l' =
-                 case leave s' c' l' of (c2, l2) -> eok' x s' c2 err l2
+             tcok x s' err t' = cok x s' err (leave s' t')
+             teok x s' err t' = eok' x s' err (leave s' t')
              tcerr err l' = cerr err (T.emit (ev T.EvFailConsumed (errorOffset err)) l')
              teerr err l' = eerr' err (T.emit (ev T.EvFailEmpty (errorOffset err)) l')
-         in unParser p s c { curDepth = d + 1, curLabel = name } (T.emit (ev T.EvEnter at) l)
-                     tcok tcerr teok teerr
+             inner = Trace c { curDepth = d + 1, curLabel = name } (T.emit (ev T.EvEnter at) l)
+         in unParser p s inner tcok tcerr teok teerr
 
  where
    name = intercalate " or " (filter (not . null) msgs)
@@ -533,12 +532,12 @@ tokens :: (Stream s m t, Eq t)
        -> ParsecT s u m [t]
 {-# INLINE tokens #-}
 tokens _ _ []
-    = ParsecT $ \s c l _ _ eok _ ->
-      eok [] s c (unknownError s) l
+    = ParsecT $ \s t _ _ eok _ ->
+      eok [] s (unknownError s) t
 tokens showTokens nextposs tts@(tok:toks)
-    = ParsecT $ \(State input pos u) cur l cok cerr _eok eerr ->
+    = ParsecT $ \(State input pos u) t cok cerr _eok eerr ->
     let
-        note k = tokenEvent k (showTokens tts) pos (sourceOffset pos) cur l
+        note k = tokenEvent k (showTokens tts) pos (sourceOffset pos) t
         errEof = (setErrorMessage (Expect (showTokens tts))
                   (newErrorMessage (SysUnExpect "") pos))
 
@@ -556,8 +555,10 @@ tokens showTokens nextposs tts@(tok:toks)
         ok rs = let end = sourceOffset pos + length tts
                     pos' = setSourceOffset end (nextposs pos tts)
                     s' = State rs pos' u
-                in cok tts s' cur (newErrorUnknown pos')
-                       (tokenEvent T.EvOk (showTokens tts) pos end cur l)
+                    t' = if logTokens (trLog t)
+                         then t { trLog = tokenEvent T.EvOk (showTokens tts) pos end t }
+                         else t
+                in seq t' $ cok tts s' (newErrorUnknown pos') t'
     in do
         sr <- uncons input
         case sr of
@@ -576,12 +577,12 @@ tokens' :: (Stream s m t, Eq t)
        -> ParsecT s u m [t]
 {-# INLINE tokens' #-}
 tokens' _ _ []
-    = ParsecT $ \s c l _ _ eok _ ->
-      eok [] s c (unknownError s) l
+    = ParsecT $ \s t _ _ eok _ ->
+      eok [] s (unknownError s) t
 tokens' showTokens nextposs tts@(tok:toks)
-    = ParsecT $ \(State input pos u) cur l cok _cerr _eok eerr ->
+    = ParsecT $ \(State input pos u) t cok _cerr _eok eerr ->
     let
-        note k = tokenEvent k (showTokens tts) pos (sourceOffset pos) cur l
+        note k = tokenEvent k (showTokens tts) pos (sourceOffset pos) t
         errEof = (setErrorMessage (Expect (showTokens tts))
                   (newErrorMessage (SysUnExpect "") pos))
 
@@ -599,8 +600,10 @@ tokens' showTokens nextposs tts@(tok:toks)
         ok rs = let end = sourceOffset pos + length tts
                     pos' = setSourceOffset end (nextposs pos tts)
                     s' = State rs pos' u
-                in cok tts s' cur (newErrorUnknown pos')
-                       (tokenEvent T.EvOk (showTokens tts) pos end cur l)
+                    t' = if logTokens (trLog t)
+                         then t { trLog = tokenEvent T.EvOk (showTokens tts) pos end t }
+                         else t
+                in seq t' $ cok tts s' (newErrorUnknown pos') t'
     in do
         sr <- uncons input
         case sr of
@@ -642,9 +645,9 @@ tokens' showTokens nextposs tts@(tok:toks)
 
 try :: ParsecT s u m a -> ParsecT s u m a
 try p =
-    ParsecT $ \s c l cok _ eok eerr ->
-    let rewind err l' = eerr err (T.emit (choiceEvent T.EvRewind s c err) l')
-    in unParser p s c l cok (if T.tracing l then rewind else eerr) eok eerr
+    ParsecT $ \s t cok _ eok eerr ->
+    let rewind err l' = eerr err (T.emit (choiceEvent T.EvRewind s (trCursor t) err) l')
+    in unParser p s t cok (if T.tracing (trLog t) then rewind else eerr) eok eerr
 
 -- | @lookAhead p@ parses @p@ without consuming any input.
 --
@@ -653,9 +656,9 @@ try p =
 
 lookAhead :: (Stream s m t) => ParsecT s u m a -> ParsecT s u m a
 lookAhead p =
-    ParsecT $ \s c l _ cerr eok eerr -> do
-        let eok' a _ _ _ l' = eok a s c (newErrorUnknown (statePos s)) l'
-        unParser p s c l eok' cerr eok' eerr
+    ParsecT $ \s t _ cerr eok eerr -> do
+        let eok' a _ _ t' = eok a s (newErrorUnknown (statePos s)) (T.resume t (trLog t'))
+        unParser p s t eok' cerr eok' eerr
 
 -- | The parser @token showTok posFromTok testTok@ accepts a token @t@
 -- with result @x@ when the function @testTok t@ returns @'Just' x@. The
@@ -719,35 +722,35 @@ tokenPrimEx :: (Stream s m t)
             -> ParsecT s u m a
 {-# INLINE tokenPrimEx #-}
 tokenPrimEx showToken nextpos Nothing test
-  = ParsecT $ \(State input pos user) cur l cok _cerr _eok eerr -> do
+  = ParsecT $ \(State input pos user) t cok _cerr _eok eerr -> do
       r <- uncons input
       case r of
-        Nothing -> let l' = tokenFail "" pos cur l
+        Nothing -> let l' = tokenFail "" pos t
                    in seq l' $ eerr (unexpectError "" pos) l'
         Just (c,cs)
          -> case test c of
               Just x -> let newpos = tokenPos pos (nextpos pos c cs)
                             newstate = State cs newpos user
-                            l' = tokenOk (showToken c) pos newpos cur l
-                        in seq newpos $ seq newstate $ seq l' $
-                           cok x newstate cur (newErrorUnknown newpos) l'
-              Nothing -> let l' = tokenFail (showToken c) pos cur l
+                            t' = tokenOk (showToken c) pos newpos t
+                        in seq newpos $ seq newstate $ seq t' $
+                           cok x newstate (newErrorUnknown newpos) t'
+              Nothing -> let l' = tokenFail (showToken c) pos t
                          in seq l' $ eerr (unexpectError (showToken c) pos) l'
 tokenPrimEx showToken nextpos (Just nextState) test
-  = ParsecT $ \(State input pos user) cur l cok _cerr _eok eerr -> do
+  = ParsecT $ \(State input pos user) t cok _cerr _eok eerr -> do
       r <- uncons input
       case r of
-        Nothing -> let l' = tokenFail "" pos cur l
+        Nothing -> let l' = tokenFail "" pos t
                    in seq l' $ eerr (unexpectError "" pos) l'
         Just (c,cs)
          -> case test c of
               Just x -> let newpos = tokenPos pos (nextpos pos c cs)
                             newUser = nextState pos c cs user
                             newstate = State cs newpos newUser
-                            l' = tokenOk (showToken c) pos newpos cur l
-                        in seq newpos $ seq newstate $ seq l' $
-                           cok x newstate cur (newErrorUnknown newpos) l'
-              Nothing -> let l' = tokenFail (showToken c) pos cur l
+                            t' = tokenOk (showToken c) pos newpos t
+                        in seq newpos $ seq newstate $ seq t' $
+                           cok x newstate (newErrorUnknown newpos) t'
+              Nothing -> let l' = tokenFail (showToken c) pos t
                          in seq l' $ eerr (unexpectError (showToken c) pos) l'
 
 unexpectError :: String -> SourcePos -> ParseError
@@ -762,17 +765,20 @@ tokenPos old new = setSourceOffset (sourceOffset old + 1) new
 {-# INLINE tokenPos #-}
 
 -- | Record a token event, if token events are on.
-tokenEvent :: T.EventKind -> String -> SourcePos -> Int -> Cursor -> Log -> Log
-tokenEvent k lbl pos end cur l
-    | logTokens l = T.emit (T.Event k lbl (sourceOffset pos) end (curDepth cur) True) l
+tokenEvent :: T.EventKind -> String -> SourcePos -> Int -> Trace -> Log
+tokenEvent k lbl pos end (Trace c l)
+    | logTokens l = T.emit (T.Event k lbl (sourceOffset pos) end (curDepth c) True) l
     | otherwise = l
 {-# INLINE tokenEvent #-}
 
-tokenOk :: String -> SourcePos -> SourcePos -> Cursor -> Log -> Log
-tokenOk lbl pos newpos = tokenEvent T.EvOk lbl pos (sourceOffset newpos)
+-- | A token parser succeeded, from @pos@ to @newpos@.
+tokenOk :: String -> SourcePos -> SourcePos -> Trace -> Trace
+tokenOk lbl pos newpos t
+    | logTokens (trLog t) = t { trLog = tokenEvent T.EvOk lbl pos (sourceOffset newpos) t }
+    | otherwise = t
 {-# INLINE tokenOk #-}
 
-tokenFail :: String -> SourcePos -> Cursor -> Log -> Log
+tokenFail :: String -> SourcePos -> Trace -> Log
 tokenFail lbl pos = tokenEvent T.EvFailEmpty lbl pos (sourceOffset pos)
 {-# INLINE tokenFail #-}
 
@@ -822,14 +828,14 @@ manyAccum :: (a -> [a] -> [a])
           -> ParsecT s u m a
           -> ParsecT s u m [a]
 manyAccum acc p =
-    ParsecT $ \s c l cok cerr eok _eerr ->
-    let walk xs x s' c' _err l' =
-            unParser p s' c' l'
+    ParsecT $ \s t cok cerr eok _eerr ->
+    let walk xs x s' _err t' =
+            unParser p s' t'
               (seq xs $ walk $ acc x xs)  -- consumed-ok
               cerr                        -- consumed-err
               manyErr                     -- empty-ok
-              (\e l'' -> cok (acc x xs) s' c' e l'') -- empty-err
-    in unParser p s c l (walk []) cerr manyErr (\e l' -> eok [] s c e l')
+              (\e l' -> cok (acc x xs) s' e (T.resume t' l')) -- empty-err
+    in unParser p s t (walk []) cerr manyErr (\e l' -> eok [] s e (T.resume t l'))
 
 manyErr :: a
 manyErr = error "Text.ParserCombinators.Parsec.Prim.many: combinator 'many' is applied to a parser that accepts an empty string."
@@ -955,9 +961,9 @@ setParserState st = updateParserState (const st)
 
 updateParserState :: (State s u -> State s u) -> ParsecT s u m (State s u)
 updateParserState f =
-    ParsecT $ \s c l _ _ eok _ ->
+    ParsecT $ \s t _ _ eok _ ->
     let s' = f s
-    in eok s' s' c (unknownError s') l
+    in eok s' s' (unknownError s') t
 
 -- < User state combinators
 

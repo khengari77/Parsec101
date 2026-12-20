@@ -17,6 +17,11 @@
 --
 -- * A 'Log' goes along every path, failures included, and is never taken
 --   from a saved value, so nothing recorded in it is lost by backtracking.
+--
+-- Success paths carry both in one 'Trace', failure paths only the 'Log':
+-- one argument more than upstream's continuations either way. A parser
+-- that recovers from a failure pairs its saved cursor with the failure's
+-- log ('resume').
 -----------------------------------------------------------------------------
 
 module Text.Parsec.Trace.Internal
@@ -24,6 +29,7 @@ module Text.Parsec.Trace.Internal
     , EventKind(..), Event(..), Span(..)
     , Cursor(..), emptyCursor
     , Log(..), newLog, offLog, tracing, emit
+    , Trace(..), offTrace, resume
     , pushSpan
     ) where
 
@@ -106,10 +112,11 @@ data Log = Log
     }
 
 newLog :: TraceOptions -> Log
-newLog o = Log [] 0 False (max 0 (traceCap o)) (traceTokens o)
+newLog o = Log [] 0 False cap (traceTokens o && cap > 0)
+  where cap = max 0 (traceCap o)
 
 -- | The log of an untraced run: nothing is recorded, and the combinators
--- take the same paths as upstream parsec.
+-- take the same paths as upstream parsec. An untraced log never changes.
 offLog :: Log
 offLog = newLog (TraceOptions False 0)
 
@@ -124,10 +131,28 @@ emit e l
     | logTruncated l = l
     | otherwise = l { logTruncated = True }
 
+-- | The trace along a success path.
+data Trace = Trace
+    { trCursor :: !Cursor
+    , trLog    :: !Log
+    }
+
+offTrace :: Trace
+offTrace = Trace emptyCursor offLog
+
+-- | A parser that saved trace @t@ goes on after a failure whose log is
+-- @l@: @t@'s cursor, @l@'s events. Untraced, @l@ is @t@'s own log, so
+-- @t@ is reused and nothing is allocated.
+resume :: Trace -> Log -> Trace
+resume t l
+    | tracing l = t { trLog = l }
+    | otherwise = t
+{-# INLINE resume #-}
+
 -- | Record a span that ends a label at the cursor's depth.
-pushSpan :: Span -> Cursor -> Log -> (Cursor, Log)
+pushSpan :: Span -> Cursor -> Log -> Trace
 pushSpan sp c l
     | curNSpans c < logCap l =
-        (c { curSpans = sp : curSpans c, curNSpans = curNSpans c + 1 }, l)
-    | logTruncated l = (c, l)
-    | otherwise = (c, l { logTruncated = True })
+        Trace c { curSpans = sp : curSpans c, curNSpans = curNSpans c + 1 } l
+    | logTruncated l = Trace c l
+    | otherwise = Trace c l { logTruncated = True }

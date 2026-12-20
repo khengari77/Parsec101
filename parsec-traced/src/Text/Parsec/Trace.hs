@@ -82,9 +82,9 @@ runPTTraced :: (Monad m, Stream s m t)
             => TraceOptions -> ParsecT s u m a -> u -> SourceName -> s
             -> m (Either ParseError a, TraceResult)
 runPTTraced o p u name s =
-    unParser p (State s (initialPos name) u) emptyCursor (newLog o) ok bad ok bad
+    unParser p (State s (initialPos name) u) (Trace emptyCursor (newLog o)) ok bad ok bad
   where
-    ok x s' c _ l = return (Right x, result (curSpans c) l (sourceOffset (statePos s')))
+    ok x s' _ (Trace c l) = return (Right x, result (curSpans c) l (sourceOffset (statePos s')))
     bad err l = return (Left err, result [] l (errorOffset err))
     result spans l end = TraceResult
         { traceSpans = reverse spans

@@ -65,7 +65,8 @@ if (cd "$out/parsec-build" &&
   # parsec-issue171 is not run: its 200 ms bound depends on the machine.
   # parsec-traced-quadratic checks the same bug without one (parsec-traced/FORK.md).
   suites="$out/parsec-build/dist/build"
-  for s in parsec-tests parsec-issue127 parsec-issue175 parsec-traced-quadratic; do
+  # parsec-traced-trace: the trace, with QuickCheck (P101_QC_SCALE scales it).
+  for s in parsec-tests parsec-issue127 parsec-issue175 parsec-traced-quadratic parsec-traced-trace; do
     if "$suites/$s/$s" > "$out/$s.log" 2>&1; then echo "ok   $s"; else cat "$out/$s.log"; echo "FAIL $s"; status=1; fi
   done
 else

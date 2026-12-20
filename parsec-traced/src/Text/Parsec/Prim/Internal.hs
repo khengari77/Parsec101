@@ -23,7 +23,7 @@ import Data.Typeable ( Typeable )
 
 import Text.Parsec.Pos ( SourcePos )
 import Text.Parsec.Error ( ParseError )
-import Text.Parsec.Trace.Internal ( Cursor, Log )
+import Text.Parsec.Trace.Internal ( Log, Trace )
 
 -- | @ParsecT s u m a@ is a parser with stream type @s@, user state type @u@,
 -- underlying monad @m@ and return type @a@.  Parsec is strict in the user state.
@@ -31,18 +31,17 @@ import Text.Parsec.Trace.Internal ( Cursor, Log )
 -- the state type @Box YourStateType@ to add a level of indirection.
 --
 -- Parsec101: besides the state, a parser takes and passes on the hidden
--- trace of "Text.Parsec.Trace.Internal": a 'Cursor' along the success
--- paths only (so backtracking restores it with the state) and a 'Log'
--- along every path (so backtracking keeps what it recorded).
+-- trace of "Text.Parsec.Trace.Internal": a 'Trace' (cursor and log) along
+-- the success paths, and only its 'Log' along the failure paths. So
+-- backtracking restores the cursor with the state, and keeps the log.
 newtype ParsecT s u m a
     = ParsecT {unParser :: forall b .
                  State s u
-              -> Cursor
-              -> Log
-              -> (a -> State s u -> Cursor -> ParseError -> Log -> m b) -- consumed ok
-              -> (ParseError -> Log -> m b)                             -- consumed err
-              -> (a -> State s u -> Cursor -> ParseError -> Log -> m b) -- empty ok
-              -> (ParseError -> Log -> m b)                             -- empty err
+              -> Trace
+              -> (a -> State s u -> ParseError -> Trace -> m b) -- consumed ok
+              -> (ParseError -> Log -> m b)                     -- consumed err
+              -> (a -> State s u -> ParseError -> Trace -> m b) -- empty ok
+              -> (ParseError -> Log -> m b)                     -- empty err
               -> m b
              }
      deriving ( Typeable )
