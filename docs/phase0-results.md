@@ -83,7 +83,7 @@ Embedding the packages adds about 0.98 MB to the wasm, and it barely compresses,
 
 ## Toolchain (issue #1)
 
-Pinned in `spike/toolchain.env`:
+Pinned in `spike/toolchain.env` during Phase 0 (the MicroHs pin has since moved to `520515c6`, 0.18.3.0):
 
 - MicroHs `b71de37b` (0.18.2.0), built natively with gcc 13.3 in 10 s and installed with `make install`.
 - emsdk 7.0.5.
@@ -101,18 +101,18 @@ What it took:
 | mtl 2.3.1 fails: `forall k (r :: k)` in an instance head (kind variables) | mtl 2.3.2, which has a MicroHs code path |
 | transformers 0.6.1.1's cabal file uses `!impl(ghc>=7.9)`, which is true under mhs, so it builds the `legacy/pre709` modules and `Data.Functor.Identity` is defined twice | transformers 0.6.2.0, whose condition is `impl(ghc<7.9)` |
 | Embedding ghc-compat makes the web build compile every FFI stub of the package; `waitpid` is declared in `sys/wait.h` under emscripten, not `unistd.h` | `spike/web/emcc-compat.h`, force-included for C files only |
-| **A record update through a qualified-only import fails**: `emptyDef { Tok.commentLine = "--" }` with `import qualified Text.Parsec.Token as Tok` gives `undefined value: LanguageDef` | Import the constructor unqualified too (see the expr grammar). This is ordinary `Text.Parsec.Token` usage, so users will hit it; worth reporting upstream. **Fixed upstream** (MicroHs #623, in 0.18.3.0); the workaround is gone since the pin moved to `520515c6` |
+| **A record update through a qualified-only import fails**: `emptyDef { Tok.commentLine = "--" }` with `import qualified Text.Parsec.Token as Tok` gives `undefined value: LanguageDef` | At b71de37: import the constructor unqualified too. **Fixed upstream** (MicroHs #623, in 0.18.3.0); the workaround is gone since the pin moved to `520515c6` |
 
 `import Text.Parsec` works in the browser build; every benchmark run uses it. The stock build was only built and sized for issue #1, not opened in a browser page; the REPL that the worker drives is the parsec build's, which works headless in Chrome and Node.
 
 ## Differences from GHC that users will see
 
 - **`Int` is 32 bits in the browser build** (wasm32), and 64 bits under GHC and native `mhs`. `maxBound :: Int` is `2147483647`, and `read "3000000000" :: Int` gives `-1294967296` where GHC gives `3000000000`. Any parser that reads digits into `Int` disagrees with GHC above 2^31, and the native smoke test can't see it. The QuickCheck suite now has a grammar for this (`grammars/ints`), and it fails as expected: `2287659334,829139777` gives `[-2007307962,829139777]` in the browser and `[2287659334,829139777]` under GHC. Phase 1 decided to keep it: GHC's own wasm backend is wasm32 and its `Int` is 32 bits too, so the playground documents `Int` as 32-bit.
-- **`Double` conversion is not correctly rounded, and is worse in the browser.** Natively, MicroHs's `read` and `fromRational` are off in the last digit on some inputs (`6.111447E-22` reads as `6.111447000000001e-22`). In the browser build the error can be far larger: `read "0.3340013649"` gives `0.33400136503360056`, about 1.3e-10 off, while native `mhs` and GHC both give `0.3340013649`. Neighbouring inputs such as `0.334001365` read correctly. The digit string `3340013649` is just above 2^31, so the likely cause is the 32-bit `Int` inside the conversion; I haven't traced it in the MicroHs source. Review 2 found this with the full-number JSON generators. **Fixed upstream** in MicroHs 0.18.3.0: #629 makes `fromRational` correctly rounded, and #631 fixes the 32-bit division in `imath` behind the browser error. The pin moved to `520515c6`, and CI's QuickCheck runs the full-number generators.
-- **A record update through a qualified-only import fails** (see the table above).
+- **`Double` conversion was not correctly rounded, and was worse in the browser (fixed, see the end of this item).** Natively, MicroHs's `read` and `fromRational` are off in the last digit on some inputs (`6.111447E-22` reads as `6.111447000000001e-22`). In the browser build the error can be far larger: `read "0.3340013649"` gives `0.33400136503360056`, about 1.3e-10 off, while native `mhs` and GHC both give `0.3340013649`. Neighbouring inputs such as `0.334001365` read correctly. The digit string `3340013649` is just above 2^31, so the likely cause is the 32-bit `Int` inside the conversion; I haven't traced it in the MicroHs source. Review 2 found this with the full-number JSON generators. **Fixed upstream** in MicroHs 0.18.3.0: #629 makes `fromRational` correctly rounded, and #631 fixes the 32-bit division in `imath` behind the browser error. The pin moved to `520515c6`, and CI's QuickCheck runs the full-number generators.
+- **A record update through a qualified-only import failed** at b71de37 (see the table above). Fixed upstream in 0.18.3.0.
 - **Deep recursion overflows much sooner in the browser, and takes the worker down.** `return (foldr (+) 0 [1 .. n :: Int])` runs at n = 90,000 but at n = 100,000 the browser build prints `ERR: stack overflow` and the runtime exits, so the worker is replaced (a boot plus the first compile). Native `mhs` handles 100,000 and overflows at 1,000,000; GHC handles 1,000,000. Users will hit this with `foldr` over long inputs.
-- **The Unicode tables differ.** MicroHs b71de37 classifies characters by Unicode 18.0 (`lib/Data/Char/Unicode.hs`); GHC 9.4.7, which CI compares against, uses Unicode 14.0. So `letter`, `alphaNum`, `space` and friends can disagree on characters added after 14.0, such as U+10D4A. The generators only use older characters (Arabic, accented Latin, an emoji, U+00A0 and U+2003), so this isn't tested. `isControl` differs too: MicroHs counts only U+0000 to U+001F and U+007F, while GHC also counts U+0080 to U+009F.
-- **MicroHs accepts imports after declarations, and GHC doesn't.** At b71de37 the parser takes `import` anywhere in a module body, so code that runs in the playground can fail in GHC. That is also why the QuickCheck break case that appends `import Nowhere.At.All` tests a missing module, not a syntax error.
+- **The Unicode tables differ.** MicroHs (b71de37, and still at 520515c6) classifies characters by Unicode 18.0 (`lib/Data/Char/Unicode.hs`); GHC 9.4.7, which CI compares against, uses Unicode 14.0. So `letter`, `alphaNum`, `space` and friends can disagree on characters added after 14.0, such as U+10D4A. The generators only use older characters (Arabic, accented Latin, an emoji, U+00A0 and U+2003), so this isn't tested. `isControl` differs too: MicroHs counts only U+0000 to U+001F and U+007F, while GHC also counts U+0080 to U+009F.
+- **MicroHs accepts imports after declarations, and GHC doesn't.** At b71de37, and still at 520515c6, the parser takes `import` anywhere in a module body, so code that runs in the playground can fail in GHC. That is also why the QuickCheck break case that appends `import Nowhere.At.All` tests a missing module, not a syntax error.
 
 ## Ways into the worker (issue #4)
 
@@ -163,7 +163,7 @@ About 2,250 random cases in all, plus review 2's own reruns. Runs (logs in `spik
 | ints (new), values above 2^31 | final build | 1 | **Fail, as expected: 32-bit `Int`.** `2287659334,829139777` gives `[-2007307962,829139777]`; GHC `[2287659334,829139777]` |
 | JSON, full number forms (review 2's run) | final build | 158 | **Fail: browser-only `Double` error.** `0.3340013649` gives `0.33400136503360056` |
 
-After review B of PR 13 the generators gained cases these runs didn't have: numbers below 1, `-0` and negative exponents in the exact generators, and U+00A0, U+2003 and digits right after non-ASCII text. CI's QuickCheck step runs them; the table above predates them.
+After review B of PR 13 the generators gained cases these runs didn't have: numbers below 1, `-0` and negative exponents in the exact generators, and U+00A0, U+2003 and digits right after non-ASCII text. CI's QuickCheck step ran them; the table above predates them. Since the MicroHs pin moved to 520515c6, CI runs the full-number generators instead of the exact ones.
 
 What the failures are:
 

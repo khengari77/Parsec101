@@ -24,5 +24,6 @@ const { boot } = require('./node-run.cjs');
       process.stdout.write(r.phase + '\n' + (r.json || '') + '\n');
     });
   });
-  rl.on('close', () => queue.then(() => process.exit(0)));
+  // Exit only once everything written so far has reached the pipe.
+  rl.on('close', () => queue.then(() => process.stdout.write('', () => process.exit(0))));
 })().catch((e) => { console.error(e); process.exit(1); });

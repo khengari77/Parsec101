@@ -24,7 +24,7 @@ for spec in "${grammars[@]}"; do
   g="${spec%%:*}"; gen="${spec#*:}"
   # One build dir per generator set and parsec source, so object files built
   # against one parsec are never reused against another.
-  out="/tmp/parsec101-qc/$gen-$parsec_key"; mkdir -p "$out"
+  out="${TMPDIR:-/tmp}/parsec101-qc/$gen-$parsec_key"; mkdir -p "$out"
   ghc -O0 -v0 "${ghc_parsec[@]}" -package QuickCheck -i"grammars/$g" -ihs -i"test/gen/$gen" \
       -outputdir "$out" -o "$out/differential" test/Differential.hs
   echo "== $g (generators: test/gen/$gen)"

@@ -1,6 +1,3 @@
--- Only for the Text.Parsec.Token (GenLanguageDef (LanguageDef)) import below:
--- GHC sees it as unused, MicroHs needs it (see the comment there).
-{-# OPTIONS_GHC -Wno-unused-imports #-}
 module UserParser (parser) where
 
 import Text.Parsec
