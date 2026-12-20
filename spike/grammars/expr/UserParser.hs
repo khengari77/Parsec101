@@ -8,9 +8,6 @@ import Text.Parsec.Expr
 import Data.Functor.Identity (Identity)
 import Text.Parsec.Language (emptyDef)
 import qualified Text.Parsec.Token as Tok
--- MicroHs b71de37 needs the constructor in scope unqualified for the
--- record update on langDef below (GHC does not); see docs/phase0-results.md.
-import Text.Parsec.Token (GenLanguageDef (LanguageDef))
 
 -- A small expression language: statements separated by semicolons,
 -- let bindings, if/then/else, lambdas, function application,

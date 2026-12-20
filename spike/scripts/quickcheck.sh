@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # QuickCheck differential tests: the browser build against GHC, per grammar.
 # Usage: scripts/quickcheck.sh BUILD_DIR [CASES] [GRAMMARS...]
-# The default grammars are the ones that must pass. The plain json and expr
-# generators and the ints grammar fail on purpose: they show the known
-# MicroHs differences (Double rounding, 32-bit Int), issue #17.
+# The default grammars are the ones that must pass. The ints grammar fails on
+# purpose: Int is 32 bits in the browser build, as on GHC's own wasm32
+# backend, and 64 bits under GHC on x86-64 (issue #17).
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 # GHC compiles the same parsec MicroHs uses, the repository's parsec-traced,
@@ -15,11 +15,11 @@ parsec_key="$(echo "$PARSEC_SRC" | cksum | cut -d' ' -f1)"
 build="$(cd "${1:?build dir, e.g. build/parsec}" && pwd)"; shift
 cases=100
 if [ $# -gt 0 ]; then cases="$1"; shift; fi
-if [ $# -gt 0 ]; then grammars=("$@"); else grammars=(date json:json-exact expr:expr-exact); fi
+if [ $# -gt 0 ]; then grammars=("$@"); else grammars=(date json expr); fi
 export LANG=C.UTF-8
 cd "$here"
 status=0
-# A grammar can be given as GRAMMAR:GENERATORS, e.g. json:json-exact.
+# A grammar can be given as GRAMMAR:GENERATORS, to use other generators.
 for spec in "${grammars[@]}"; do
   g="${spec%%:*}"; gen="${spec#*:}"
   # One build dir per generator set and parsec source, so object files built
