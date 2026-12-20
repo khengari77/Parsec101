@@ -44,6 +44,7 @@ tested-with:
 extra-source-files:
   ChangeLog.md
   README.md
+  test-traced/Parsers.inc
 
 source-repository head
   type:     git
@@ -201,7 +202,9 @@ test-suite parsec-traced-trace
   default-language: Haskell2010
   type:             exitcode-stdio-1.0
   main-is:          Trace.hs
+  other-modules:    Fork, RandomParser
   hs-source-dirs:   test-traced
+  include-dirs:     test-traced
   ghc-options:      -Wall
   build-depends:
       base
@@ -209,3 +212,33 @@ test-suite parsec-traced-trace
     , QuickCheck
     , tasty
     , tasty-hunit
+
+-- Parsec101: the fork against upstream parsec 3.1.18.0: random parsers and a
+-- Text.Parsec.Token/Expr grammar, compiled against both (Parsers.inc), must
+-- give the same result or the same error, traced or not. Needs upstream
+-- parsec 3.1.18.0 as package parsec (cabal.project turns the flag on and
+-- takes it from Hackage; ci/haskell-check.sh builds it from the git tag
+-- parsec-upstream-3.1.18.0).
+flag upstream-diff
+  description: Build the differential test against upstream parsec.
+  default:     False
+  manual:      True
+
+test-suite parsec-traced-diff
+  default-language: Haskell2010
+  type:             exitcode-stdio-1.0
+  main-is:          Diff.hs
+  other-modules:    Fork, RandomParser, Up
+  hs-source-dirs:   test-traced
+  include-dirs:     test-traced
+  ghc-options:      -Wall
+  if flag(upstream-diff)
+    build-depends:
+        base
+      , parsec ==3.1.18.0
+      , parsec-traced
+      , QuickCheck
+      , tasty
+      , tasty-hunit
+  else
+    buildable: False

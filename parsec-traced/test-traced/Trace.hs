@@ -13,12 +13,11 @@
 --   * label events bracket properly, with depth the nesting level;
 --   * the cap keeps the first events and marks the result truncated.
 --
--- P101_QC_SCALE multiplies the number of QuickCheck cases (default 1).
+-- The random parsers are in RandomParser.hs and Parsers.inc, with the
+-- QuickCheck settings (P101_QC_SCALE, P101_QC_SEED).
 module Main (main) where
 
-import Control.Monad (unless)
 import Data.List (isPrefixOf)
-import System.Environment (lookupEnv)
 import Test.QuickCheck
 import Test.Tasty (TestTree, defaultMain, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
@@ -27,12 +26,15 @@ import Text.Parsec.Pos (newPos)
 import Text.Parsec.String (Parser)
 import Text.Parsec.Trace
 
+import Fork (withRest)
+import RandomParser
+
 main :: IO ()
 main = do
-  qcScale <- maybe 1 read <$> lookupEnv "P101_QC_SCALE"
+  qc <- qcSettings 500
   defaultMain $ testGroup "parsec-traced trace"
     [ testGroup "unit" units
-    , testGroup "properties" (properties (500 * qcScale))
+    , testGroup "properties" (properties qc)
     ]
 
 ------------------------------------------------------------------------------
@@ -178,107 +180,10 @@ units =
   ]
 
 ------------------------------------------------------------------------------
--- Random parsers
-
-data P
-  = Chr Char | Str String | AnyC
-  | Lbl String P | Seq P P | Alt P P | Try P
-  | Many P | Opt P | Look P | NotF P
-  | Fail | Pure
-  deriving (Show)
-
-alphabet :: String
-alphabet = "ab😀ب"
-
-labelNames :: [String]
-labelNames = ["x", "y", "عدد", "😀"]
-
-genP :: Int -> Gen P
-genP n
-  | n <= 1 = leaf
-  | otherwise = frequency
-      [ (3, leaf)
-      , (5, Lbl <$> elements labelNames <*> sub)
-      , (3, Seq <$> sub <*> sub)
-      , (3, Alt <$> sub <*> sub)
-      , (2, Try <$> sub)
-      , (2, Many <$> genC (n `div` 2))
-      , (1, Opt <$> sub)
-      , (1, Look <$> sub)
-      , (1, NotF <$> sub)
-      ]
-  where
-    sub = genP (n `div` 2)
-    leaf = frequency
-      [ (4, Chr <$> elements alphabet)
-      , (2, Str <$> resize 3 (listOf1 (elements alphabet)))
-      , (1, pure AnyC), (1, pure Fail), (1, pure Pure) ]
-
--- | Parsers that consume whenever they succeed: 'many' calls 'error' on a
--- parser that succeeds without consuming.
-genC :: Int -> Gen P
-genC n
-  | n <= 1 = cleaf
-  | otherwise = frequency
-      [ (3, cleaf)
-      , (2, Lbl <$> elements labelNames <*> genC (n `div` 2))
-      , (2, Seq <$> genC (n `div` 2) <*> genP (n `div` 2))
-      , (2, Seq <$> genP (n `div` 2) <*> genC (n `div` 2))
-      , (2, Alt <$> genC (n `div` 2) <*> genC (n `div` 2))
-      , (1, Try <$> genC (n `div` 2))
-      ]
-  where
-    cleaf = oneof
-      [ Chr <$> elements alphabet
-      , Str <$> resize 3 (listOf1 (elements alphabet))
-      , pure AnyC ]
-
-shrinkP :: P -> [P]
-shrinkP p = case p of
-  Lbl l q -> q : [Lbl l q' | q' <- shrinkP q]
-  Seq a b -> [a, b] ++ [Seq a' b | a' <- shrinkP a] ++ [Seq a b' | b' <- shrinkP b]
-  Alt a b -> [a, b] ++ [Alt a' b | a' <- shrinkP a] ++ [Alt a b' | b' <- shrinkP b]
-  Try q -> q : map Try (shrinkP q)
-  Opt q -> q : map Opt (shrinkP q)
-  Look q -> q : map Look (shrinkP q)
-  NotF q -> q : map NotF (shrinkP q)
-  Many _ -> [Pure]
-  _ -> []
-
-toParser :: P -> Parser String
-toParser p = case p of
-  Chr c -> (: []) <$> char c
-  Str s -> string s
-  AnyC -> (: []) <$> anyChar
-  Lbl l q -> toParser q <?> l
-  Seq a b -> (++) <$> toParser a <*> toParser b
-  Alt a b -> toParser a <|> toParser b
-  Try q -> try (toParser q)
-  Many q -> concat <$> many (toParser q)
-  Opt q -> option "" (toParser q)
-  Look q -> lookAhead (toParser q)
-  NotF q -> "" <$ notFollowedBy (toParser q)
-  Fail -> fail "boom"
-  Pure -> pure ""
-
--- | The parser, then the input it left.
-withRest :: P -> Parser (String, String)
-withRest p = (,) <$> toParser p <*> getInput
-
-data Case = Case P String
-
-instance Show Case where
-  show (Case p s) = show p ++ " on " ++ show s
-
-instance Arbitrary Case where
-  arbitrary = sized $ \n -> Case <$> genP (min 48 (n + 8)) <*> resize 10 (listOf (elements alphabet))
-  shrink (Case p s) = [Case p' s | p' <- shrinkP p] ++ [Case p s' | s' <- shrinkList (const []) s]
-
-------------------------------------------------------------------------------
 -- Properties
 
-properties :: Int -> [TestTree]
-properties n =
+properties :: QC -> [TestTree]
+properties qc =
   [ prop "tracing changes no result" $ \(Case p s) withTokens (Small k) ->
       let plain = runParser (withRest p) () "" s
           o = TraceOptions { traceTokens = withTokens, traceCap = k }
@@ -330,12 +235,7 @@ properties n =
            ]
   ]
   where
-    prop name f = testCase name (check n f)
-
-check :: Testable p => Int -> p -> Assertion
-check n f = do
-  res <- quickCheckWithResult stdArgs { maxSuccess = n, chatty = False } (checkCoverage f)
-  unless (isSuccess res) $ assertFailure (output res)
+    prop name f = testCase name (check qc f)
 
 ------------------------------------------------------------------------------
 -- The model: what each random parser does, worked out directly from
