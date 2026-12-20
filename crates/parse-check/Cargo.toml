@@ -3,6 +3,7 @@ name = "parse-check"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 description = "Cheap syntax check of a Haskell module with tree-sitter-haskell, used to time runs"
 
 [lib]
