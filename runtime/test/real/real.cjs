@@ -1,0 +1,172 @@
+// The runtime on the real MicroHs web build, in Node (the same V8 as Chrome).
+// Needs the build, so it isn't a *.test.cjs: CI runs it in the MicroHs job.
+//
+//   node runtime/test/real/real.cjs BUILD_DIR [SMOKE_DIR]
+//
+// SMOKE_DIR is the output of spike/scripts/smoke-native.sh; with it, each
+// grammar's JSON must equal what GHC printed for the same harness.
+// The last check makes the runtime crash (stack overflow), so it runs last.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const { boot } = require('../../node/host.cjs');
+
+const root = path.join(__dirname, '..', '..', '..');
+const grammars = path.join(root, 'spike', 'grammars');
+const runaway = path.join(root, 'spike', 'bench', 'runaway');
+const head = 'module UserParser (parser) where\n\nimport Text.Parsec\n\n';
+// How long a cancelled run may take to answer. A cancel that comes while the
+// REPL compiles waits for the compile (it can't loop, and Ctrl-C there would
+// end the REPL), so this covers a compile; runaway code stops in
+// milliseconds (RUNAWAY_MS).
+const GRACE_MS = 1500;
+const RUNAWAY_MS = 250;
+
+let failed = 0;
+/**
+ * @param {string} name
+ * @param {boolean} ok
+ * @param {unknown} [detail]
+ */
+function check(name, ok, detail) {
+  console.log((ok ? 'ok   ' : 'FAIL ') + name + (ok ? '' : ': ' + JSON.stringify(detail).slice(0, 400)));
+  if (!ok) failed++;
+}
+/** @param {number} ms */
+const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
+
+// The Integer case, in its own process because the crash ends it.
+async function integerFoldr(/** @type {string} */ buildDir) {
+  const h = await boot({ build: buildDir, heap: '32M', stack: '4M' });
+  h.crash.then((c) => { console.log('CRASH ' + c.kind); process.exit(0); });
+  await h.runtime.run({ runId: 1, source: head + 'parser :: Parsec String () Integer\nparser = return (foldr (+) 0 [1 .. 10000])\n', examples: ['x'] });
+  console.log('NO CRASH');
+  process.exit(0);
+}
+
+if (process.argv[2] === '--integer-foldr') integerFoldr(process.argv[3]);
+else (async () => {
+  const [buildDir, smokeDir] = process.argv.slice(2);
+  if (!buildDir) { console.error('usage: node runtime/test/real/real.cjs BUILD_DIR [SMOKE_DIR]'); process.exit(2); }
+  const h = await boot({ build: buildDir, heap: '32M', stack: '4M' });
+  /** @type {{ kind: string, reason: string } | null} */
+  let crashed = null;
+  let expectCrash = false;
+  // An unexpected crash ends the test at once, with what the REPL printed
+  // last; otherwise the pending run would never answer.
+  h.crash.then((c) => {
+    crashed = c;
+    if (expectCrash) return;
+    console.log('FAIL unexpected crash: ' + JSON.stringify(c) + '\n  last lines: ' + JSON.stringify(h.driver.lines.slice(-10)));
+    process.exit(1);
+  });
+  const rt = h.runtime;
+  let id = 0;
+  /**
+   * @param {string} source
+   * @param {string[]} examples
+   * @param {Record<string, unknown>} [options]
+   */
+  const run = (source, examples, options) => rt.run({ runId: ++id, source, examples, options });
+  console.log(`booted in ${Math.round(h.bootMs)} ms, wasm memory ${h.memoryBytes} bytes`);
+  check('memory is reported', h.memoryBytes > 400e6 && h.memoryBytes < 512 * 1024 * 1024, h.memoryBytes);
+
+  // Each grammar: runs, and equals GHC when the smoke output is given.
+  for (const g of ['date', 'json', 'expr']) {
+    const src = fs.readFileSync(path.join(grammars, g, 'UserParser.hs'), 'utf8');
+    const examples = JSON.parse(fs.readFileSync(path.join(grammars, g, 'examples.json'), 'utf8'));
+    const r = await run(src, examples);
+    check(g + ' runs', r.phase === 'run', r);
+    if (smokeDir && r.phase === 'run') {
+      const ghc = fs.readFileSync(path.join(smokeDir, g, 'ghc.out'), 'utf8').trim();
+      // The smoke test prints the harness line with empty markers.
+      const want = ghc.replace(/^@@BEGIN@@/, '').replace(/@@END@@$/, '');
+      check(g + ' equals GHC', r.json === want, { got: r.json.slice(0, 200), want: want.slice(0, 200) });
+    }
+  }
+
+  // Compile errors as diagnostics at the right place.
+  const syntax = await run(head + 'parser = (\n', ['1']);
+  check('syntax error -> compile, line 6', syntax.phase === 'compile' && syntax.diagnostics[0].line === 6 && /^syntax/.test(syntax.diagnostics[0].message), syntax);
+  const type = await run(head + 'parser :: Parsec String () Int\nparser = many1 digit\n', ['1']);
+  check('type error -> compile, line 6 column 10', type.phase === 'compile' && type.diagnostics[0].line === 6 && type.diagnostics[0].column === 10, type);
+  const missing = await run(head + 'import Nowhere.At.All\nparser = many1 digit\n', ['1']);
+  check('missing module -> compile', missing.phase === 'compile' && /Module not found/.test(missing.diagnostics[0].message), missing);
+  const boom = await run(head + 'parser :: Parsec String () Int\nparser = error "boom"\n', ['1']);
+  check('error -> runtime-error with the message', boom.phase === 'runtime-error' && /boom$/.test(boom.message), boom);
+  const manyEmpty = await run(fs.readFileSync(path.join(runaway, 'ManyEmpty.hs'), 'utf8'), ['x']);
+  check('many on an empty parser -> runtime-error', manyEmpty.phase === 'runtime-error' && /many/.test(manyEmpty.message), manyEmpty);
+  const unsafe = await run(head + 'import System.IO.Unsafe (unsafePerformIO)\nparser = unsafePerformIO getLine `seq` digit\n', ['1']);
+  check('unsafePerformIO -> rejected', unsafe.phase === 'rejected' && unsafe.diagnostics.length === 3 && unsafe.diagnostics[0].column === 8, unsafe);
+
+  // UTF-8 out: a raw Arabic label in an error message, and emoji in a value.
+  const label = await run(head + 'parser :: Parsec String () String\nparser = many1 digit <?> "رقم"\n', ['x', '😀']);
+  const lj = label.phase === 'run' ? JSON.parse(label.json) : null;
+  check('a raw Arabic label reaches the JSON as UTF-8', lj && lj.examples[0].error.rendered.includes('expecting رقم'), label);
+  const emoji = await run(head + 'parser :: Parsec String () String\nparser = many1 anyChar\n', ['😀 سلام']);
+  const ej = emoji.phase === 'run' ? JSON.parse(emoji.json) : null;
+  check('emoji and Arabic input come back in show', ej && ej.examples[0].value === JSON.stringify('😀 سلام').replace(/[^\x20-\x7e]/gu, (c) => '\\' + c.codePointAt(0)), emoji);
+
+  // Deep recursion: foldr over 100,000 Ints overflowed the stack in Phase 0
+  // and killed the worker. With -K4M it runs, as GHC does, up to 1,000,000
+  // (the sum wraps: Int is 32 bits in the browser, #17).
+  const deep = await run(head + 'parser :: Parsec String () Int\nparser = return (foldr (+) 0 [1 .. 1000000])\n', ['x']);
+  check('foldr over 1,000,000 Ints runs with -K4M', deep.phase === 'run' && JSON.parse(deep.json).examples[0].value === '1784293664', deep);
+
+  // Cancel: a reference result, then cancels at many moments of a run, and
+  // after each the same request must give the reference again.
+  const good = head + 'parser :: Parsec String () [Int]\nparser = map (read . (: [])) <$> many1 digit\n';
+  const ref = await run(good, ['123', 'x']);
+  check('reference run', ref.phase === 'run', ref);
+  for (const delay of [0, 5, 20, 60, 120, 200, 300, 450, 700]) {
+    const p = run(good + '-- edit ' + delay + '\n', ['123', 'x']);
+    const myId = id;
+    await sleep(delay);
+    const t0 = performance.now();
+    rt.cancel(myId);
+    const r = await p;
+    const ms = performance.now() - t0;
+    check(`cancel at ${delay} ms answers within the grace (${Math.round(ms)} ms, ${r.phase})`, (r.phase === 'cancelled' || r.phase === 'run') && ms < GRACE_MS, r);
+    const after = await run(good, ['123', 'x']);
+    check(`  then the same request gives the reference`, after.phase === 'run' && after.json === ref.json, after);
+  }
+
+  // Runaways: cancel each once it is running the user's code; it must stop
+  // quickly and the worker must still work. The clock starts only once the
+  // harness has started (its @@RUN line), since a cancel during the compile
+  // waits for the compile, which takes longer on a loaded machine.
+  for (const name of ['Spin', 'Hog', 'LeftRecursion']) {
+    const from = h.driver.lines.length;
+    const p = run(fs.readFileSync(path.join(runaway, name + '.hs'), 'utf8'), ['1+2']);
+    const myId = id;
+    const started = performance.now();
+    while (!h.driver.lines.slice(from).some((/** @type {string} */ l) => l.startsWith('@@RUN')) && performance.now() - started < 30000) await sleep(10);
+    await sleep(300);
+    const t0 = performance.now();
+    rt.cancel(myId);
+    const r = await Promise.race([p, sleep(GRACE_MS * 2).then(() => ({ phase: 'still running' }))]);
+    const ms = performance.now() - t0;
+    check(`${name}: cancel stops it (${Math.round(ms)} ms)`, r.phase === 'cancelled' && ms < RUNAWAY_MS, r);
+    if (r.phase !== 'cancelled') break;
+    const after = await run(good, ['123', 'x']);
+    check(`${name}: the next run gives the reference`, after.phase === 'run' && after.json === ref.json, after);
+  }
+  check('no crash so far', crashed === null, crashed);
+
+  // Last: a stack overflow even -K4M can't hold is a crash of kind stack.
+  expectCrash = true;
+  const over = run(head + 'parser :: Parsec String () Int\nparser = return (foldr (+) 0 [1 .. 20000000])\n', ['x']);
+  const c = await Promise.race([h.crash, over.then((r) => ({ kind: 'no crash', reason: JSON.stringify(r) })), sleep(60000).then(() => ({ kind: 'hang', reason: '' }))]);
+  check('a deeper recursion crashes with kind stack', c.kind === 'stack', c);
+
+  // A recursion deep in C instead: foldr over Integers exhausts V8's own
+  // stack long before MicroHs's (at about 1,000 elements in Node). It must
+  // still be a crash of kind stack, in a fresh process.
+  const child = spawnSync(process.execPath, [__filename, '--integer-foldr', buildDir], { encoding: 'utf8', timeout: 120000 });
+  const line = (child.stdout || '').split('\n').find((l) => l.startsWith('CRASH '));
+  check('foldr over 10,000 Integers crashes with kind stack', line === 'CRASH stack', (child.stdout || '').slice(-300) + (child.stderr || '').slice(-300));
+
+  console.log(failed ? failed + ' failed' : 'all passed');
+  process.exit(failed ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(2); });

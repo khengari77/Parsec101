@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs pinned, checksum-verified release binaries of the CI's own tools
 # into DIR (default ~/.local/bin) and puts DIR on GITHUB_PATH when run in CI.
-# Usage: ci/install-tools.sh TOOL... [--dir DIR]   TOOL: actionlint | cargo-deny | lychee | trunk
+# Usage: ci/install-tools.sh TOOL... [--dir DIR]   TOOL: actionlint | cargo-deny | lychee | trunk | wasm-bindgen
 set -euo pipefail
 
 ACTIONLINT_VERSION=1.7.12
@@ -12,6 +12,10 @@ LYCHEE_VERSION=0.24.2
 LYCHEE_SHA256=1f4e0ef7f6554a6ed33dd7ac144fb2e1bbed98598e7af973042fc5cd43951c9a
 TRUNK_VERSION=0.22.2
 TRUNK_SHA256=26fca8a9952e46cd7d8b8b9a2e2c1786c090fc14b8e10b6678ab4d0f9f1a385f
+# Must equal the wasm-bindgen crate version that crates/worker-client pins
+# (=0.2.130 in its Cargo.toml); the CLI refuses a wasm file from another version.
+WASM_BINDGEN_VERSION=0.2.130
+WASM_BINDGEN_SHA256=9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f
 
 dir="$HOME/.local/bin"
 tools=()
@@ -46,6 +50,9 @@ for t in "${tools[@]}"; do
     trunk)
       fetch "https://github.com/trunk-rs/trunk/releases/download/v$TRUNK_VERSION/trunk-x86_64-unknown-linux-gnu.tar.gz" "$TRUNK_SHA256"
       install -m 755 "$tmp/x/trunk" "$dir/trunk" ;;
+    wasm-bindgen)
+      fetch "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$WASM_BINDGEN_VERSION/wasm-bindgen-$WASM_BINDGEN_VERSION-x86_64-unknown-linux-musl.tar.gz" "$WASM_BINDGEN_SHA256"
+      install -m 755 "$tmp/x/wasm-bindgen-$WASM_BINDGEN_VERSION-x86_64-unknown-linux-musl/wasm-bindgen" "$dir/wasm-bindgen" ;;
     *) echo "unknown tool: $t" >&2; exit 2 ;;
   esac
   echo "installed $t"
