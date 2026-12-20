@@ -10,10 +10,11 @@
 # programs. Extend this script when a cabal project lands.
 # Modules are checked as Haskell2010 (plus their own LANGUAGE pragmas), not
 # GHC's default GHC2021, because the same modules must build under MicroHs.
-# With PARSEC_SRC set to an unpacked parsec source tree (the version MicroHs
-# uses, from spike/toolchain.env), that parsec is built once into a private
-# package database and used instead of GHC's bundled one.
-# Usage: [PARSEC_SRC=.../parsec-X/src] ci/haskell-check.sh   (needs ghc with QuickCheck, and hlint)
+# After hlint, parsec-traced (our parsec fork, the one MicroHs uses) is built
+# with its tests (warnings in our code fail), its test suites run, and it is
+# installed into a private package database that the type-checks use instead
+# of GHC's bundled parsec.
+# Usage: ci/haskell-check.sh   (needs ghc with QuickCheck, tasty and tasty-hunit, and hlint)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 WARN=(-Wall -Wcompat -Widentities -Wincomplete-record-updates -Wincomplete-uni-patterns
@@ -21,19 +22,6 @@ WARN=(-Wall -Wcompat -Widentities -Wincomplete-record-updates -Wincomplete-uni-p
 out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT
 status=0
 GHCFLAGS=(-XHaskell2010)
-if [ -n "${PARSEC_SRC:-}" ]; then
-  src="$(cd "$PARSEC_SRC/.." && pwd)"
-  echo "== building $(basename "$src") into a private package database"
-  db="$out/package.db"; ghc-pkg init "$db"
-  cp -r "$src" "$out/parsec-build"
-  (cd "$out/parsec-build" &&
-    runghc Setup.hs configure -v0 --package-db="$db" --prefix="$out/parsec-inst" --disable-library-profiling &&
-    runghc Setup.hs build -v0 && runghc Setup.hs install -v0)
-  bundled="$(ghc-pkg --global field parsec version --simple-output | head -1)"
-  # Hide only the bundled version; the private one stays exposed.
-  GHCFLAGS+=(-package-db "$db" -hide-package "parsec-$bundled")
-fi
-
 # listed FILE PATTERN-FILE: is FILE matched by a glob line in PATTERN-FILE?
 listed() {
   local pat
@@ -46,13 +34,44 @@ listed() {
   return 1
 }
 
-mapfile -t hs < <(git ls-files '*.hs')
+# parsec-traced/ is built and checked as a package above, so it is left out here.
+mapfile -t hs < <(git ls-files '*.hs' | grep -v '^parsec-traced/')
 [ "${#hs[@]}" -gt 0 ] || { echo "no Haskell files"; exit 0; }
 lint=()
 for f in "${hs[@]}"; do listed "$f" ci/hlint-skip.txt || lint+=("$f"); done
 
 echo "== hlint (${#lint[@]} files)"
 [ "${#lint[@]}" -eq 0 ] || hlint --hint=ci/hlint.yaml "${lint[@]}" || status=1
+
+echo "== parsec-traced: build with tests, install into a private package database"
+db="$out/package.db"; ghc-pkg init "$db"
+# A copy, so the build never writes into the checkout.
+cp -r parsec-traced "$out/parsec-build"
+if (cd "$out/parsec-build" &&
+    runghc Setup.hs configure -v0 --enable-tests --package-db="$db" --prefix="$out/parsec-inst" --disable-library-profiling &&
+    runghc Setup.hs build -v1 && runghc Setup.hs install -v0) > "$out/parsec-build.log" 2>&1; then
+  # Warnings in our code fail the check. Upstream's own tests (test/) have
+  # warnings of their own, and the deprecated-flag warnings come from the
+  # .cabal file, so only src/ and test-traced/ count.
+  if grep -E '^(src|test-traced)/.*[Ww]arning' "$out/parsec-build.log" > /dev/null; then
+    cat "$out/parsec-build.log"; echo "FAIL parsec-traced: warnings in src/ or test-traced/"; status=1
+  else echo "ok   parsec-traced build"; fi
+  bundled="$(ghc-pkg --global field parsec version --simple-output | head -1)"
+  # Hide the bundled parsec. The fork is the package parsec-traced, with the
+  # same module names, so it would clash with it.
+  GHCFLAGS+=(-package-db "$db" -hide-package "parsec-$bundled")
+
+  echo "== parsec-traced: test suites"
+  # parsec-issue171 is not run: its 200 ms bound depends on the machine.
+  # parsec-traced-quadratic checks the same bug without one (parsec-traced/FORK.md).
+  suites="$out/parsec-build/dist/build"
+  for s in parsec-tests parsec-issue127 parsec-issue175 parsec-traced-quadratic; do
+    if "$suites/$s/$s" > "$out/$s.log" 2>&1; then echo "ok   $s"; else cat "$out/$s.log"; echo "FAIL $s"; status=1; fi
+  done
+else
+  cat "$out/parsec-build.log"; echo "FAIL parsec-traced build"
+  exit 1  # the type-checks below need it
+fi
 
 compiled=()
 tc() { # NAME GHC-ARGS... : type-check without code generation

@@ -1,0 +1,5 @@
+-- parsec-traced on its own, with its test suites. It lives here, not at the
+-- repository root, so tools that look for a root cabal.project (HLS) still
+-- treat spike/ as plain files.
+packages: .
+tests: True

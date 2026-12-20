@@ -78,11 +78,11 @@ jobs:
         name: Input hashes of each job
         # Everything a job reads: its part's files, the CI scripts and this workflow.
         # Rust: every crate wherever it lives, plus Cargo, toolchain, clippy, rustfmt and deny config.
-        # Haskell: also spike/toolchain.env, which pins the parsec source the type-check builds against.
+        # Haskell and MicroHs: also parsec-traced/, the parsec both build against.
         env:
           RUST_HASH: ${{ hashFiles('**/Cargo.toml', 'Cargo.lock', '**/*.rs', 'crates/**', '.cargo/**', 'rust-toolchain', 'rust-toolchain.toml', 'clippy.toml', '.clippy.toml', 'rustfmt.toml', '.rustfmt.toml', 'deny.toml', 'ci/**', '.github/workflows/ci.yml') }}
-          HASKELL_HASH: ${{ hashFiles('**/*.hs', 'spike/toolchain.env', 'ci/**', '.github/workflows/ci.yml') }}
-          MICROHS_HASH: ${{ hashFiles('spike/**', 'ci/**', '.github/workflows/ci.yml') }}
+          HASKELL_HASH: ${{ hashFiles('**/*.hs', 'parsec-traced/**', 'ci/**', '.github/workflows/ci.yml') }}
+          MICROHS_HASH: ${{ hashFiles('spike/**', 'parsec-traced/**', 'ci/**', '.github/workflows/ci.yml') }}
         run: |
           {
             echo "rust=passed-rust-v1-$RUST_HASH"
@@ -265,7 +265,7 @@ jobs:
           key: ${{ needs.detect.outputs.rust-key }}
 
   haskell:
-    name: Haskell (GHC -Wall -Werror, hlint)
+    name: Haskell (parsec-traced tests, GHC -Wall -Werror, hlint)
     needs: detect
     if: needs.detect.outputs.haskell == 'true' && needs.detect.outputs.haskell-passed != 'true' && needs.detect.outputs.deep-idle != 'true'
     runs-on: ubuntu-24.04
@@ -274,23 +274,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: GHC 9.4.7, QuickCheck 2.14.3 and hlint 3.5 (Ubuntu 24.04 packages)
+      - name: GHC 9.4.7, QuickCheck 2.14.3, tasty and hlint 3.5 (Ubuntu 24.04 packages)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends ghc libghc-quickcheck2-dev hlint
+          sudo apt-get install -y -qq --no-install-recommends ghc libghc-quickcheck2-dev libghc-tasty-dev libghc-tasty-hunit-dev hlint
           ci/use-ubuntu-ghc.sh
           ghc --version && hlint --version
-      - name: parsec source pinned in spike/toolchain.env (the version MicroHs uses)
-        if: hashFiles('spike/toolchain.env') != ''
-        run: |
-          source spike/toolchain.env
-          pv=$(tr ' ' '\n' <<< "$HACKAGE_PKGS" | grep '^parsec-')
-          var="SHA256_$(tr '.-' '__' <<< "$pv")"
-          curl -sSfL --retry 3 -o "$RUNNER_TEMP/$pv.tar.gz" "https://hackage.haskell.org/package/$pv/$pv.tar.gz"
-          echo "${!var}  $RUNNER_TEMP/$pv.tar.gz" | sha256sum -c --quiet
-          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/$pv.tar.gz"
-          echo "PARSEC_SRC=$RUNNER_TEMP/$pv/src" >> "$GITHUB_ENV"
-      - name: Type-check with warnings as errors, and hlint
+      - name: parsec-traced and its upstream tests, type-check with warnings as errors, and hlint
         run: ci/haskell-check.sh
       - name: Remember that these inputs passed (main only)
         if: success() && github.ref == 'refs/heads/main'
@@ -330,11 +320,12 @@ jobs:
       - name: Cache keys
         id: keys
         env:
-          # The native toolchain depends on the pins and the setup script; the web
-          # build also on the build script and the header it force-includes.
-          NATIVE_HASH: ${{ hashFiles('spike/toolchain.env', 'spike/scripts/setup-native.sh') }}
+          # The native toolchain depends on the pins, the setup scripts and the fork
+          # they install; the web build also on the build script and the header it
+          # force-includes.
+          NATIVE_HASH: ${{ hashFiles('spike/toolchain.env', 'spike/scripts/setup-native.sh', 'spike/scripts/install-fork.sh', 'parsec-traced/**') }}
           # build-web.sh puts spike/hs on mhs's search path, so it is part of the key.
-          WEB_HASH: ${{ hashFiles('spike/toolchain.env', 'spike/scripts/setup-native.sh', 'spike/scripts/build-web.sh', 'spike/web/emcc-compat.h', 'spike/hs/**') }}
+          WEB_HASH: ${{ hashFiles('spike/toolchain.env', 'spike/scripts/setup-native.sh', 'spike/scripts/install-fork.sh', 'parsec-traced/**', 'spike/scripts/build-web.sh', 'spike/web/emcc-compat.h', 'spike/hs/**') }}
         run: |
           source spike/toolchain.env
           {
@@ -424,7 +415,7 @@ jobs:
       - name: Native smoke test (mhs and GHC print the same JSON)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
-          PARSEC_SRC="$DEPS/hackage/parsec-3.1.18.0/src" spike/scripts/smoke-native.sh "$RUNNER_TEMP/smoke"
+          spike/scripts/smoke-native.sh "$RUNNER_TEMP/smoke"
       - name: Session tests of the web build in Node
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: node spike/web/session-test.cjs "$BUILD/parsec"
@@ -450,8 +441,7 @@ jobs:
         # 32-bit Int), issue #17. Add them back when that is fixed.
         # The differential test reads P101_QC_SEED (fixed on pull requests).
         run: |
-          PARSEC_SRC="$DEPS/hackage/parsec-3.1.18.0/src" \
-            spike/scripts/quickcheck.sh "$BUILD/parsec" "$QC_CASES" date json:json-exact expr:expr-exact
+          spike/scripts/quickcheck.sh "$BUILD/parsec" "$QC_CASES" date json:json-exact expr:expr-exact
       - name: Remember that these inputs passed (main only)
         if: success() && github.ref == 'refs/heads/main'
         run: mkdir -p "$RUNNER_TEMP/passed" && date -u > "$RUNNER_TEMP/passed/at"

@@ -7,6 +7,7 @@ Nothing here is product code; Phase 2 rewrites the runtime properly.
 | --- | --- | --- |
 | `toolchain.env` | Pinned MicroHs commit, emsdk version, Hackage packages with sha256 | #1, #2 |
 | `scripts/setup-native.sh` | Builds and installs native MicroHs, the packages and the emsdk | #1, #2 |
+| `scripts/install-fork.sh` | Installs `parsec-traced/` into `~/.mcabal` and records its hash, which `build-web.sh` checks | #8 |
 | `scripts/smoke-native.sh` | Compiles each grammar with `mhs` and with GHC and compares the output | #2 |
 | `scripts/build-web.sh` | Web builds: `stock` (as upstream), `parsec` (our flags, packages embedded), `driver` (custom entry) | #1, #3, #6 |
 | `grammars/{date,json,expr}` | The three benchmark grammars (`UserParser.hs`) and five short examples each | #5 |
@@ -27,17 +28,20 @@ Nothing here is product code; Phase 2 rewrites the runtime properly.
 ## Prerequisites
 
 gcc, make, git, curl, python3 and brotli for the builds; bc for the smoke test;
-GHC with parsec and QuickCheck for the tests; Node 22 and Playwright for the
-benchmark (`spike/bench/package.json`), plus Chrome for Testing. Versions are
-in `toolchain.env`.
+GHC with QuickCheck for the tests (they compile `parsec-traced/` from source);
+Node 22 and Playwright for the benchmark (`spike/bench/package.json`), plus
+Chrome for Testing. Versions are in `toolchain.env`.
 
 ## Reproducing
 
 ```sh
 # 1. Toolchain (native MicroHs into ~/.mcabal, packages, canvhs, emsdk)
 spike/scripts/setup-native.sh ~/p101-deps
+#    After changing parsec-traced/, reinstall just the fork (build-web.sh
+#    refuses to build with a stale one):
+spike/scripts/install-fork.sh ~/p101-deps
 
-# 2. Native smoke test: mhs and GHC (needs ghc with parsec) give the same JSON
+# 2. Native smoke test: mhs and GHC (needs ghc) give the same JSON
 spike/scripts/smoke-native.sh
 
 # 3. Web builds; prints raw, gzip and brotli sizes
@@ -54,16 +58,15 @@ node spike/bench/runaway.cjs http://127.0.0.1:8101 /path/to/chrome runaway.json 
 # 6. Session tests (runtime errors, recovery, examples-only edits)
 node spike/web/session-test.cjs ~/p101-build/parsec
 
-# 7. QuickCheck differential tests (needs ghc with parsec and QuickCheck, and node).
+# 7. QuickCheck differential tests (needs ghc with QuickCheck, and node).
 #    With no grammars it runs the ones that must pass: date json:json-exact
 #    expr:expr-exact (GRAMMAR:GENERATORS; the -exact generators avoid the known
-#    MicroHs Double rounding difference). PARSEC_SRC makes GHC use the same parsec.
-PARSEC_SRC=~/p101-deps/hackage/parsec-3.1.18.0/src \
-  spike/scripts/quickcheck.sh ~/p101-build/parsec 200
+#    MicroHs Double rounding difference). GHC compiles the same parsec as
+#    MicroHs, parsec-traced/ from this repository.
+spike/scripts/quickcheck.sh ~/p101-build/parsec 200
 #    These are expected to FAIL, showing the known differences (#17):
 #    json and expr (Double rounding) and ints (32-bit Int).
-PARSEC_SRC=~/p101-deps/hackage/parsec-3.1.18.0/src \
-  spike/scripts/quickcheck.sh ~/p101-build/parsec 200 json expr ints
+spike/scripts/quickcheck.sh ~/p101-build/parsec 200 json expr ints
 ```
 
 The worker takes the MicroHs heap size in cells as a URL parameter (`heap=32M`),
