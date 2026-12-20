@@ -53,7 +53,7 @@ False alarms matter more than misses: a false alarm costs the user the 1.5 s wai
 
 ## Tests
 
-Run with `cargo test --release`; set `QUICKCHECK_TESTS` for more cases.
+Run with `cargo test --release`. `P101_QC_SCALE` multiplies every case count, `P101_QC_SEED` replays a seed (the tests print theirs), and `QUICKCHECK_TESTS` sets a fixed count; see `docs/ci.md`.
 
 **Scheduler (`crates/edit-timing/tests/`).** 27 fixed scenarios for the rules above, and a QuickCheck simulation: each case is a random session (random waits or the defaults, changed mid-session, edits and undos at typing speed and with long breaks, late parse-check answers, Run presses, reports for runs that aren't in flight) against a simulated worker with random compile and run times and outcomes, including timeouts and crashes. Whether a module compiles is fixed per module, as with MicroHs, and the simulated worker skips the compile on the same rule as `MhsSession`, so the simulation doesn't share the scheduler's idea of when a compile happens. It keeps its own record of what the editors hold, what the worker has compiled and what MicroHs said, and checks after every step that:
 
@@ -66,11 +66,11 @@ Run with `cargo test --release`; set `QUICKCHECK_TESTS` for more cases.
 - a report for a run that isn't in flight changes nothing;
 - at the end the final state has run, its result is on screen, and it arrived no later than the last edit plus the longest wait plus two runs.
 
-Each `cargo test` runs 20,000 sessions and 5,000 edit bursts; CI's weekly deep run runs five times as many. Each of the scheduler bugs found in review B of PR 16, put back one at a time (a Run press surviving an edit, a rejected module recompiled for a test-string edit, a compile error hidden by a test-string edit), fails the simulation. The simulation also found a real bug while I wrote this: an error held back for code the user had left disappeared for good if they undid back to that code. It is fixed and has its own scenario test.
+Each `cargo test` runs 20,000 sessions (about 29 user events and 11 runs each) and 5,000 edit bursts; CI's weekly deep run runs five times as many. quickcheck silently caps a property at 10,000 cases unless `max_tests` is raised, so the tests raise it with the case count. Each of the scheduler bugs found in review B of PR 16, put back one at a time (a Run press surviving an edit, a rejected module recompiled for a test-string edit, a compile error hidden by a test-string edit), fails the simulation. The simulation also found a real bug while I wrote this: an error held back for code the user had left disappeared for good if they undid back to that code. It is fixed and has its own scenario test.
 
 **Parse check (`crates/parse-check/tests/`).** The corpus and plainly broken snippets, plus QuickCheck properties: after random edit sequences (brackets, layout, keywords, comment openers, Arabic, emoji) the incremental check agrees with a fresh parse on whether the module is clean, and on clean code builds the identical tree; deleting a stretch of a module and typing it back ends on the identical clean tree; removing any closing bracket that is real syntax, or inserting an opening one before any token, is caught; any random text gets the same answer twice; reported locations lie inside the text; and the computed edit rebuilds the new text exactly. 5,900 cases per `cargo test`, five times as many in the weekly deep run. QuickCheck also showed that on badly broken code the incremental and fresh parses can mark different error spans (both still say "errors"), because tree-sitter's error recovery depends on what it reuses. So the spans are hints for the editor only, and the scheduler uses just clean or not.
 
-**Worker message (`spike/web/test/`).** `node --test spike/web/test/*.test.cjs`, run by CI with the other Node tests, checks the early `compiled` callback against a fake REPL: sent before the harness runs, `false` on a compile error, not sent when only the test strings changed. It has not been run against the real wasm build in this branch.
+**Worker message (`spike/web/test/`).** `node --test spike/web/test/*.test.cjs`, run by CI with the other Node tests, checks the early `compiled` callback against a fake REPL: sent before the harness runs, `false` on a compile error, not sent when only the test strings changed; `spike/web/client.test.cjs` checks that the worker client hands it to the run that asked, before that run's result. Neither has been run against the real wasm build in this branch.
 
 ## Using it from the UI
 

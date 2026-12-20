@@ -39,6 +39,11 @@ class FakeWorker {
     this.runs++;
     const start = Math.max(Date.now(), this.busyUntil);
     this.busyUntil = start + (this.plan.runMs ?? 5);
+    // plan.compiled: also send the early `compiled` message (PR 16) halfway through.
+    if (this.plan.compiled !== undefined) {
+      setTimeout(() => this.emit('message', { data: { type: 'compiled', runId: m.runId, ok: this.plan.compiled } }),
+        (this.busyUntil - Date.now()) / 2);
+    }
     setTimeout(() => {
       if (phase === 'crash') this.emit('message', { data: { type: 'crash', reason: 'ERR: Out of memory' } });
       else this.emit('message', { data: { type: 'result', runId: m.runId, phase, source: m.source } });
@@ -118,4 +123,16 @@ test('a run that times out replaces the worker, and the next run uses the replac
   assert.strictEqual(created[0].terminated, true);
   const r2 = await c.run(req('b'));
   assert.strictEqual(r2.phase, 'run');
+});
+
+test('the early compiled message reaches the run that asked, before its result', async () => {
+  const c = client({ spare: false }, [{ boot: 'ready', runMs: 40, compiled: true }]);
+  /** @type {string[]} */
+  const seen = [];
+  const [r1, r2] = await Promise.all([
+    c.run(req('a'), (ok) => seen.push('a compiled ' + ok)).then((r) => { seen.push('a result'); return r; }),
+    c.run(req('b'), (ok) => seen.push('b compiled ' + ok)).then((r) => { seen.push('b result'); return r; }),
+  ]);
+  assert.deepStrictEqual([r1.phase, r2.phase], ['run', 'run']);
+  assert.deepStrictEqual(seen, ['a compiled true', 'a result', 'b compiled true', 'b result']);
 });

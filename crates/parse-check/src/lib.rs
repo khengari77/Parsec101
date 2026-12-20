@@ -231,7 +231,7 @@ pub mod ffi {
     }
 
     /// # Safety
-    /// `ptr` must point to `len` bytes of UTF-8.
+    /// `ptr` must point to `len` readable bytes. Text that isn't UTF-8 returns 2.
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn p101_check(ptr: *const u8, len: usize) -> u32 {
         // SAFETY: the caller guarantees `ptr` points to `len` readable bytes.

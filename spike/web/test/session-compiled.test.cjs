@@ -7,8 +7,15 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { MhsSession } = require('../mhs-session.js');
 
+/**
+ * @param {any} session
+ * @param {string[]} log
+ * @returns {any}
+ */
 function fakeModule(session, log) {
+  /** @type {number[]} */
   let buf = [];
+  /** @type {Record<string, string>} */
   const files = {};
   return {
     FS: {
@@ -39,6 +46,7 @@ function fakeModule(session, log) {
 
 function newSession() {
   const s = new MhsSession();
+  /** @type {string[]} */
   const log = [];
   s.attach(fakeModule(s, log));
   return { s, log };
@@ -46,6 +54,7 @@ function newSession() {
 
 test('reports a successful compile before the harness runs', async () => {
   const { s, log } = newSession();
+  /** @type {any[]} */
   const seen = [];
   const r = await s.run({ source: 'module UserParser where', examples: ['a'] }, (ok) => seen.push([ok, log.slice()]));
   assert.strictEqual(r.phase, 'run');
@@ -55,6 +64,7 @@ test('reports a successful compile before the harness runs', async () => {
 
 test('reports a failed compile', async () => {
   const { s } = newSession();
+  /** @type {any[]} */
   const seen = [];
   const r = await s.run({ source: 'BROKEN', examples: ['a'] }, (ok) => seen.push(ok));
   assert.strictEqual(r.phase, 'compile');
@@ -63,6 +73,7 @@ test('reports a failed compile', async () => {
 
 test('is not called when only the examples changed', async () => {
   const { s } = newSession();
+  /** @type {any[]} */
   const seen = [];
   await s.run({ source: 'module UserParser where', examples: ['a'] }, (ok) => seen.push(ok));
   await s.run({ source: 'module UserParser where', examples: ['b'] }, (ok) => seen.push(ok));
@@ -71,6 +82,7 @@ test('is not called when only the examples changed', async () => {
 
 test('recompiles and reports again after a failed compile of the same source', async () => {
   const { s } = newSession();
+  /** @type {any[]} */
   const seen = [];
   await s.run({ source: 'BROKEN', examples: ['a'] }, (ok) => seen.push(ok));
   await s.run({ source: 'BROKEN', examples: ['b'] }, (ok) => seen.push(ok));
