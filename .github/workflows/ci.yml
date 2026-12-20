@@ -454,12 +454,11 @@ jobs:
           node ci/check-browser.cjs "$RUNNER_TEMP/bench.json" "$RUNNER_TEMP/runaway.json" "$RUNNER_TEMP/smoke"
       - name: QuickCheck, browser build against GHC (${{ env.QC_CASES }} cases per grammar)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        # The plain json and expr generators and the ints grammar are left out on
-        # purpose: they show the known MicroHs differences (Double rounding,
-        # 32-bit Int), issue #17. Add them back when that is fixed.
+        # The ints grammar is left out on purpose: Int is 32 bits in the browser
+        # build, as on GHC's own wasm32 backend (issue #17).
         # The differential test reads P101_QC_SEED (fixed on pull requests).
         run: |
-          spike/scripts/quickcheck.sh "$BUILD/parsec" "$QC_CASES" date json:json-exact expr:expr-exact
+          spike/scripts/quickcheck.sh "$BUILD/parsec" "$QC_CASES" date json expr
       - name: "Phase 2 runtime on the web build in Node: each grammar equals GHC, errors, cancels, runaways, stack overflows"
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: node runtime/test/real/real.cjs "$BUILD/parsec" "$RUNNER_TEMP/smoke"

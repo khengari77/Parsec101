@@ -13,7 +13,7 @@ From the roadmap (revised in PR #22): headless Chrome and Firefox give the same 
 Concretely, all of these pass in CI:
 
 1. **Corpus equality.** For each grammar in `spike/grammars/` (date, json, expr, ints) and its examples, the JSON from the runtime in headless Chrome and headless Firefox, driven through the Rust worker client, is byte-identical to what GHC prints for the same harness. `ints` is run but listed as a known difference (32-bit `Int`, #17): it must differ only on inputs above 2^31.
-2. **QuickCheck.** The differential test (`spike/test/Differential.hs`) drives the Phase 2 worker code, not the spike's, and passes on `date`, `json:json-exact` and `expr:expr-exact`, with a per-case timeout so a hang fails instead of hanging (#18).
+2. **QuickCheck.** The differential test (`spike/test/Differential.hs`) drives the Phase 2 worker code, not the spike's, and passes on `date`, `json` and `expr` (the full generators, since the MicroHs pin matches GHC on `Double`), with a per-case timeout so a hang fails instead of hanging (#18).
 3. **Runaways and recovery.** `Spin`, `Hog`, `LeftRecursion`, `ManyEmpty` and the `foldr` stack overflow from Phase 0 each end in the documented phase (`timeout`, `crash` with a kind, or `runtime-error`), and the next run returns correct JSON, in both browsers.
 4. **Protocol.** Shared fixtures decode the same way in JavaScript and Rust, and a version mismatch is reported, not hung on.
 
