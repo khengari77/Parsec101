@@ -20,12 +20,54 @@ import {
 } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import {
-  StreamLanguage, syntaxHighlighting, defaultHighlightStyle, bracketMatching, indentUnit,
+  StreamLanguage, syntaxHighlighting, HighlightStyle, bracketMatching, indentUnit,
 } from '@codemirror/language';
 import { lintGutter, setDiagnostics } from '@codemirror/lint';
 import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { haskell } from '@codemirror/legacy-modes/mode/haskell';
+import { tags as t } from '@lezer/highlight';
+
+// ---- Look: the design tokens (ui/style/theme.css), so light and dark follow it ----
+
+const p101Highlight = HighlightStyle.define([
+  { tag: t.keyword, color: 'var(--p101-syn-keyword)' },
+  { tag: [t.typeName, t.className, t.namespace], color: 'var(--p101-syn-type)' },
+  { tag: [t.string, t.character, t.special(t.string)], color: 'var(--p101-syn-string)' },
+  { tag: [t.number, t.integer, t.float, t.bool], color: 'var(--p101-syn-number)' },
+  { tag: [t.comment, t.lineComment, t.blockComment], color: 'var(--p101-syn-comment)', fontStyle: 'italic' },
+  { tag: [t.operator, t.punctuation], color: 'var(--p101-syn-operator)' },
+  { tag: [t.definition(t.variableName), t.function(t.variableName)], color: 'var(--p101-syn-defn)' },
+  { tag: t.invalid, color: 'var(--p101-syn-keyword)', textDecoration: 'underline wavy' },
+]);
+
+const p101Theme = EditorView.theme({
+  '&': {
+    color: 'var(--p101-text)',
+    backgroundColor: 'var(--p101-surface)',
+    fontSize: 'var(--p101-text-md)',
+  },
+  '.cm-scroller': { fontFamily: 'var(--p101-font-mono)', lineHeight: 'var(--p101-leading-code)' },
+  '.cm-content': { caretColor: 'var(--p101-text)' },
+  '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--p101-text)' },
+  '&.cm-focused': { outline: '2px solid var(--p101-focus-ring)', outlineOffset: '-2px' },
+  '.cm-gutters': {
+    backgroundColor: 'var(--p101-surface-2)',
+    color: 'var(--p101-text-faint)',
+    borderRight: 'var(--p101-hairline)',
+    fontSize: 'var(--p101-text-xs)',
+  },
+  '.cm-activeLine': { backgroundColor: 'color-mix(in srgb, var(--p101-accent-soft) 45%, transparent)' },
+  '.cm-activeLineGutter': { backgroundColor: 'var(--p101-accent-soft)', color: 'var(--p101-text)' },
+  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, ::selection':
+    { backgroundColor: 'color-mix(in srgb, var(--p101-accent) 28%, transparent)' },
+  '.cm-matchingBracket, &.cm-focused .cm-matchingBracket': {
+    backgroundColor: 'transparent', outline: '1px solid var(--p101-border-strong)',
+  },
+  '.cm-selectionMatch': { backgroundColor: 'color-mix(in srgb, var(--p101-accent-soft) 70%, transparent)' },
+  '.cm-placeholder': { color: 'var(--p101-text-faint)' },
+  '.cm-tooltip': { backgroundColor: 'var(--p101-surface)', color: 'var(--p101-text)', border: 'var(--p101-hairline)' },
+});
 
 /** The UTF-16 offset of code point `cp` in `text` (clamped to its end). */
 export function cpToUtf16(text, cp) {
@@ -131,7 +173,8 @@ export class P101Editor {
       bracketMatching(),
       closeBrackets(),
       highlightSelectionMatches(),
-      syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+      p101Theme,
+      syntaxHighlighting(p101Highlight),
       indentUnit.of('  '),
       keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, indentWithTab]),
       // Arabic, Hebrew and mixed text: each line takes the direction of its
