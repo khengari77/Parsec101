@@ -13,6 +13,10 @@ use leptos::prelude::*;
 
 /// Loads a grammar into the state.
 fn load(state: AppState, g: &'static Grammar) {
+    // The test editor re-reads its text only when the selected example's
+    // index changes, and a new list selects index 0 again. Select nothing
+    // first and fill the list on the next tick, so the editor sees a change.
+    state.selected_example.set(u32::MAX);
     if fixture::query_param("fixture").is_some() {
         // Keep the address bar in step, so a reload shows the same grammar.
         if let Ok(url) = web_sys::Url::new(&window().location().href().unwrap_or_default()) {
@@ -32,9 +36,14 @@ fn load(state: AppState, g: &'static Grammar) {
     state.selected_span.set(None);
     state.hovered_span.set(None);
     state.debug_step.set(None);
-    state.source.set(g.source.to_owned());
-    state.set_example_texts(g.examples());
-    state.options.set(Options { cap: g.cap, tokens: g.tokens, ..Options::default() });
+    set_timeout(
+        move || {
+            state.source.set(g.source.to_owned());
+            state.set_example_texts(g.examples());
+            state.options.set(Options { cap: g.cap, tokens: g.tokens, ..Options::default() });
+        },
+        std::time::Duration::ZERO,
+    );
 }
 
 /// Examples.
