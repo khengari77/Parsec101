@@ -62,5 +62,5 @@ Remaining work is issue #14 (wire into the Phase 2 worker and the Phase 3 UI). M
 | --- | --- |
 | Project name | Keep Parsec101: it says what it is by analogy with regex101 and is easy to search for. |
 | UI: Rust/Leptos or Haskell/Miso | Leptos, as planned. Miso through jsaddle-wasm needs GHC's wasm backend, which means a second Haskell toolchain and a larger bundle on top of MicroHs. Not needed until Phase 3. |
-| Streams in v1 | `String` only. `ByteString` offsets would be bytes rather than code points, which complicates the trace contract. Keep the fork's offset counting stream-generic so `Text` can follow. |
-| Licences | Both upstreams are permissive: MicroHs is Apache-2.0, parsec is BSD-2-Clause. Bundling both is fine if their notices ship with the app. parsec-traced must stay BSD-2-Clause. For this repo, Apache-2.0 matches MicroHs and adds a patent grant. |
+| Streams in v1 | Decided: `String` only. `ByteString` offsets would be bytes rather than code points, which complicates the trace contract. Keep the fork's offset counting stream-generic so `Text` can follow. |
+| Licences | Both upstreams are permissive: MicroHs is Apache-2.0, parsec is BSD-2-Clause. Bundling both is fine if their notices ship with the app. parsec-traced must stay BSD-2-Clause. Decided: this repo is `MIT OR Apache-2.0`, the Rust convention. Apache-2.0 gives the patent grant, and MIT gives GPLv2 compatibility and a short text. |
