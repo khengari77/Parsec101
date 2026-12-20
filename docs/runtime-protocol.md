@@ -7,10 +7,11 @@ The messages between the worker client (main thread, `crates/worker-client`) and
 ## Rules
 
 - Every message is one JSON object with `"protocol": 1` and a `type`.
-- A message with another `protocol` number is a **version mismatch**, reported as such (a `crash` of kind `protocol`), never retried. Worker and client ship in the same static bundle, so this only happens with a stale cache.
+- A message with another `protocol` number is a **version mismatch**, reported as such (a `crash` of kind `protocol`). The client then stops at once: it doesn't replace the worker, and every waiting run gets that crash as its answer. Worker and client ship in the same static bundle, so this only happens with a stale cache.
+- An optional field that is `null` counts as absent.
 - Fields a side doesn't know are ignored, so fields can be added within version 1. Removing a field, renaming one, or changing what one means needs version 2.
 - **Exactly one answer per run.** Every `run` the client sends ends in one `result` from the worker, or in a `timeout` or `crash` that the client reports itself. A message for a run that already has its answer is dropped.
-- Run ids are positive and increase for the life of the client, across workers.
+- Run ids are positive, at most 2^53 - 1 (JavaScript's largest safe integer), and increase for the life of the client, across workers.
 
 ## Main thread to worker
 
@@ -79,7 +80,7 @@ Before each run the worker writes into MEMFS, in the REPL's working directory:
 | File | Contents |
 | --- | --- |
 | `UserParser.hs` | The user's module |
-| `Harness.hs` | The harness, once per worker |
+| `Harness.hs` | The harness. Written before every run; the REPL compares files by MD5, so the same bytes are not compiled again |
 | `ex/n` | The number of examples |
 | `ex/0`, `ex/1`, … | Each example, UTF-8 |
 | `ex/limit` | `options.limit` (default 200) |
@@ -87,4 +88,4 @@ Before each run the worker writes into MEMFS, in the REPL's working directory:
 | `ex/tokens` | `1` or `0` from `options.tokens`, or empty for the default (`0`) |
 | `ex/nonce` | 16 random hex digits, new for every run |
 
-Then it types `import Harness` (only when the source changed) and `Harness.main`. The harness prints one line, `@@BEGIN<nonce>@@<json>@@END<nonce>@@`, and escapes every `@` inside the JSON as `\u0040`, so no text the parser prints itself (`Debug.Trace`) can pass for the result. The JSON is the trace, version 1 of the contract in [build-plan.md](build-plan.md) (Rust types in `crates/trace-contract`); the adapter checks only its `version` field. A line with the begin marker and no end marker means the parser threw while the harness printed: that is a `runtime-error`, never a partial result.
+Then it types `import Harness` (only when the source changed) and `Harness.main`. The worker finds the end of each command it types by typing a second line after it, `:delete p101-<16 random hex digits>`, new for every command: the REPL echoes it with its prompt and does nothing else (no definition starts with that text). Only a stdout line equal to the prompt and that marker ends the command, so nothing the user's code prints, which it cannot predict, can end it early. The harness prints one line, `@@BEGIN<nonce>@@<json>@@END<nonce>@@`, and escapes every `@` inside the JSON as `\u0040`, so no text the parser prints itself (`Debug.Trace`) can pass for the result. The JSON is the trace, version 1 of the contract in [build-plan.md](build-plan.md) (Rust types in `crates/trace-contract`); the adapter checks only its `version` field. A line with the begin marker and no end marker means the parser threw while the harness printed: that is a `runtime-error`, never a partial result.

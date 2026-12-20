@@ -4,11 +4,18 @@
 //
 // The REPL reads keystrokes through Module._set_input_char and busy-waits
 // with emscripten_sleep(10) when none are queued (ASYNCIFY). After each
-// command the driver types `:set -s`, a command that prints nothing: the REPL
-// reads a line only once the previous one has finished, and echoes each line
-// as it reads it, so the echo of `:set -s` marks the end of the command. An
-// expression marker would not work: after a failed import every expression
-// fails to compile too.
+// command the driver types a marker line, `:delete p101-<random hex>`: the
+// REPL reads a line only once the previous one has finished, and echoes each
+// line as it reads it, so the echo of the marker marks the end of the
+// command. `:delete PRE` drops the definitions whose line starts with PRE;
+// none do, so it changes nothing and prints nothing. An expression marker
+// would not work: after a failed import every expression fails to compile
+// too.
+//
+// The marker is fresh for each command and is never written anywhere the
+// user's code can read (it only goes into the REPL's input queue), so output
+// from the user's code can't end a command early. Only stdout can end one:
+// the REPL echoes on stdout, and Debug.Trace writes to stderr.
 //
 // Ctrl-C (character 3) makes MicroHs throw UserInterrupt in the running
 // Haskell code at its next check (src/runtime/unix/extra.c, set_input_char,
@@ -24,19 +31,26 @@
   'use strict';
 
   const BANNER = "Type ':quit' to quit";
-  const MARKER = ':set -s';
   const PROMPT = 'mhs> ';
+
+  // A marker line no one can guess: 16 random hex digits.
+  function newMarker() {
+    const b = new Uint8Array(8);
+    globalThis.crypto.getRandomValues(b);
+    return ':delete p101-' + Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  }
 
   class ReplDriver {
     constructor() {
       /** @type {string[]} */
       this.lines = [];
-      /** @type {{ pred: (s: string) => boolean, resolve: (n: number) => void }[]} */
+      /** @type {{ pred: (s: string, err: boolean) => boolean, resolve: (n: number) => void }[]} */
       this.waiters = [];
       /** @type {any} */
       this.Module = null;
       this.busy = false;
-      /** @type {((s: string) => void) | null} */
+      // Called with each line and whether it came on stderr.
+      /** @type {((s: string, err: boolean) => void) | null} */
       this.lineHook = null;
       this.readyPromise = this.waitFor((l) => l.includes(BANNER));
     }
@@ -45,27 +59,30 @@
     moduleOptions() {
       return {
         /** @param {string} s */
-        print: (s) => this.onLine(s),
+        print: (s) => this.onLine(s, false),
         /** @param {string} s */
-        printErr: (s) => this.onLine(s),
+        printErr: (s) => this.onLine(s, true),
       };
     }
 
     /** @param {any} Module */
     attach(Module) { this.Module = Module; }
 
-    /** @param {string} s */
-    onLine(s) {
+    /**
+     * @param {string} s
+     * @param {boolean} [err] whether it came on stderr
+     */
+    onLine(s, err = false) {
       this.lines.push(s);
-      if (this.lineHook) this.lineHook(s);
+      if (this.lineHook) this.lineHook(s, err);
       for (let i = 0; i < this.waiters.length; i++) {
         const w = this.waiters[i];
-        if (w.pred(s)) { this.waiters.splice(i, 1); i--; w.resolve(this.lines.length); }
+        if (w.pred(s, err)) { this.waiters.splice(i, 1); i--; w.resolve(this.lines.length); }
       }
     }
 
     /**
-     * @param {(s: string) => boolean} pred
+     * @param {(s: string, err: boolean) => boolean} pred
      * @returns {Promise<number>} the number of lines printed so far, once a line matches
      */
     waitFor(pred) { return new Promise((resolve) => { this.waiters.push({ pred, resolve }); }); }
@@ -86,8 +103,9 @@
       this.busy = true;
       try {
         const start = this.lines.length;
-        const done = this.waitFor((l) => l === PROMPT + MARKER);
-        this.type(line + '\n' + MARKER + '\n');
+        const marker = newMarker();
+        const done = this.waitFor((l, err) => !err && l === PROMPT + marker);
+        this.type(line + '\n' + marker + '\n');
         const end = await done;
         return this.lines.slice(start, end - 1);
       } finally {
@@ -113,6 +131,6 @@
     }
   }
 
-  if (typeof module !== 'undefined' && module.exports) module.exports = { ReplDriver, PROMPT, MARKER };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { ReplDriver, PROMPT };
   else root.ReplDriver = ReplDriver;
 })(typeof self !== 'undefined' ? self : globalThis);

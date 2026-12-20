@@ -294,8 +294,18 @@ fn invalid(why: &str) -> DecodeError {
     DecodeError::Invalid(why.into())
 }
 
+/// The largest run id: JavaScript's largest safe integer, 2^53 - 1, so both
+/// sides read every id the same.
+pub const MAX_RUN_ID: RunId = (1 << 53) - 1;
+
 fn check_run_id(id: RunId) -> Result<(), DecodeError> {
-    if id == 0 { Err(invalid("runId must be positive")) } else { Ok(()) }
+    if id == 0 {
+        Err(invalid("runId must be positive"))
+    } else if id > MAX_RUN_ID {
+        Err(invalid("runId must be at most 2^53 - 1"))
+    } else {
+        Ok(())
+    }
 }
 
 fn check_diagnostics(ds: &[Diagnostic]) -> Result<(), DecodeError> {

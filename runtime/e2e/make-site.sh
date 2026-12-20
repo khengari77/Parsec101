@@ -22,5 +22,5 @@ cp "$root"/spike/bench/runaway/*.hs "$site/runaway/"
 cp "$here/index.html" "$here/page.mjs" "$site/"
 (cd "$root" && cargo build -p worker-client --lib --release --locked --target wasm32-unknown-unknown --features js-api)
 wasm-bindgen --target web --no-typescript --out-dir "$site/client" \
-  "$root/target/wasm32-unknown-unknown/release/worker_client.wasm"
+  "${CARGO_TARGET_DIR:-$root/target}/wasm32-unknown-unknown/release/worker_client.wasm"
 echo "$site"

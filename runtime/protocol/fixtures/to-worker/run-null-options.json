@@ -1,0 +1,1 @@
+{"protocol": 1, "type": "run", "runId": 3, "source": "module UserParser (parser) where\nimport Text.Parsec\nparser = digit\n", "examples": ["1"], "options": {"limit": null, "cap": null, "tokens": null}}

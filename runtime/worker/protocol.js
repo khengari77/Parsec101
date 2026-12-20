@@ -29,8 +29,9 @@
   function isNumber(v) { return typeof v === 'number' && Number.isFinite(v); }
   /** @param {unknown} v */
   function isStrings(v) { return Array.isArray(v) && v.every((x) => typeof x === 'string'); }
+  // A line or column: null or absent when MicroHs gives none.
   /** @param {unknown} v */
-  function isPosition(v) { return v === null || (Number.isSafeInteger(v) && /** @type {number} */ (v) >= 1); }
+  function isPosition(v) { return v == null || (Number.isSafeInteger(v) && /** @type {number} */ (v) >= 1); }
 
   /** @param {unknown} d */
   function isDiagnostics(d) {
@@ -42,7 +43,9 @@
 
   /**
    * Checks a message the main thread sends to the worker. Returns null when
-   * it is valid, or what is wrong. A message whose `protocol` is another
+   * it is valid, or what is wrong. An optional field that is null counts as
+   * absent, as it does for serde on the Rust side; a run id is at most
+   * 2^53 - 1 on both sides. A message whose `protocol` is another
    * number is reported as `version`, so the caller can answer it as a
    * version mismatch instead of a malformed message.
    * @param {unknown} m
@@ -56,7 +59,7 @@
       case 'init': {
         const e = msg.engine;
         if (typeof msg.heap !== 'string' || !HEAP.test(msg.heap)) return bad('init.heap must look like 32M');
-        if (msg.stack !== undefined && (typeof msg.stack !== 'string' || !HEAP.test(msg.stack))) return bad('init.stack must look like 4M');
+        if (msg.stack != null && (typeof msg.stack !== 'string' || !HEAP.test(msg.stack))) return bad('init.stack must look like 4M');
         if (!isObject(e) || typeof e.id !== 'string' || typeof e.buildUrl !== 'string' || typeof e.harnessUrl !== 'string' || !isCount(e.harnessVersion)) {
           return bad('init.engine needs id, buildUrl, harnessUrl and harnessVersion');
         }
@@ -68,9 +71,9 @@
         if (!isStrings(msg.examples)) return bad('run.examples must be a list of strings');
         if (msg.options !== undefined) {
           if (!isObject(msg.options)) return bad('run.options must be an object');
-          if (msg.options.limit !== undefined && !isCount(msg.options.limit)) return bad('run.options.limit must be a whole number, 0 or more');
-          if (msg.options.cap !== undefined && !isCount(msg.options.cap)) return bad('run.options.cap must be a whole number, 0 or more');
-          if (msg.options.tokens !== undefined && typeof msg.options.tokens !== 'boolean') return bad('run.options.tokens must be true or false');
+          if (msg.options.limit != null && !isCount(msg.options.limit)) return bad('run.options.limit must be a whole number, 0 or more');
+          if (msg.options.cap != null && !isCount(msg.options.cap)) return bad('run.options.cap must be a whole number, 0 or more');
+          if (msg.options.tokens != null && typeof msg.options.tokens !== 'boolean') return bad('run.options.tokens must be true or false');
         }
         return null;
       }
@@ -96,7 +99,7 @@
         if (!isNumber(msg.bootMs) || /** @type {number} */ (msg.bootMs) < 0) return bad('ready.bootMs must be a number, 0 or more');
         if (!isObject(e) || typeof e.id !== 'string' || !isCount(e.harnessVersion)) return bad('ready.engine needs id and harnessVersion');
         if (typeof msg.heap !== 'string' || !HEAP.test(msg.heap)) return bad('ready.heap must look like 32M');
-        if (msg.stack !== undefined && (typeof msg.stack !== 'string' || !HEAP.test(msg.stack))) return bad('ready.stack must look like 4M');
+        if (msg.stack != null && (typeof msg.stack !== 'string' || !HEAP.test(msg.stack))) return bad('ready.stack must look like 4M');
         if (!isCount(msg.memoryBytes)) return bad('ready.memoryBytes must be a whole number');
         return null;
       }
@@ -139,7 +142,7 @@
   function checkHead(m) {
     if (!isObject(m)) return bad('a message must be an object');
     if (m.protocol !== PROTOCOL) {
-      return Number.isSafeInteger(m.protocol)
+      return isCount(m.protocol)
         ? { error: /** @type {'version'} */ ('version'), detail: 'protocol ' + m.protocol + ', this side speaks ' + PROTOCOL }
         : bad('protocol must be a whole number');
     }

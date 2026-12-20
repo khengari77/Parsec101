@@ -11,6 +11,7 @@ const { Runtime } = require('../worker/runtime.js');
 const guard = require('../worker/guard.js');
 const { compileVerdict } = require('../worker/diagnostics.js');
 const engineV1 = require('../worker/engine-v1.js');
+const { lineKind, errorKind } = require('../worker/crash.js');
 
 const DEFAULT_HARNESS = path.join(__dirname, '..', '..', 'spike', 'hs', 'Harness.hs');
 
@@ -42,15 +43,13 @@ async function boot({ build, heap = '32M', stack, harness = DEFAULT_HARNESS }) {
   const printErr = g.Module.printErr;
   g.Module.printErr = (/** @type {string} */ s) => {
     printErr(s);
-    if (/^ERR: (?:Out of memory|heap exhausted)/.test(s)) onCrash({ kind: 'oom', reason: s });
-    else if (/^ERR: stack overflow/.test(s)) onCrash({ kind: 'stack', reason: s });
-    else if (/^\S+: uncaught exception: /.test(s)) onCrash({ kind: 'exit', reason: s });
+    const kind = lineKind(s);
+    if (kind) onCrash({ kind, reason: s });
   };
   // A recursion that is deep in C (Integer arithmetic under foldr) exhausts
   // V8's own stack and comes out of the runtime as an uncaught RangeError.
   process.on('uncaughtException', (e) => {
-    const text = e && e.name + ': ' + e.message;
-    onCrash({ kind: /Maximum call stack size exceeded/.test(text) ? 'stack' : /RuntimeError/.test(text) ? 'trap' : 'internal', reason: text });
+    onCrash({ kind: errorKind(e), reason: e && e.name + ': ' + e.message });
   });
   vm.runInThisContext(fs.readFileSync(g.__filename, 'utf8'), { filename: 'mhs-embed.js' });
   driver.attach(g.Module);
