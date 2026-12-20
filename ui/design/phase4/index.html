@@ -815,8 +815,8 @@ function explain(example, tree, ctx = {}) {
     const key = (who ? who.label : "") + "@" + c.at;
     if (seen.has(key)) continue; seen.add(key);
     say("F6", 1, parts, c.at, Math.max(c.at, off), { node: c });
-    // F7 the hint, once per label
-    if (who && !seen.has("hint:" + who.label) && seen.add("hint:" + who.label)) say("F7", 2, ["If the next alternative should get a turn when ", L(who.label), " fails, wrap that parser in ", { code: "try" }, "."], who.at, Math.max(who.at, off), { node: c });
+    // F7 the hint, once per failure: for the innermost commit with a culprit
+    if (who && !seen.has("hint") && seen.add("hint")) say("F7", 2, ["If the next alternative should get a turn when ", L(who.label), " fails, wrap that parser in ", { code: "try" }, "."], who.at, Math.max(who.at, off), { node: c });
   }
   if (example.truncated) say("S6", 0, ["The trace hit its cap: events after it are missing, so these sentences may be incomplete. The error itself is complete."], 0, 0);
   return out;
