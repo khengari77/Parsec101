@@ -72,7 +72,7 @@ pub fn sentences(state: AppState, cur: Memo<Option<Arc<Current>>>) -> Memo<Vec<S
 pub fn open_node(state: AppState, c: &Current, id: usize, close: bool) {
     let n = c.tree.node(id);
     let step = if close { n.close.or(n.enter) } else { n.enter.or(n.close) };
-    open_step(state, step);
+    open_step(state, c, step);
 }
 
 /// How many examples of the last trace failed, and how many there are.
@@ -87,9 +87,28 @@ pub fn fail_count(state: AppState) -> Memo<Option<(usize, usize)>> {
     })
 }
 
-/// Opens step `step` in the debugger.
-pub fn open_step(state: AppState, step: Option<usize>) {
+thread_local! {
+    /// The example `debug_step` was last set for: (index, input, events).
+    static STEP_FOR: std::cell::RefCell<Option<(usize, String, usize)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn step_key(c: &Current) -> (usize, String, usize) {
+    (c.index, c.example.input.clone(), c.example.attempts.len())
+}
+
+/// Whether `debug_step` was set for this example; marks it so from now on.
+/// The debugger opens a new example at its first step (a success) or its
+/// error step (a failure), and keeps the step of one it has seen.
+pub fn claim_step(c: &Current) -> bool {
+    let key = step_key(c);
+    STEP_FOR.with(|s| s.replace(Some(key.clone())) == Some(key))
+}
+
+/// Opens step `step` of the example `c` in the debugger.
+pub fn open_step(state: AppState, c: &Current, step: Option<usize>) {
     if let Some(step) = step {
+        claim_step(c);
         state.debug_step.set(Some(step));
     }
     state.mode.set(Mode::Debugger);

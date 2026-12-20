@@ -77,6 +77,7 @@ fn body(state: AppState, c: Arc<Current>, said: Memo<Vec<Sentence>>) -> AnyView 
             .into_any()
     };
     let c2 = Arc::clone(&c);
+    let c3 = Arc::clone(&c);
     let row = "display: flex; flex-wrap: wrap; align-items: center; gap: var(--p101-space-2)";
     view! {
         <div class="p101-banner" data-status="fail">
@@ -103,7 +104,7 @@ fn body(state: AppState, c: Arc<Current>, said: Memo<Vec<Sentence>>) -> AnyView 
                     class="p101-btn p101-btn--sm"
                     type="button"
                     disabled=error_step.is_none()
-                    on:click=move |_| open_step(state, error_step)
+                    on:click=move |_| open_step(state, &c3, error_step)
                 >
                     "Show in the debugger"
                 </button>
