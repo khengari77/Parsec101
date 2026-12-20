@@ -1,0 +1,256 @@
+{
+ "browser": "Chrome for Testing 153.0.8010.12",
+ "heap": "32M",
+ "build": "/build/parsec/",
+ "startedAt": "2026-12-19T09:33:12.111Z",
+ "grammars": [
+  {
+   "grammar": "date",
+   "heap": "32M",
+   "bootMs": 923.6000000000931,
+   "coldToFirstMs": 2212.3000000002794,
+   "first": {
+    "wallMs": 1288.6000000000931,
+    "timings": {
+     "write": 1.3999999999068677,
+     "compile": 406.39999999990687,
+     "run": 879.5,
+     "total": 1287.2999999998137
+    },
+    "phase": "run"
+   },
+   "firstJson": "{\"version\":0,\"phase\":\"run\",\"examples\":[{\"status\":\"ok\",\"value\":\"[Date 2026 12 19]\"},{\"status\":\"ok\",\"value\":\"[Date 2026 12 19,Date 2027 1 1]\"},{\"status\":\"fail\",\"error\":\"(line 1, column 7):\\nunexpected \\\"-\\\"\\nexpecting digit\"},{\"status\":\"ok\",\"value\":\"[Date 2000 2 29,Date 2001 3 31]\"},{\"status\":\"fail\",\"error\":\"(line 1, column 5):\\nunexpected \\\"/\\\"\\nexpecting \\\"-\\\"\"}]}",
+   "warm": {
+    "n": 30,
+    "min": 877.7999999998137,
+    "median": 1191.7000000001863,
+    "p95": 1623.7999999998137,
+    "max": 1671.1000000000931
+   },
+   "warmCompile": {
+    "n": 30,
+    "min": 210.89999999990687,
+    "median": 358,
+    "p95": 625.5,
+    "max": 769.2999999998137
+   },
+   "warmRun": {
+    "n": 30,
+    "min": 537.6000000000931,
+    "median": 843,
+    "p95": 1235.1000000000931,
+    "max": 1240.6000000000931
+   },
+   "exampleEdit": {
+    "n": 30,
+    "min": 205,
+    "median": 344,
+    "p95": 707.5,
+    "max": 723.4000000003725
+   },
+   "input1k": {
+    "bytes": 1034,
+    "wallMs": {
+     "n": 3,
+     "min": 215.1000000005588,
+     "median": 217.40000000037253,
+     "p95": 456,
+     "max": 456
+    },
+    "lastTimings": {
+     "write": 0.09999999962747097,
+     "compile": 0,
+     "run": 455.40000000037253,
+     "total": 455.5
+    },
+    "parsedOk": true,
+    "status": "{\"version\":0,\"phase\":\"run\",\"examples\":[{\"status\":\"ok\",\"value\":\"[Date 2022 7 14,Date 1916 1 10,Date 2038 3 16,Date 1960 5"
+   },
+   "input100k": {
+    "bytes": 102410,
+    "wallMs": {
+     "n": 3,
+     "min": 1587.2999999998137,
+     "median": 1950.1000000005588,
+     "p95": 2061.0999999996275,
+     "max": 2061.0999999996275
+    },
+    "lastTimings": {
+     "write": 1.2999999998137355,
+     "compile": 0,
+     "run": 1947.9000000003725,
+     "total": 1949.2000000001863
+    },
+    "parsedOk": true,
+    "status": "{\"version\":0,\"phase\":\"run\",\"examples\":[{\"status\":\"ok\",\"value\":\"[Date 1961 8 4,Date 1954 4 13,Date 2096 1 14,Date 2082 9 "
+   }
+  },
+  {
+   "grammar": "json",
+   "heap": "32M",
+   "bootMs": 842.3000000007451,
+   "coldToFirstMs": 2485,
+   "first": {
+    "wallMs": 1642.699999999255,
+    "timings": {
+     "write": 1.400000000372529,
+     "compile": 435.79999999981374,
+     "run": 1204.5999999996275,
+     "total": 1641.7999999998137
+    },
+    "phase": "run"
+   },
+   "firstJson": "{\"version\":0,\"phase\":\"run\",\"examples\":[{\"status\":\"ok\",\"value\":\"JObject [(\\\"a\\\",JNumber 1.0),(\\\"b\\\",JArray [JBool True,JBool False,JNull])]\"},{\"status\":\"ok\",\"value\":\"JArray [JNumber 1.0,JNumber 2.5,JNumber (-300.0),JString \\\"x\\\\ny\\\"]\"},{\"status\":\"ok\",\"value\":\"JObject [(\\\"name\\\",JString \\\"Parsec101\\\"),(\\\"tags\\\",JArray [JString \\\"haskell\\\",JString \\\"parsec\\\"]),(\\\"stars\\\",JNumber 0.0)]\"},{\"status\":\"fail\",\"error\":\"(line 1, column 13):\\nunexpected \\\"]\\\"\\nexpecting white space or value\"},{\"status\":\"ok\",\"value\":\"JString \\\"A\\\\1576\\\"\"}]}",
+   "warm": {
+    "n": 30,
+    "min": 1130.5999999996275,
+    "median": 1432.1000000005588,
+    "p95": 1964.8999999994412,
+    "max": 2021
+   },
+   "warmCompile": {
+    "n": 30,
+    "min": 271.90000000037253,
+    "median": 472.3999999994412,
+    "p95": 751.2000000001863,
+    "max": 791.0999999996275
+   },
+   "warmRun": {
+    "n": 30,
+    "min": 664.7000000001863,
+    "median": 900.8999999994412,
+    "p95": 1329.7000000001863,
+    "max": 1477.1000000005588
+   },
+   "exampleEdit": {
+    "n": 30,
+    "min": 298.30000000074506,
+    "median": 598.0999999996275,
+    "p95": 767.6999999992549,
+    "max": 798.8999999994412
+   },
+   "input1k": {
+    "bytes": 1025,
+    "wallMs": {
+     "n": 3,
+     "min": 382.29999999981374,
+     "median": 530.2999999998137,
+     "p95": 548.9000000003725,
+     "max": 548.9000000003725
+    },
+    "lastTimings": {
+     "write": 0.09999999962747097,
+     "compile": 0,
+     "run": 530,
+     "total": 530.0999999996275
+    },
+    "parsedOk": true,
+    "status": "{\"version\":0,\"phase\":\"run\",\"examples\":[{\"status\":\"ok\",\"value\":\"JArray [JNumber 391.0,JNumber 65.0,JBool False,JArray [JN"
+   },
+   "input100k": {
+    "bytes": 102499,
+    "wallMs": {
+     "n": 3,
+     "min": 2255.100000000559,
+     "median": 2461.899999999441,
+     "p95": 2525,
+     "max": 2525
+    },
+    "lastTimings": {
+     "write": 1.599999999627471,
+     "compile": 0.09999999962747097,
+     "run": 2522.5,
+     "total": 2524.199999999255
+    },
+    "parsedOk": true,
+    "status": "{\"version\":0,\"phase\":\"run\",\"examples\":[{\"status\":\"ok\",\"value\":\"JArray [JNumber 253.3,JBool True,JNumber 24.49,JBool Fals"
+   }
+  },
+  {
+   "grammar": "expr",
+   "heap": "32M",
+   "bootMs": 699.0999999996275,
+   "coldToFirstMs": 2140.5999999996275,
+   "first": {
+    "wallMs": 1441.4000000003725,
+    "timings": {
+     "write": 1.400000000372529,
+     "compile": 470.70000000018626,
+     "run": 968.3999999994412,
+     "total": 1440.5
+    },
+    "phase": "run"
+   },
+   "firstJson": "{\"version\":0,\"phase\":\"run\",\"examples\":[{\"status\":\"ok\",\"value\":\"[Eval (Binary \\\"+\\\" (Num 1) (Binary \\\"*\\\" (Num 2) (Num 3)))]\"},{\"status\":\"ok\",\"value\":\"[Bind \\\"sq\\\" [\\\"x\\\"] (Binary \\\"*\\\" (Var \\\"x\\\") (Var \\\"x\\\")),Eval (Binary \\\"+\\\" (App (Var \\\"sq\\\") [Num 4]) (App (Var \\\"sq\\\") [Binary \\\"-\\\" (Num 2) (Num 5)]))]\"},{\"status\":\"ok\",\"value\":\"[Eval (Let \\\"y\\\" (Num 10) (If (Binary \\\">\\\" (Var \\\"y\\\") (Num 3)) (Str \\\"big\\\") (Str \\\"small\\\")))]\"},{\"status\":\"fail\",\"error\":\"(line 1, column 20):\\nunexpected \\\",\\\"\\nexpecting digit, fraction, exponent, \\\"[\\\", atom, operator or \\\"]\\\"\"},{\"status\":\"fail\",\"error\":\"(line 1, column 5):\\nunexpected \\\"*\\\"\\nexpecting atom\"}]}",
+   "warm": {
+    "n": 30,
+    "min": 1101.5999999996275,
+    "median": 1241.5999999996275,
+    "p95": 1542.5999999996275,
+    "max": 1594.4000000003725
+   },
+   "warmCompile": {
+    "n": 30,
+    "min": 319.40000000037253,
+    "median": 426.5,
+    "p95": 621,
+    "max": 680.5
+   },
+   "warmRun": {
+    "n": 30,
+    "min": 675.8000000007451,
+    "median": 809.8000000007451,
+    "p95": 1015.2999999998137,
+    "max": 1117.7999999998137
+   },
+   "exampleEdit": {
+    "n": 30,
+    "min": 396.20000000018626,
+    "median": 472.79999999981374,
+    "p95": 686.2000000001863,
+    "max": 802.7999999998137
+   },
+   "input1k": {
+    "bytes": 1039,
+    "wallMs": {
+     "n": 3,
+     "min": 552.3999999994412,
+     "median": 632.0999999996275,
+     "p95": 700.1000000005588,
+     "max": 700.1000000005588
+    },
+    "lastTimings": {
+     "write": 0.19999999925494194,
+     "compile": 0,
+     "run": 631.5,
+     "total": 631.6999999992549
+    },
+    "parsedOk": true,
+    "status": "{\"version\":0,\"phase\":\"run\",\"examples\":[{\"status\":\"ok\",\"value\":\"[Eval (App (Var \\\"map\\\") [Lam [\\\"q\\\"] (Binary \\\"*\\\" (Var "
+   },
+   "input100k": {
+    "bytes": 102419,
+    "wallMs": {
+     "n": 3,
+     "min": 14855.200000000186,
+     "median": 15293.600000000559,
+     "p95": 16032.699999999255,
+     "max": 16032.699999999255
+    },
+    "lastTimings": {
+     "write": 0.900000000372529,
+     "compile": 0,
+     "run": 15292.099999999627,
+     "total": 15293
+    },
+    "parsedOk": true,
+    "status": "{\"version\":0,\"phase\":\"run\",\"examples\":[{\"status\":\"ok\",\"value\":\"[Bind \\\"f61\\\" [\\\"a\\\",\\\"b\\\"] (If (Binary \\\">\\\" (Var \\\"a\\\")"
+   }
+  }
+ ],
+ "throttledColdStart": {
+  "network": "50 Mbit/s down, 20 ms latency, no cache, uncompressed files",
+  "bootMs": 1315.2999999998137,
+  "coldToFirstMs": 2801.2000000001863
+ }
+}

@@ -1,0 +1,12 @@
+
+
+
+
+
+== ints (generators: test/gen/ints)
+*** Failed! Assertion failed (after 1 test and 30 shrinks):
+Case (Comment "") ["2287659334,829139777"]
+phase: run
+browser build: {"version":0,"phase":"run","examples":[{"status":"ok","value":"[-2007307962,829139777]"}]}
+GHC:           {"version":0,"phase":"run","examples":[{"status":"ok","value":"[2287659334,829139777]"}]}
+Replay with: replay = Just (SMGen 6142835819870750295 12270453333430356605, 0)

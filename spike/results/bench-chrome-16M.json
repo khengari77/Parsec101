@@ -1,0 +1,222 @@
+{
+ "browser": "Chrome for Testing 153.0.8010.12",
+ "heap": "16M",
+ "startedAt": "2026-12-19T09:13:03.422Z",
+ "grammars": [
+  {
+   "grammar": "date",
+   "heap": "16M",
+   "bootMs": 666.3000000002794,
+   "coldToFirstMs": 1712.7000000001863,
+   "first": {
+    "wallMs": 1046.3999999999069,
+    "timings": {
+     "write": 1,
+     "compile": 322.10000000009313,
+     "run": 722.7999999998137,
+     "total": 1045.8999999999069
+    },
+    "phase": "run"
+   },
+   "firstJson": "{\"version\":0,\"phase\":\"run\",\"examples\":[{\"status\":\"ok\",\"value\":\"[Date 2026 12 19]\"},{\"status\":\"ok\",\"value\":\"[Date 2026 12 19,Date 2027 1 1]\"},{\"status\":\"fail\",\"error\":\"(line 1, column 7):\\nunexpected \\\"-\\\"\\nexpecting digit\"},{\"status\":\"ok\",\"value\":\"[Date 2000 2 29,Date 2001 3 31]\"},{\"status\":\"fail\",\"error\":\"(line 1, column 5):\\nunexpected \\\"/\\\"\\nexpecting \\\"-\\\"\"}]}",
+   "warm": {
+    "n": 20,
+    "min": 995.7999999998137,
+    "median": 1178.7000000001863,
+    "p95": 1452.5,
+    "max": 1480.4000000003725
+   },
+   "warmCompile": {
+    "n": 20,
+    "min": 284.90000000037253,
+    "median": 369.79999999981374,
+    "p95": 437.39999999990687,
+    "max": 553.7000000001863
+   },
+   "warmRun": {
+    "n": 20,
+    "min": 601,
+    "median": 838.1000000000931,
+    "p95": 1033.5,
+    "max": 1046.6999999997206
+   },
+   "input1k": {
+    "wallMs": {
+     "n": 3,
+     "min": 1094.1999999997206,
+     "median": 1125,
+     "p95": 1435.2000000001863,
+     "max": 1435.2000000001863
+    },
+    "lastTimings": {
+     "write": 0.10000000009313226,
+     "compile": 19,
+     "run": 1105.1999999997206,
+     "total": 1124.2999999998137
+    },
+    "status": "{\"version\":0,\"phase\":\"run\",\"examples\":[{\"status\":\"ok\",\"value\":\"[Date 2022 7 14,Date 1916 1 10,Date 2038 3 16,Date 1960 5"
+   },
+   "input100k": {
+    "wallMs": {
+     "n": 3,
+     "min": 3087.600000000093,
+     "median": 3153.100000000093,
+     "p95": 3165.399999999907,
+     "max": 3165.399999999907
+    },
+    "lastTimings": {
+     "write": 1.8000000002793968,
+     "compile": 22.399999999906868,
+     "run": 3128.1999999997206,
+     "total": 3152.399999999907
+    },
+    "status": "{\"version\":0,\"phase\":\"run\",\"examples\":[{\"status\":\"ok\",\"value\":\"[Date 1961 8 4,Date 1954 4 13,Date 2096 1 14,Date 2082 9 "
+   }
+  },
+  {
+   "grammar": "json",
+   "heap": "16M",
+   "bootMs": 674.7999999998137,
+   "coldToFirstMs": 2023.5,
+   "first": {
+    "wallMs": 1348.6000000000931,
+    "timings": {
+     "write": 1.1000000000931323,
+     "compile": 410.29999999981374,
+     "run": 936.3000000002794,
+     "total": 1347.7000000001863
+    },
+    "phase": "run"
+   },
+   "firstJson": "{\"version\":0,\"phase\":\"run\",\"examples\":[{\"status\":\"ok\",\"value\":\"JObject [(\\\"a\\\",JNumber 1.0),(\\\"b\\\",JArray [JBool True,JBool False,JNull])]\"},{\"status\":\"ok\",\"value\":\"JArray [JNumber 1.0,JNumber 2.5,JNumber (-300.0),JString \\\"x\\\\ny\\\"]\"},{\"status\":\"ok\",\"value\":\"JObject [(\\\"name\\\",JString \\\"Parsec101\\\"),(\\\"tags\\\",JArray [JString \\\"haskell\\\",JString \\\"parsec\\\"]),(\\\"stars\\\",JNumber 0.0)]\"},{\"status\":\"fail\",\"error\":\"(line 1, column 13):\\nunexpected \\\"]\\\"\\nexpecting white space or value\"},{\"status\":\"ok\",\"value\":\"JString \\\"A\\\\1576\\\"\"}]}",
+   "warm": {
+    "n": 20,
+    "min": 1275,
+    "median": 1684.7999999998137,
+    "p95": 1865.7000000001863,
+    "max": 1889.3000000002794
+   },
+   "warmCompile": {
+    "n": 20,
+    "min": 360.39999999990687,
+    "median": 508.20000000018626,
+    "p95": 683.2000000001863,
+    "max": 806.7999999998137
+   },
+   "warmRun": {
+    "n": 20,
+    "min": 877.2999999998137,
+    "median": 1102.7000000001863,
+    "p95": 1363.2000000001863,
+    "max": 1366.8999999999069
+   },
+   "input1k": {
+    "wallMs": {
+     "n": 3,
+     "min": 1322.5999999996275,
+     "median": 1448,
+     "p95": 2089.8000000002794,
+     "max": 2089.8000000002794
+    },
+    "lastTimings": {
+     "write": 0.10000000009313226,
+     "compile": 24.100000000093132,
+     "run": 1423.1999999997206,
+     "total": 1447.3999999999069
+    },
+    "status": "{\"version\":0,\"phase\":\"run\",\"examples\":[{\"status\":\"ok\",\"value\":\"JArray [JNumber 391.0,JNumber 65.0,JBool False,JArray [JN"
+   },
+   "input100k": {
+    "wallMs": {
+     "n": 3,
+     "min": 3762.7999999998137,
+     "median": 4132.299999999814,
+     "p95": 4157.800000000279,
+     "max": 4157.800000000279
+    },
+    "lastTimings": {
+     "write": 0.8999999999068677,
+     "compile": 24.799999999813735,
+     "run": 4131.5,
+     "total": 4157.199999999721
+    },
+    "status": "{\"version\":0,\"phase\":\"run\",\"examples\":[{\"status\":\"ok\",\"value\":\"JArray [JNumber 253.3,JBool True,JNumber 24.49,JBool Fals"
+   }
+  },
+  {
+   "grammar": "expr",
+   "heap": "16M",
+   "bootMs": 657.6000000000931,
+   "coldToFirstMs": 2171.899999999907,
+   "first": {
+    "wallMs": 1514.1999999997206,
+    "timings": {
+     "write": 1.6999999997206032,
+     "compile": 599.7000000001863,
+     "run": 911.8999999999069,
+     "total": 1513.2999999998137
+    },
+    "phase": "run"
+   },
+   "firstJson": "{\"version\":0,\"phase\":\"run\",\"examples\":[{\"status\":\"ok\",\"value\":\"[Eval (Binary \\\"+\\\" (Num 1) (Binary \\\"*\\\" (Num 2) (Num 3)))]\"},{\"status\":\"ok\",\"value\":\"[Bind \\\"sq\\\" [\\\"x\\\"] (Binary \\\"*\\\" (Var \\\"x\\\") (Var \\\"x\\\")),Eval (Binary \\\"+\\\" (App (Var \\\"sq\\\") [Num 4]) (App (Var \\\"sq\\\") [Binary \\\"-\\\" (Num 2) (Num 5)]))]\"},{\"status\":\"ok\",\"value\":\"[Eval (Let \\\"y\\\" (Num 10) (If (Binary \\\">\\\" (Var \\\"y\\\") (Num 3)) (Str \\\"big\\\") (Str \\\"small\\\")))]\"},{\"status\":\"fail\",\"error\":\"(line 1, column 20):\\nunexpected \\\",\\\"\\nexpecting digit, fraction, exponent, \\\"[\\\", atom, operator or \\\"]\\\"\"},{\"status\":\"fail\",\"error\":\"(line 1, column 5):\\nunexpected \\\"*\\\"\\nexpecting atom\"}]}",
+   "warm": {
+    "n": 20,
+    "min": 1314.2000000001863,
+    "median": 1441.2000000001863,
+    "p95": 1669.7999999998137,
+    "max": 1821.5
+   },
+   "warmCompile": {
+    "n": 20,
+    "min": 409.29999999981374,
+    "median": 500.40000000037253,
+    "p95": 556.1999999997206,
+    "max": 778.5
+   },
+   "warmRun": {
+    "n": 20,
+    "min": 833.7000000001863,
+    "median": 951.4000000003725,
+    "p95": 1094.2999999998137,
+    "max": 1112.9000000003725
+   },
+   "input1k": {
+    "wallMs": {
+     "n": 3,
+     "min": 1002.3999999999069,
+     "median": 1025.7999999998137,
+     "p95": 1603.5,
+     "max": 1603.5
+    },
+    "lastTimings": {
+     "write": 0.2999999998137355,
+     "compile": 122.5,
+     "run": 902.7000000001863,
+     "total": 1025.5
+    },
+    "status": "{\"version\":0,\"phase\":\"run\",\"examples\":[{\"status\":\"fail\",\"error\":\"(line 1, column 23):\\nunexpected \\\",\\\"\\nexpecting digit"
+   },
+   "input100k": {
+    "wallMs": {
+     "n": 3,
+     "min": 1047.3000000002794,
+     "median": 1057.1999999997206,
+     "p95": 1144.1000000000931,
+     "max": 1144.1000000000931
+    },
+    "lastTimings": {
+     "write": 1.2000000001862645,
+     "compile": 20.299999999813735,
+     "run": 1122.1000000000931,
+     "total": 1143.6000000000931
+    },
+    "status": "{\"version\":0,\"phase\":\"run\",\"examples\":[{\"status\":\"fail\",\"error\":\"(line 6, column 25):\\nunexpected \\\",\\\"\\nexpecting lette"
+   }
+  }
+ ],
+ "throttledColdStart": {
+  "network": "50 Mbit/s down, 20 ms latency, no cache, uncompressed files",
+  "bootMs": 1196.5,
+  "coldToFirstMs": 2377.8000000002794
+ }
+}

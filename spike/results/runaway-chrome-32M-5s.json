@@ -1,0 +1,46 @@
+{
+ "browser": "Chrome for Testing 153.0.8010.12",
+ "heap": "32M",
+ "timeoutMs": 5000,
+ "results": [
+  {
+   "name": "LeftRecursion",
+   "phase": "timeout",
+   "wallMs": 5000.399999999441,
+   "swapMs": 0.2999999998137355,
+   "nextRunPhase": "run",
+   "nextRunMs": 913.7000000001863
+  },
+  {
+   "name": "ManyEmpty",
+   "phase": "run",
+   "wallMs": 1459.0999999996275,
+   "swapMs": null,
+   "nextRunPhase": "run",
+   "nextRunMs": 866.3000000007451
+  },
+  {
+   "name": "Spin",
+   "phase": "timeout",
+   "wallMs": 5000.299999999814,
+   "swapMs": 0.2999999998137355,
+   "nextRunPhase": "run",
+   "nextRunMs": 866.6000000005588
+  },
+  {
+   "name": "Hog",
+   "phase": "timeout",
+   "wallMs": 5000.4000000003725,
+   "swapMs": 0.20000000018626451,
+   "nextRunPhase": "run",
+   "nextRunMs": 970.6999999992549
+  },
+  {
+   "name": "spare ready after last replace",
+   "waitMs": 0,
+   "spareBootMs": 620
+  }
+ ],
+ "tabResponsive": true,
+ "mainThreadJsHeap": 1265537
+}

@@ -1,0 +1,27 @@
+== expr (generators: test/gen/expr)
+*** Failed! Assertion failed (after 15 tests and 12 shrinks):
+Case (Comment "kqbk belnqn") ["def u1h f9bcwq2 d = (let kfma = 6006.319716e274 6572.255e221 298.404350e-138 0x23EF in \"hv\128512\") 0x1BeBe1DEcbBdeF (if \"ta\\^Alppdf\\65\\t\" then 3868.506e+219 else 419877044549075626292096998712\t<= (uwz2tg2));\t0x2cf-- note\n &&\t-- note\n[]-- note\n+0o211076^\\a38dc2 abdn -> 16454*{- a {- nested -} block -}{- a {- nested -} block -}\"nqtj\1576\\&jha\\&\128512ahm\"\t*0x6D8F31ECaBBCF7\t++true\t"]
+phase: run
+browser build: {"version":0,"phase":"run","examples":[{"status":"ok","value":"[Bind \"u1h\" [\"f9bcwq2\",\"d\"] (App (Let \"kfma\" (App (Dbl 6.006319716e277) [Dbl 6.572255e224,Dbl 2.9840434999999997e-136,Num 9199]) (Str \"hv\\128512\")) [Num 7859179709251055,If (Str \"ta\\SOHlppdfA\\t\") (Dbl..."}]}
+GHC:           {"version":0,"phase":"run","examples":[{"status":"ok","value":"[Bind \"u1h\" [\"f9bcwq2\",\"d\"] (App (Let \"kfma\" (App (Dbl 6.006319716e277) [Dbl 6.572255e224,Dbl 2.9840435e-136,Num 9199]) (Str \"hv\\128512\")) [Num 7859179709251055,If (Str \"ta\\SOHlppdfA\\t\") (Dbl 3.868506..."}]}
+== json (generators: test/gen/json-exact)
+mhs-embed.js:1
+var Module=typeof Module!=="undefined"?Module:{};var ENVIRONMENT_IS_WEB=!!globalThis.window;var ENVIRONMENT_IS_WORKER=!!globalThis.WorkerGlobalScope;var ENVIRONMENT_IS_NODE=globalThis.process?.version ...[minified source line cut]
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            
+
+RuntimeError: Aborted(RuntimeError: unreachable). Build with -sASSERTIONS for more info.
+    at abort (mhs-embed.js:1:3432)
+    at runAndAbortIfError (mhs-embed.js:1:87605)
+    at Object.maybeStopUnwind (mhs-embed.js:1:88932)
+    at wrapper (mhs-embed.js:1:88011)
+    at callUserCallback (mhs-embed.js:1:87484)
+    at Object.doRewind (mhs-embed.js:1:89743)
+    at mhs-embed.js:1:90316
+    at mhs-embed.js:1:91347
+
+Node.js v22.24.0
+*** Failed! Assertion failed (after 192 tests):
+Case (Comment "eicfdyyiragto kgbgslfozylhexbiobixoeggfkbodcidfrusvbdmgwddwmrljbtnbryiscgvrfzdjkdwptclwkf") [" 0740e4s+u-6{3.n29lr]+0\128512rE\1576\&7\"le\1576+\n+s\":.6-  {\\E{0eu}6677\128512\n71-rfs0s[","979r46\128512-]9a6r-s2a, 6}3u }ee\\-9\128512e,-\128512r\n\"\1576\&2,r\128512\&6.0:nt8e2-","\r true\r"]
+phase: crash
+browser build: fd:6: hGetLine: end of file
+GHC:           {"version":0,"phase":"run","examples":[{"status":"fail","error":"(line 1, column 8):\nunexpected 's'\nexpecting digit, white space or end of input"},{"status":"fail","error":"(line 1, column 4):\nunexpected 'r'\nexpecting digit, \".\", white space or end of input"},{"status":"ok","value":"JBool True"}]}

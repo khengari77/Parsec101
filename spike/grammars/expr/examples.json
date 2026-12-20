@@ -1,0 +1,1 @@
+["1 + 2 * 3", "def sq x = x * x; sq 4 + sq (2 - 5)", "let y = 10 in if y > 3 then \"big\" else \"small\"", "(\\a b -> a ++ b) [1,2] [3]; xs[0] ^ 2 ^ 3", "1 + * 2"]

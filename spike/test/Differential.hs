@@ -1,0 +1,180 @@
+-- QuickCheck differential tests for the Phase 0 runtime.
+--
+-- For random batches of inputs (valid ones from Gen.genValid, and mutations
+-- of them), the browser build of MicroHs (driven through web/oracle.cjs, the
+-- same wasm and session code the Web Worker uses) must print exactly the JSON
+-- that the same Harness and grammar print when compiled with GHC.
+--
+-- Each case also edits the user module (a random trailing comment, so the
+-- runtime recompiles it), keeps it unchanged (so the runtime skips the
+-- re-import, the path test-string edits take), or breaks it first, to check
+-- that the runtime reports a compile error and then recovers. Values are
+-- compared whole: the oracle turns off the harness's 200-character cut.
+--
+-- Built once per grammar: ghc -i<grammar> -ihs -itest/gen/<grammar> test/Differential.hs
+-- Usage: differential BUILD_DIR GRAMMAR_DIR CASES
+module Main (main) where
+
+import Control.Exception (IOException, try)
+import Control.Monad (unless)
+import Data.IORef
+import Data.Maybe (fromMaybe, isJust)
+import System.Environment (getArgs, lookupEnv)
+import System.Exit
+import System.IO
+import System.Process
+import Test.QuickCheck
+import Test.QuickCheck.Monadic
+import Test.QuickCheck.Random (mkQCGen)
+import Text.Read (readMaybe)
+
+import Gen (genValid, alphabet)
+import Harness (renderWith, jstr)
+import Text.Parsec (parse)
+import UserParser (parser)
+
+data Edit = Comment String | Same | Break String
+  deriving Show
+
+data Case = Case Edit [String]
+  deriving Show
+
+-- A mutation of a valid input: insert, delete or replace characters, or cut it.
+mutate :: String -> Gen String
+mutate s = do
+  k <- choose (1, 3)
+  go k s
+  where
+    go 0 t = return t
+    go k t = do
+      t' <- oneof
+        [ do i <- choose (0, length t); c <- elements alphabet; return (take i t ++ [c] ++ drop i t)
+        , if null t then return t else do i <- choose (0, length t - 1); return (take i t ++ drop (i + 1) t)
+        , if null t then return t else do i <- choose (0, length t - 1); c <- elements alphabet; return (take i t ++ [c] ++ drop (i + 1) t)
+        , do i <- choose (0, length t); return (take i t) ]
+      go (k - 1 :: Int) t'
+
+genInput :: Gen String
+genInput = frequency [(3, genValid), (3, genValid >>= mutate), (1, listOf (elements alphabet))]
+
+genEdit :: Gen Edit
+genEdit = frequency
+  [ (7, Comment <$> listOf (elements (['a' .. 'z'] ++ " \x0628")))
+  , (2, return Same)
+  , (1, Break <$> elements ["\nbroken = (\n", "\nimport Nowhere.At.All\n", "\nx :: Int\nx = \"not an int\"\n"]) ]
+
+instance Arbitrary Case where
+  arbitrary = Case <$> genEdit <*> (choose (1, 5) >>= \n -> vectorOf n genInput)
+  shrink (Case e xs) =
+    [ Case e' xs | e' <- shrinkEdit e ] ++
+    [ Case e ys | ys <- shrinkList shrinkInput xs, not (null ys) ]
+    where
+      shrinkEdit (Break _) = [Comment ""]
+      shrinkEdit (Comment c) | not (null c) = [Comment ""]
+      shrinkEdit _ = []
+      shrinkInput s = [ take i s ++ drop (i + 1) s | i <- [0 .. length s - 1] ] ++ [take (length s `div` 2) s | length s > 1]
+
+-- The oracle process. If the browser build crashes (the Node process dies),
+-- the case fails with phase "crash" and the next request starts a new oracle,
+-- so shrinking keeps working.
+data Oracle = Oracle String String (IORef (Maybe (Handle, Handle, ProcessHandle)))
+
+newOracle :: String -> String -> IO Oracle
+newOracle build gdir = Oracle build gdir <$> newIORef Nothing
+
+start :: Oracle -> IO (Handle, Handle, ProcessHandle)
+start (Oracle build gdir ref) = do
+  cur <- readIORef ref
+  case cur of
+    Just hs -> return hs
+    Nothing -> do
+      (Just hin, Just hout, _, ph) <- createProcess
+        (proc "node" ["web/oracle.cjs", build, gdir]) { std_in = CreatePipe, std_out = CreatePipe }
+      mapM_ (`hSetEncoding` utf8) [hin, hout]
+      hSetBuffering hin LineBuffering
+      ready <- hGetLine hout
+      unless (ready == "ready") $ die ("oracle: " ++ ready)
+      writeIORef ref (Just (hin, hout, ph))
+      return (hin, hout, ph)
+
+stopOracle :: Oracle -> IO ()
+stopOracle (Oracle _ _ ref) = do
+  cur <- readIORef ref
+  case cur of
+    Just (hin, _, ph) -> do
+      _ <- try (hClose hin) :: IO (Either IOException ())
+      _ <- waitForProcess ph
+      writeIORef ref Nothing
+    Nothing -> return ()
+
+ask :: Oracle -> String -> [String] -> IO (String, String)
+ask oracle suffix inputs = do
+  (hin, hout, _) <- start oracle
+  r <- try (do
+    hPutStrLn hin ("{\"suffix\":" ++ jstr suffix ++ ",\"inputs\":[" ++ commaSep (map jstr inputs) ++ "]}")
+    hFlush hin
+    phase <- hGetLine hout
+    json <- hGetLine hout
+    return (phase, json))
+  case r of
+    Right x -> return x
+    Left e -> do
+      stopOracle oracle
+      return ("crash", show (e :: IOException))
+  where commaSep [] = ""
+        commaSep xs = foldr1 (\a b -> a ++ "," ++ b) xs
+
+-- The suffix of the last module that compiled, for the Same edit.
+prop_sameAsGhc :: Oracle -> IORef Int -> IORef (Maybe String) -> Case -> Property
+prop_sameAsGhc oracle counter lastGood (Case edit inputs) = monadicIO $ do
+  n <- run (atomicModifyIORef' counter (\k -> (k + 1, k)))
+  -- A broken module must give a compile error, and the next request must recover.
+  case edit of
+    Break b -> do
+      (phase, _) <- run (ask oracle b inputs)
+      monitor (counterexample ("broken module gave phase " ++ phase))
+      assert (phase == "compile")
+    _ -> return ()
+  prev <- run (readIORef lastGood)
+  let suffix = case edit of
+        Comment c -> "\n-- edit " ++ show n ++ " " ++ c ++ "\n"
+        Same -> fromMaybe "\n-- same\n" prev
+        Break _ -> "\n-- recovered " ++ show n ++ "\n"
+  (phase, json) <- run (ask oracle suffix inputs)
+  run (writeIORef lastGood (if phase == "run" then Just suffix else Nothing))
+  let expected = renderWith Nothing inputs
+      oks = [ either (const False) (const True) (parse parser "" i) | i <- inputs ]
+  monitor (counterexample ("phase: " ++ phase ++ "\nbrowser build: " ++ json ++ "\nGHC:           " ++ expected))
+  monitor (classify (any (elem '\x0628') inputs || any (elem '\x1F600') inputs) "non-ASCII input")
+  monitor (classify (case edit of Break _ -> True; _ -> False) "broken module first")
+  -- A Same edit with no module that compiled before sends a new suffix, so
+  -- it recompiles: count it only when the module really is unchanged.
+  monitor (classify (case edit of Same -> isJust prev; _ -> False) "module unchanged (no re-import)")
+  monitor (tabulate "inputs" [ if ok then "parse ok" else "parse fails" | ok <- oks ])
+  -- checkCoverage in main fails the run if this drops below 20%, so a
+  -- generator that drifted to only failures can't pass.
+  monitor (cover 20 (or oks) "some input parses")
+  assert (phase == "run" && json == expected)
+
+main :: IO ()
+main = do
+  [build, gdir, cases] <- getArgs
+  hSetEncoding stdout utf8
+  oracle <- newOracle build gdir
+  counter <- newIORef 0
+  lastGood <- newIORef Nothing
+  -- CI sets P101_QC_SEED (a fixed seed, so a re-run gives the same result)
+  -- and P101_QC_SCALE (a multiplier on CASES for the weekly run). Without a
+  -- seed one is drawn at random, and it is printed either way, so any
+  -- failure can be replayed with P101_QC_SEED=<seed>.
+  given <- (>>= readMaybe) <$> lookupEnv "P101_QC_SEED"
+  qcSeed <- maybe (generate (choose (0, maxBound :: Int))) return given
+  qcScale <- maybe 1 (max 1) . (>>= readMaybe) <$> lookupEnv "P101_QC_SCALE"
+  putStrLn ("P101_QC_SEED=" ++ show qcSeed)
+  r <- quickCheckWithResult stdArgs { maxSuccess = read cases * qcScale, maxShrinks = 50
+                                    , replay = Just (mkQCGen qcSeed, 0) }
+         (checkCoverage (prop_sameAsGhc oracle counter lastGood))
+  stopOracle oracle
+  unless (isSuccess r) $ do
+    putStrLn ("Replay with: P101_QC_SEED=" ++ show qcSeed ++ " (and the same CASES and P101_QC_SCALE)")
+    exitFailure

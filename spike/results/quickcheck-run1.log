@@ -1,0 +1,30 @@
+== date
++++ OK, passed 200 tests:
+36.0% non-ASCII input
+12.0% broken module first
+== json
+*** Failed! Assertion failed (after 14 tests and 8 shrinks):
+Case (Break "\nx :: Int\nx = \"not an int\"\n") ["6.111447E-22"]
+broken module gave phase compile
+phase: run
+browser build: {"version":0,"phase":"run","examples":[{"status":"ok","value":"JNumber 6.111447000000001e-22"}]}
+GHC:           {"version":0,"phase":"run","examples":[{"status":"ok","value":"JNumber 6.111447e-22"}]}
+== expr
+mhs-embed.js:1
+var Module=typeof Module!=="undefined"?Module:{};var ENVIRONMENT_IS_WEB=!!globalThis.window;var ENVIRONMENT_IS_WORKER=!!globalThis.WorkerGlobalScope;var ENVIRONMENT_IS_NODE=globalThis.process?.version ...[minified source line cut]
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            
+
+RuntimeError: Aborted(RuntimeError: unreachable). Build with -sASSERTIONS for more info.
+    at abort (mhs-embed.js:1:3432)
+    at runAndAbortIfError (mhs-embed.js:1:87605)
+    at Object.maybeStopUnwind (mhs-embed.js:1:88932)
+    at wrapper (mhs-embed.js:1:88011)
+    at callUserCallback (mhs-embed.js:1:87484)
+    at Object.doRewind (mhs-embed.js:1:89743)
+    at mhs-embed.js:1:90316
+    at mhs-embed.js:1:91347
+
+Node.js v22.24.0
+*** Failed! Exception: 'fd:5: commitBuffer: resource vanished (Broken pipe)' (after 31 tests and 7 shrinks):
+Case (Comment "vfde\1576\1576fsgbdnqrtl lqydm a") [""]
+differential: fd:5: hClose: resource vanished (Broken pipe)

@@ -1,0 +1,4 @@
+# Build outputs of the Phase 0 spike scripts
+dist-mcabal/
+*.o
+*.hi

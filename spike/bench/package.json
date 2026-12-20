@@ -1,0 +1,8 @@
+{
+  "name": "parsec101-phase0-bench",
+  "private": true,
+  "description": "Playwright driver for the Phase 0 benchmark (bench.cjs, runaway.cjs). Chrome for Testing is pinned in ../toolchain.env.",
+  "dependencies": {
+    "playwright": "1.63.0"
+  }
+}

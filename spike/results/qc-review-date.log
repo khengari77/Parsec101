@@ -1,0 +1,15 @@
+
+
+
+
+
+== date (generators: test/gen/date)
++++ OK, passed 200 tests:
+75.5% some input parses
+30.0% non-ASCII input
+18.0% module unchanged (no re-import)
+11.0% broken module first
+
+inputs (547 in total):
+50.6% parse fails
+49.4% parse ok

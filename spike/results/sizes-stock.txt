@@ -1,0 +1,2 @@
+stock mhs-embed.wasm raw=1892846 gzip=1461566 brotli=1422836
+stock mhs-embed.js raw=117487 gzip=31404 brotli=27923

@@ -1,0 +1,23 @@
+{
+ "browser": "Chrome for Testing 153.0.8010.12",
+ "heap": "32M",
+ "timeoutMs": 60000,
+ "results": [
+  {
+   "name": "Hog",
+   "phase": "crash",
+   "reason": "ERR: Out of memory",
+   "wallMs": 10758.799999999814,
+   "swapMs": 0.30000000074505806,
+   "nextRunPhase": "run",
+   "nextRunMs": 894.1999999992549
+  },
+  {
+   "name": "spare ready after last replace",
+   "waitMs": 0,
+   "spareBootMs": 626.7999999998137
+  }
+ ],
+ "tabResponsive": true,
+ "mainThreadJsHeap": 1233337
+}
