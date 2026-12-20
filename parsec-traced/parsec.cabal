@@ -62,11 +62,15 @@ library
     Text.Parsec.Language
     Text.Parsec.Perm
     Text.Parsec.Pos
+    Text.Parsec.Pos.Internal
     Text.Parsec.Prim
+    Text.Parsec.Prim.Internal
     Text.Parsec.String
     Text.Parsec.Text
     Text.Parsec.Text.Lazy
     Text.Parsec.Token
+    Text.Parsec.Trace
+    Text.Parsec.Trace.Internal
     Text.ParserCombinators.Parsec
     Text.ParserCombinators.Parsec.Char
     Text.ParserCombinators.Parsec.Combinator
@@ -190,3 +194,18 @@ test-suite parsec-traced-quadratic
       base
     , deepseq
     , parsec-traced
+
+-- Parsec101: the trace (Text.Parsec.Trace): unit cases and QuickCheck
+-- properties. QuickCheck runs through HUnit, so no tasty-quickcheck.
+test-suite parsec-traced-trace
+  default-language: Haskell2010
+  type:             exitcode-stdio-1.0
+  main-is:          Trace.hs
+  hs-source-dirs:   test-traced
+  ghc-options:      -Wall
+  build-depends:
+      base
+    , parsec-traced
+    , QuickCheck
+    , tasty
+    , tasty-hunit

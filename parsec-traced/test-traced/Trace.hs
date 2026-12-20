@@ -1,0 +1,385 @@
+-- Parsec101: tests of the trace (Text.Parsec.Trace).
+--
+-- Unit cases, one or more per event kind, and QuickCheck properties over
+-- random parsers built from parsec's combinators:
+--
+--   * tracing changes no result: the traced run returns what 'runParser'
+--     returns, whatever the options;
+--   * the offset is the number of code points consumed;
+--   * spans nest, siblings are in input order, and each span lies inside
+--     the consumed input and has its 'Ok' event;
+--   * label events bracket properly, with depth the nesting level;
+--   * the cap keeps the first events and marks the result truncated.
+--
+-- P101_QC_SCALE multiplies the number of QuickCheck cases (default 1).
+module Main (main) where
+
+import Control.Monad (unless)
+import System.Environment (lookupEnv)
+import Test.QuickCheck
+import Test.Tasty (TestTree, defaultMain, testGroup)
+import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
+import Text.Parsec
+import Text.Parsec.Pos (newPos)
+import Text.Parsec.String (Parser)
+import Text.Parsec.Trace
+
+main :: IO ()
+main = do
+  qcScale <- maybe 1 read <$> lookupEnv "P101_QC_SCALE"
+  defaultMain $ testGroup "parsec-traced trace"
+    [ testGroup "unit" units
+    , testGroup "properties" (properties (500 * qcScale))
+    ]
+
+------------------------------------------------------------------------------
+-- Unit cases
+
+tr :: Parser a -> String -> (Either ParseError a, TraceResult)
+tr p = runParserTraced defaultTraceOptions p () ""
+
+trTokens :: Parser a -> String -> (Either ParseError a, TraceResult)
+trTokens p = runParserTraced defaultTraceOptions { traceTokens = True } p () ""
+
+-- (kind, label, at, end, depth) of the non-token events
+evs :: TraceResult -> [(EventKind, String, Int, Int, Int)]
+evs r = [ (evKind e, evLabel e, evAt e, evEnd e, evDepth e)
+        | e <- traceEvents r, not (evToken e) ]
+
+-- | 'char' without its label, so that only the test's labels show.
+sym :: Char -> Parser Char
+sym c = satisfy (== c)
+
+failed :: Either ParseError a -> Assertion
+failed = assertBool "the parse should fail" . either (const True) (const False)
+
+spans :: TraceResult -> [(String, Int, Int, Int)]
+spans r = [ (spanName s, spanStart s, spanEnd s, spanDepth s) | s <- traceSpans r ]
+
+units :: [TestTree]
+units =
+  [ testCase "labels: enter, ok, fail-empty, and spans with depth" $ do
+      let (res, r) = tr (many1 digit <?> "num") "12x"
+      res @?= Right "12"
+      evs r @?=
+        [ (EvEnter, "num", 0, 0, 0)
+        , (EvEnter, "digit", 0, 0, 1), (EvOk, "digit", 0, 1, 1)
+        , (EvEnter, "digit", 1, 1, 1), (EvOk, "digit", 1, 2, 1)
+        , (EvEnter, "digit", 2, 2, 1), (EvFailEmpty, "digit", 2, 2, 1)
+        , (EvOk, "num", 0, 2, 0) ]
+      spans r @?= [("digit", 0, 1, 1), ("digit", 1, 2, 1), ("num", 0, 2, 0)]
+      traceConsumed r @?= 2
+      traceTruncated r @?= False
+
+  , testCase "fail-consumed carries the error's offset" $ do
+      let (res, r) = tr ((sym 'a' >> sym 'b') <?> "ab") "ac"
+      failed res
+      evs r @?= [(EvEnter, "ab", 0, 0, 0), (EvFailConsumed, "ab", 0, 1, 0)]
+      spans r @?= []
+      traceConsumed r @?= 1
+
+  , testCase "commit: <|> skips its right side" $ do
+      let (res, r) = tr (string "ab" <|> string "ac") "ac"
+      failed res
+      evs r @?= [(EvCommit, "", 0, 0, 0)]
+
+  , testCase "rewind: try lets <|> backtrack" $ do
+      let (res, r) = tr (try (string "ab") <|> string "ac") "ac"
+      res @?= Right "ac"
+      evs r @?= [(EvRewind, "", 0, 0, 0)]
+      traceConsumed r @?= 2
+
+  , testCase "rewind and commit name the innermost label" $ do
+      let (_, r) = tr ((try (string "ab") <|> string "ac") <?> "pair") "ac"
+      evs r @?= [(EvEnter, "pair", 0, 0, 0), (EvRewind, "pair", 0, 0, 1), (EvOk, "pair", 0, 2, 0)]
+
+  , testCase "spans of an abandoned branch disappear, its events stay" $ do
+      let p = try ((sym 'a' <?> "A") >> sym 'x') <|> (sym 'a' <?> "B")
+          (res, r) = tr p "a"
+      res @?= Right 'a'
+      spans r @?= [("B", 0, 1, 0)]
+      evs r @?=
+        [ (EvEnter, "A", 0, 0, 0), (EvOk, "A", 0, 1, 0), (EvRewind, "", 0, 1, 0)
+        , (EvEnter, "B", 0, 0, 0), (EvOk, "B", 0, 1, 0) ]
+
+  , testCase "offsets count code points (emoji, Arabic)" $ do
+      let (res, r) = tr ((string "😀" <?> "e") >> (many1 (oneOf "بت") <?> "ar") >> getInput) "😀بتx"
+      res @?= Right "x"
+      spans r @?= [("e", 0, 1, 0), ("ar", 1, 3, 0)]
+      traceConsumed r @?= 3
+
+  , testCase "the error offset is in code points" $ do
+      let (res, r) = tr (string "😀😀" >> sym 'b') "😀😀c"
+      either (\e -> errorOffset e @?= 2) (const (assertFailure "parsed")) res
+      traceConsumed r @?= 2
+
+  , testCase "token events, only with traceTokens" $ do
+      let (_, r0) = tr (string "ab" >> char 'c') "abd"
+      filter evToken (traceEvents r0) @?= []
+      let (_, r) = trTokens (string "ab" >> char 'c') "abd"
+          toks = [ (evKind e, evLabel e, evAt e, evEnd e, evDepth e)
+                 | e <- traceEvents r, evToken e ]
+      -- satisfy shows a token as a string, and char 'c' is labelled "\"c\""
+      toks @?= [(EvOk, "\"ab\"", 0, 2, 0), (EvFailEmpty, "\"d\"", 2, 2, 1)]
+
+  , testCase "the cap keeps the first events and marks truncation" $ do
+      let o = defaultTraceOptions { traceCap = 3 }
+          (res, r) = runParserTraced o (many digit) () "" "1234"
+          (_, full) = tr (many digit) "1234"
+      res @?= Right "1234"
+      traceEvents r @?= take 3 (traceEvents full)
+      length (traceSpans r) @?= 3
+      traceTruncated r @?= True
+
+  , testCase "lookAhead keeps no spans and does not move the offset" $ do
+      let (res, r) = tr (lookAhead (anyChar <?> "L") >> getInput) "ab"
+      res @?= Right "ab"
+      spans r @?= []
+      traceConsumed r @?= 0
+      map (\(k, l, _, _, _) -> (k, l)) (evs r) @?= [(EvEnter, "L"), (EvOk, "L")]
+
+  , testCase "setPosition keeps the offset" $ do
+      let (_, r) = tr (anyChar >> setPosition (newPos "x" 9 9) >> (anyChar <?> "y")) "ab"
+      spans r @?= [("y", 1, 2, 0)]
+
+  , testCase "a user's own next-position function does not break the offset" $ do
+      let tok = tokenPrim show (\_ _ _ -> newPos "" 1 1) Just :: Parser Char
+          (res, r) = tr (tok >> (tok <?> "t")) "ab"
+      res @?= Right 'b'
+      spans r @?= [("t", 1, 2, 0)]
+
+  , testCase "mkPT and runParsecT: nothing recorded inside, offset kept" $ do
+      let inner = mkPT (runParsecT (anyChar <?> "hidden")) :: Parser Char
+          (res, r) = tr (inner >> (anyChar <?> "seen")) "ab"
+      res @?= Right 'b'
+      spans r @?= [("seen", 1, 2, 0)]
+
+  , testCase "an empty label records nothing" $ do
+      let (_, r) = tr (anyChar <?> "") "a"
+      evs r @?= []
+      spans r @?= []
+
+  , testCase "tracing off: no events and no spans" $ do
+      let (res, r) = runParserTraced defaultTraceOptions { traceCap = 0 } (digit <?> "d") () "" "1"
+      res @?= Right '1'
+      traceEvents r @?= []
+      traceSpans r @?= []
+
+  , testCase "positions compare and show as upstream" $ do
+      case fst (tr (anyChar >> getPosition) "ab") of
+        Left e -> assertFailure (show e)
+        Right p1 -> do
+          p1 @?= newPos "" 1 2
+          show p1 @?= "(line 1, column 2)"
+          compare p1 (newPos "" 1 3) @?= LT
+  ]
+
+------------------------------------------------------------------------------
+-- Random parsers
+
+data P
+  = Chr Char | Str String | AnyC
+  | Lbl String P | Seq P P | Alt P P | Try P
+  | Many P | Opt P | Look P | NotF P
+  | Fail | Pure
+  deriving (Show)
+
+alphabet :: String
+alphabet = "ab😀ب"
+
+labelNames :: [String]
+labelNames = ["x", "y", "عدد", "😀"]
+
+genP :: Int -> Gen P
+genP n
+  | n <= 1 = leaf
+  | otherwise = frequency
+      [ (3, leaf)
+      , (5, Lbl <$> elements labelNames <*> sub)
+      , (3, Seq <$> sub <*> sub)
+      , (3, Alt <$> sub <*> sub)
+      , (2, Try <$> sub)
+      , (2, Many <$> genC (n `div` 2))
+      , (1, Opt <$> sub)
+      , (1, Look <$> sub)
+      , (1, NotF <$> sub)
+      ]
+  where
+    sub = genP (n `div` 2)
+    leaf = frequency
+      [ (4, Chr <$> elements alphabet)
+      , (2, Str <$> resize 3 (listOf1 (elements alphabet)))
+      , (1, pure AnyC), (1, pure Fail), (1, pure Pure) ]
+
+-- | Parsers that consume whenever they succeed: 'many' calls 'error' on a
+-- parser that succeeds without consuming.
+genC :: Int -> Gen P
+genC n
+  | n <= 1 = cleaf
+  | otherwise = frequency
+      [ (3, cleaf)
+      , (2, Lbl <$> elements labelNames <*> genC (n `div` 2))
+      , (2, Seq <$> genC (n `div` 2) <*> genP (n `div` 2))
+      , (2, Seq <$> genP (n `div` 2) <*> genC (n `div` 2))
+      , (2, Alt <$> genC (n `div` 2) <*> genC (n `div` 2))
+      , (1, Try <$> genC (n `div` 2))
+      ]
+  where
+    cleaf = oneof
+      [ Chr <$> elements alphabet
+      , Str <$> resize 3 (listOf1 (elements alphabet))
+      , pure AnyC ]
+
+shrinkP :: P -> [P]
+shrinkP p = case p of
+  Lbl l q -> q : [Lbl l q' | q' <- shrinkP q]
+  Seq a b -> [a, b] ++ [Seq a' b | a' <- shrinkP a] ++ [Seq a b' | b' <- shrinkP b]
+  Alt a b -> [a, b] ++ [Alt a' b | a' <- shrinkP a] ++ [Alt a b' | b' <- shrinkP b]
+  Try q -> q : map Try (shrinkP q)
+  Opt q -> q : map Opt (shrinkP q)
+  Look q -> q : map Look (shrinkP q)
+  NotF q -> q : map NotF (shrinkP q)
+  Many _ -> [Pure]
+  _ -> []
+
+toParser :: P -> Parser String
+toParser p = case p of
+  Chr c -> (: []) <$> char c
+  Str s -> string s
+  AnyC -> (: []) <$> anyChar
+  Lbl l q -> toParser q <?> l
+  Seq a b -> (++) <$> toParser a <*> toParser b
+  Alt a b -> toParser a <|> toParser b
+  Try q -> try (toParser q)
+  Many q -> concat <$> many (toParser q)
+  Opt q -> option "" (toParser q)
+  Look q -> lookAhead (toParser q)
+  NotF q -> "" <$ notFollowedBy (toParser q)
+  Fail -> fail "boom"
+  Pure -> pure ""
+
+-- | The parser, then the input it left.
+withRest :: P -> Parser (String, String)
+withRest p = (,) <$> toParser p <*> getInput
+
+data Case = Case P String
+
+instance Show Case where
+  show (Case p s) = show p ++ " on " ++ show s
+
+instance Arbitrary Case where
+  arbitrary = sized $ \n -> Case <$> genP (min 48 (n + 8)) <*> resize 10 (listOf (elements alphabet))
+  shrink (Case p s) = [Case p' s | p' <- shrinkP p] ++ [Case p s' | s' <- shrinkList (const []) s]
+
+------------------------------------------------------------------------------
+-- Properties
+
+properties :: Int -> [TestTree]
+properties n =
+  [ prop "tracing changes no result" $ \(Case p s) withTokens (Small k) ->
+      let plain = runParser (withRest p) () "" s
+          o = TraceOptions { traceTokens = withTokens, traceCap = k }
+          (traced, _) = runParserTraced o (withRest p) () "" s
+      in counterexample (show traced) (show traced === show plain)
+  , prop "the offset is the code points consumed" $ \(Case p s) ->
+      let (res, r) = tr (withRest p) s
+      in case res of
+           Right (_, rest) -> traceConsumed r === length s - length rest
+           Left err -> traceConsumed r === errorOffset err
+  , prop "spans nest, in order, inside the input, each with its ok event" $ \(Case p s) ->
+      let (res, r) = tr (withRest p) s
+          ok = either (const False) (const True) res
+      in cover 40 ok "parsed"
+       $ cover 5 (ok && any ((> 0) . spanDepth) (traceSpans r)) "nested spans"
+       $ cover 10 (any ((`elem` [EvRewind, EvCommit]) . evKind) (traceEvents r)) "rewind or commit"
+       $ not (traceTruncated r) ==> case res of
+           Left _ -> traceSpans r === []
+           Right _ -> spanProblems r === []
+  , prop "label events bracket, with depth the nesting level" $ \(Case p s) withTokens ->
+      let o = defaultTraceOptions { traceTokens = withTokens }
+          (_, r) = runParserTraced o (withRest p) () "" s
+      in not (traceTruncated r) ==> bracketProblems (traceEvents r) === []
+  , prop "the cap keeps the first events" $ \(Case p s) (Positive k) ->
+      let o = defaultTraceOptions { traceCap = k }
+          (_, r) = runParserTraced o (withRest p) () "" s
+          (_, full) = tr (withRest p) s
+          dropped = length (traceEvents full) > k || length (traceSpans full) > k
+      in conjoin
+           [ traceEvents r === take k (traceEvents full)
+           , property (length (traceSpans r) <= k)
+           , counterexample "dropped but not marked truncated" (not dropped || traceTruncated r)
+           , counterexample "spans differ though nothing was dropped"
+               (traceTruncated r || traceSpans r == traceSpans full)
+           ]
+  ]
+  where
+    prop name f = testCase name (check n f)
+
+check :: Testable p => Int -> p -> Assertion
+check n f = do
+  res <- quickCheckWithResult stdArgs { maxSuccess = n, chatty = False } (checkCoverage f)
+  unless (isSuccess res) $ assertFailure (output res)
+
+-- | Spans in finishing order: each label's children (depth + 1) finish
+-- before it and lie inside it, in input order; spans at the same depth
+-- are in input order; all lie inside the consumed input; each has its
+-- 'Ok' event.
+spanProblems :: TraceResult -> [String]
+spanProblems r = go [] (traceSpans r) ++ outside ++ noOk
+  where
+    end = traceConsumed r
+    outside = [ "outside the input: " ++ show sp
+              | sp <- traceSpans r
+              , spanStart sp < 0 || spanStart sp > spanEnd sp || spanEnd sp > end ]
+    oks = [ (evLabel e, evAt e, evEnd e, evDepth e)
+          | e <- traceEvents r, evKind e == EvOk, not (evToken e) ]
+    noOk = [ "no ok event: " ++ show sp
+           | sp <- traceSpans r
+           , (spanName sp, spanStart sp, spanEnd sp, spanDepth sp) `notElem` oks ]
+    -- pending: spans not yet claimed by a parent, newest first
+    go pending [] = [ "unclaimed span below depth 0: " ++ show sp
+                    | sp <- pending, spanDepth sp /= 0 ] ++ inOrder (reverse pending)
+    go pending (sp : rest) =
+      let d = spanDepth sp
+          (kids, others) = span (\q -> spanDepth q > d) pending
+          bad = [ "child of the wrong depth: " ++ show q ++ " under " ++ show sp
+                | q <- kids, spanDepth q /= d + 1 ]
+             ++ [ "child outside its parent: " ++ show q ++ " under " ++ show sp
+                | q <- kids, spanStart q < spanStart sp || spanEnd q > spanEnd sp ]
+             ++ inOrder (reverse kids)
+             ++ [ "overlaps an earlier sibling: " ++ show sp
+                | q : _ <- [others], spanDepth q == d, spanEnd q > spanStart sp ]
+      in bad ++ go (sp : others) rest
+    inOrder xs = [ "siblings out of order: " ++ show a ++ ", " ++ show b
+                 | (a, b) <- zip xs (drop 1 xs), spanEnd a > spanStart b ]
+
+-- | EvEnter opens a label; EvOk, EvFailEmpty or EvFailConsumed closes the newest
+-- open one, with the same label, start and depth. Depth is the number of
+-- labels open. EvRewind and EvCommit name the newest open label. Token events
+-- are at the current depth. Everything opened is closed.
+bracketProblems :: [Event] -> [String]
+bracketProblems = go []
+  where
+    go open [] = [ "never closed: " ++ show e | e <- open ]
+    go open (e : rest)
+      | evAt e > evEnd e && evKind e /= EvEnter = ("ends before it starts: " ++ show e) : go open rest
+      | evToken e =
+          [ "token event at the wrong depth: " ++ show e | evDepth e /= length open ]
+          ++ go open rest
+      | otherwise = case evKind e of
+          EvEnter ->
+            [ "enter at the wrong depth: " ++ show e | evDepth e /= length open ]
+            ++ [ "enter before its parent's start: " ++ show e
+               | o : _ <- [open], evAt e < evAt o ]
+            ++ go (e : open) rest
+          k | k `elem` [EvRewind, EvCommit] ->
+            [ "choice event at the wrong depth or label: " ++ show e
+            | evDepth e /= length open || evLabel e /= maybe "" evLabel (headMay open) ]
+            ++ go open rest
+          _ -> case open of
+            o : open'
+              | evLabel o == evLabel e && evAt o == evAt e && evDepth o == evDepth e ->
+                  go open' rest
+            _ -> ("closes nothing open: " ++ show e) : go open rest
+    headMay xs = case xs of { x : _ -> Just x; [] -> Nothing }
+
