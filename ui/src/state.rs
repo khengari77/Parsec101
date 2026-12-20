@@ -93,6 +93,10 @@ pub struct RunState {
     pub timings: serde_json::Map<String, serde_json::Value>,
 }
 
+/// A node of the attempt tree (Phase 4, `derive::attempt_tree`). A
+/// placeholder until agent D's type lands.
+pub type NodeId = usize;
+
 /// The page's mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Mode {
@@ -137,6 +141,9 @@ pub struct AppState {
     pub selected_span: RwSignal<Option<SpanPath>>,
     /// The span under the pointer.
     pub hovered_span: RwSignal<Option<SpanPath>>,
+    /// A hovered code-point range, and the attempt-tree node it came from.
+    /// Any view can set it, and every view shows it.
+    pub hovered_range: RwSignal<Option<(usize, usize, Option<NodeId>)>>,
     /// An index into the selected example's `attempts`.
     pub debug_step: RwSignal<Option<usize>>,
     /// Match or debugger.
@@ -158,6 +165,7 @@ impl AppState {
             last_trace: RwSignal::new(None),
             selected_span: RwSignal::new(None),
             hovered_span: RwSignal::new(None),
+            hovered_range: RwSignal::new(None),
             debug_step: RwSignal::new(None),
             mode: RwSignal::new(Mode::default()),
             theme: RwSignal::new(Theme::default()),

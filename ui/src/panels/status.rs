@@ -1,6 +1,7 @@
-//! The runtime's status, and the raw answer for debugging. Owned by agent
+//! The status bar, and the raw answer for debugging. Owned by agent
 //! C; the bootstrap's version.
 
+use crate::layout::RailSection;
 use crate::runtime::RawAnswer;
 use crate::state::{RunPhase, RunResult, use_app_state};
 use leptos::prelude::*;
@@ -24,20 +25,50 @@ fn describe(phase: &RunPhase) -> String {
     }
 }
 
-/// One line of status and the raw answer.
+/// `data-status` for the bar: ok, fail, warn or running.
+fn status_of(phase: &RunPhase) -> &'static str {
+    match phase {
+        RunPhase::Idle => "ok",
+        RunPhase::Booting { .. } | RunPhase::Compiling | RunPhase::Running => "running",
+        RunPhase::Done(RunResult::Trace(doc)) if doc.examples.iter().any(|e| e.truncated) => "warn",
+        RunPhase::Done(RunResult::Trace(_)) => "ok",
+        RunPhase::Done(RunResult::TimedOut) => "warn",
+        RunPhase::Done(_) => "fail",
+    }
+}
+
+/// The status bar at the foot of the page.
 #[component]
 pub fn StatusPanel() -> impl IntoView {
     let state = use_app_state();
+    view! {
+        <footer
+            class="p101-statusbar"
+            data-panel="status"
+            data-status=move || state.run.with(|r| status_of(&r.phase))
+            role="status"
+        >
+            <span class="p101-statusbar-state">
+                <span class="p101-dot"></span>
+                <span data-testid="run-status">{move || state.run.with(|r| describe(&r.phase))}</span>
+            </span>
+            <span class="p101-statusbar-end">
+                <span>{move || state.options.with(|o| o.cap.map(|c| format!("cap {c}")))}</span>
+                <span>"MicroHs · wasm worker"</span>
+            </span>
+        </footer>
+    }
+}
+
+/// The worker's last answer as JSON, folded, for debugging.
+#[component]
+pub fn RawAnswerPanel() -> impl IntoView {
     let raw = use_context::<RawAnswer>();
     view! {
-        <div class="p101-status" data-panel="status">
-            <span class="p101-badge" data-testid="run-status">
-                {move || state.run.with(|r| describe(&r.phase))}
-            </span>
-            <details>
-                <summary>"Raw answer"</summary>
-                <pre data-testid="raw-answer">{move || raw.and_then(|r| r.0.get()).unwrap_or_default()}</pre>
-            </details>
-        </div>
+        <RailSection title="Raw answer" panel="raw-answer" collapsed=true>
+            <pre class="p101-value" data-testid="raw-answer">
+                {move || raw.and_then(|r| r.0.get()).unwrap_or_default()}
+            </pre>
+        </RailSection>
     }
 }

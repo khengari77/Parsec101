@@ -1,14 +1,14 @@
-//! Share. Owned by agent E; the bootstrap's placeholder.
+//! Share: the header's permalink button. Owned by agent E; the
+//! bootstrap's placeholder.
 
 use leptos::prelude::*;
 
-/// Share.
+/// The share button.
 #[component]
 pub fn SharePanel() -> impl IntoView {
     view! {
-        <section class="p101-panel" data-panel="share">
-            <h2>"Share"</h2>
-            <p>"Not built yet."</p>
-        </section>
+        <button class="p101-btn p101-btn--sm" data-panel="share" disabled title="Not built yet">
+            "Share"
+        </button>
     }
 }

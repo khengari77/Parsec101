@@ -18,14 +18,21 @@ pub fn SourcePanel() -> impl IntoView {
         })
     });
     view! {
-        <section class="p101-panel" data-panel="source">
-            <h2>"Parser"</h2>
-            <CodeEditor
-                text=state.source
-                language=Language::Haskell
-                diagnostics=diagnostics
-                label="Parser source (Haskell)"
-            />
+        <section class="p101-panel" data-panel="source" aria-label="Grammar" style="flex: 1 1 55%">
+            <header class="p101-panel-header">
+                <h2 class="p101-panel-title">"Grammar"</h2>
+                <div class="p101-panel-meta">
+                    <span>"UserParser.hs"</span>
+                </div>
+            </header>
+            <div class="p101-panel-body">
+                <CodeEditor
+                    text=state.source
+                    language=Language::Haskell
+                    diagnostics=diagnostics
+                    label="Parser source (Haskell)"
+                />
+            </div>
         </section>
     }
 }

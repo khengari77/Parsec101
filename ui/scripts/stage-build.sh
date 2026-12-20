@@ -9,7 +9,6 @@
 #               and grammars/<name>/ from spike/grammars and
 #               parsec-traced/golden/grammars, with UserParser.hs, cap and
 #               tokens renamed to *.txt
-#   style/      ui/style/, when it exists
 # Files are copied, never linked, and every name ends in an extension a
 # static host serves: ci/check-static-bundle.sh refuses symlinks and other
 # file types (.hs, no extension).
@@ -42,7 +41,3 @@ for g in "$root"/spike/grammars/*/ "$root"/parsec-traced/golden/grammars/*/; do
     esac
   done
 done
-if [ -d "$ui/style" ]; then
-  mkdir -p "$site/style"
-  cp -r "$ui/style/." "$site/style/"
-fi

@@ -1,14 +1,15 @@
-//! Gallery. Owned by agent E; the bootstrap's placeholder.
+//! Examples, a right- or left-rail section. Owned by agent E; the
+//! bootstrap's placeholder.
 
+use crate::layout::RailSection;
 use leptos::prelude::*;
 
-/// Gallery.
+/// Examples.
 #[component]
 pub fn GalleryPanel() -> impl IntoView {
     view! {
-        <section class="p101-panel" data-panel="gallery">
-            <h2>"Gallery"</h2>
-            <p>"Not built yet."</p>
-        </section>
+        <RailSection title="Examples" panel="gallery">
+            <p class="p101-empty">"Not built yet."</p>
+        </RailSection>
     }
 }

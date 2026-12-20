@@ -1,14 +1,15 @@
-//! Parse error. Owned by agent D; the bootstrap's placeholder.
+//! Error, a right- or left-rail section. Owned by agent D; the
+//! bootstrap's placeholder.
 
+use crate::layout::RailSection;
 use leptos::prelude::*;
 
-/// Parse error.
+/// Error.
 #[component]
 pub fn ErrorPanel() -> impl IntoView {
     view! {
-        <section class="p101-panel" data-panel="error">
-            <h2>"Parse error"</h2>
-            <p>"Not built yet."</p>
-        </section>
+        <RailSection title="Error" panel="error">
+            <p class="p101-empty">"Not built yet."</p>
+        </RailSection>
     }
 }

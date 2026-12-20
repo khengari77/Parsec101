@@ -44,36 +44,52 @@ pub fn TestsPanel() -> impl IntoView {
                 .iter()
                 .map(|s| {
                     Mark::new(cp_to_utf16(&input, s.start), cp_to_utf16(&input, s.end), "p101-span")
-                        .attr("data-depth", "0")
+                        .attr("data-depth", "1")
                         .attr("title", s.name.clone())
                 })
                 .collect()
         })
     });
+    let status_of = move |i: usize| {
+        state.last_trace.with(|doc| {
+            doc.as_ref().and_then(|d| d.examples.get(i)).map(|e| match e.status {
+                trace_contract::Status::Ok => "ok",
+                trace_contract::Status::Fail => "fail",
+            })
+        })
+    };
+    let tabs = move || state.examples.get().into_iter().enumerate().collect::<Vec<_>>();
     view! {
-        <section class="p101-panel" data-panel="tests">
-            <h2>"Test strings"</h2>
-            <ul class="p101-examples">
+        <section class="p101-panel" data-panel="tests" aria-label="Test strings" style="flex: 0 0 auto">
+            <header class="p101-panel-header">
+                <h2 class="p101-panel-title">"Test string"</h2>
+                <div class="p101-panel-meta">
+                    <span>{move || format!("{} code points", text.with(|t| t.chars().count()))}</span>
+                </div>
+            </header>
+            <div class="p101-tabs" role="tablist" aria-label="Test strings">
                 <For
-                    each=move || state.examples.get()
-                    key=|e| (e.id, e.text.clone())
-                    children=move |e| {
+                    each=tabs
+                    key=|(i, e)| (*i, e.id)
+                    children=move |(i, e)| {
                         let id = e.id;
                         view! {
-                            <li>
-                                <button
-                                    class="p101-tab"
-                                    class:is-selected=move || state.selected_example.get() == id
-                                    on:click=move |_| state.selected_example.set(id)
-                                >
-                                    {e.text}
-                                </button>
-                            </li>
+                            <button
+                                class="p101-tab"
+                                role="tab"
+                                aria-selected=move || (state.selected_example.get() == id).to_string()
+                                on:click=move |_| state.selected_example.set(id)
+                            >
+                                <span class="p101-dot" data-status=move || status_of(i)></span>
+                                {format!("#{}", i + 1)}
+                            </button>
                         }
                     }
                 />
-            </ul>
-            <CodeEditor text=text marks=marks no_gutter=true label="Test string" />
+            </div>
+            <div class="p101-teststring p101-teststring--editor">
+                <CodeEditor text=text marks=marks no_gutter=true label="Test string" />
+            </div>
         </section>
     }
 }
