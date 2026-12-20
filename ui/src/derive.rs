@@ -1569,7 +1569,8 @@ pub fn explain(example: &Example, tree: &AttemptTree, ctx: ExplainCtx<'_>) -> Ve
 
 // ------------------------------------------------------------- debugger
 
-/// The step card's sentence for event `i` (docs/interface.md, 2.4).
+/// The step card's sentence for event `i` (docs/interface.md, 2.4). The
+/// card adds the cap note on the last event of a truncated log itself.
 #[must_use]
 pub fn step_sentence(example: &Example, i: usize) -> Vec<Part> {
     let cps: Vec<char> = example.input.chars().collect();
@@ -1621,9 +1622,6 @@ pub fn step_sentence(example: &Example, i: usize) -> Vec<Part> {
                 a.at
             ));
         }
-    }
-    if example.truncated && i + 1 == example.attempts.len() {
-        p.s(" Last recorded event (cap reached).");
     }
     p.take()
 }
@@ -1706,8 +1704,8 @@ pub struct Overlay {
 }
 
 /// The marks for the test string besides the spans, UTF-16: the error
-/// underline, the debugger's progress and subject ranges, and a hovered
-/// range. Colours come from tokens through inline `style`, so no new CSS is
+/// caret and underline, the debugger's cursor, progress and subject ranges,
+/// and a hovered range. Colours come from tokens through inline `style`, so no new CSS is
 /// needed. Pair with [`overlay_caret`].
 #[must_use]
 pub fn overlay_marks(example: &Example, tree: Option<&AttemptTree>, overlay: &Overlay) -> Vec<Mark> {
@@ -1716,12 +1714,14 @@ pub fn overlay_marks(example: &Example, tree: Option<&AttemptTree>, overlay: &Ov
     let mut out = Vec::new();
     if overlay.error
         && let Some(e) = &example.error
-        && e.offset < len
     {
-        out.push(
-            Mark::new(conv.at(e.offset), conv.at(len), "p101-error-rest")
-                .attr("title", format!("offset {}", e.offset)),
-        );
+        if e.offset < len {
+            out.push(
+                Mark::new(conv.at(e.offset), conv.at(len), "p101-error-rest")
+                    .attr("title", format!("error at {}", e.offset)),
+            );
+        }
+        out.extend(cursor_mark(&conv, len, e.offset, "--p101-error-mark", "p101-error-cursor"));
     }
     if let (Some(i), Some(tree)) = (overlay.debug_step, tree)
         && i < example.attempts.len()
@@ -1745,6 +1745,7 @@ pub fn overlay_marks(example: &Example, tree: Option<&AttemptTree>, overlay: &Ov
                 ),
             ));
         }
+        out.extend(cursor_mark(&conv, len, v.pos, "--p101-accent", "p101-debug-cursor"));
     }
     if let Some((from, to)) = overlay.hovered_range
         && to > from
@@ -1755,6 +1756,28 @@ pub fn overlay_marks(example: &Example, tree: Option<&AttemptTree>, overlay: &Ov
         );
     }
     out
+}
+
+/// A bar before the character at `pos`, in the colour `token`: the
+/// `p101-error-at` caret recoloured, or at the end of the input a bar after
+/// the last character. Nothing for an empty input (use [`overlay_caret`]).
+fn cursor_mark(conv: &Utf16, len: u64, pos: u64, token: &str, class: &str) -> Option<Mark> {
+    let title = format!("offset {pos}");
+    if pos < len {
+        Some(
+            Mark::new(conv.at(pos), conv.at(pos + 1), format!("p101-error-at {class}"))
+                .attr("style", format!("--p101-error-mark: var({token})"))
+                .attr("title", title),
+        )
+    } else if len > 0 {
+        Some(
+            Mark::new(conv.at(len - 1), conv.at(len), format!("{class} is-end"))
+                .attr("style", format!("box-shadow: inset -2px 0 0 var({token})"))
+                .attr("title", title),
+        )
+    } else {
+        None
+    }
 }
 
 /// The test string's caret marker, UTF-16: the debugger cursor at the step,
