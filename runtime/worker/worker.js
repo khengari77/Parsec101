@@ -5,13 +5,13 @@
 // settings rather than URL parameters. Runs are answered one at a time, in
 // order. A crash is reported once, and then the worker answers nothing more:
 // the client terminates and replaces it.
-importScripts('protocol.js', 'repl-driver.js', 'diagnostics.js', 'guard.js', 'engine-v0.js', 'runtime.js');
+importScripts('protocol.js', 'repl-driver.js', 'diagnostics.js', 'guard.js', 'engine-v1.js', 'runtime.js');
 /** @type {any} */
 const g = self; // classic worker: the scripts share this global scope
 const P = g.P101Protocol;
 
 /** @type {Record<number, any>} */
-const ENGINES = { 0: g.P101EngineV0 };
+const ENGINES = { 1: g.P101EngineV1 };
 
 let crashed = false;
 let initialised = false;

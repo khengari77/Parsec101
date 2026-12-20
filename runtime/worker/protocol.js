@@ -69,6 +69,8 @@
         if (msg.options !== undefined) {
           if (!isObject(msg.options)) return bad('run.options must be an object');
           if (msg.options.limit !== undefined && !isCount(msg.options.limit)) return bad('run.options.limit must be a whole number, 0 or more');
+          if (msg.options.cap !== undefined && !isCount(msg.options.cap)) return bad('run.options.cap must be a whole number, 0 or more');
+          if (msg.options.tokens !== undefined && typeof msg.options.tokens !== 'boolean') return bad('run.options.tokens must be true or false');
         }
         return null;
       }

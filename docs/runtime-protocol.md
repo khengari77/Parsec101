@@ -17,7 +17,7 @@ The messages between the worker client (main thread, `crates/worker-client`) and
 | `type` | Fields | Meaning |
 | --- | --- | --- |
 | `init` | `heap` (string, `+RTS -H` syntax: `32M`), `stack` (optional, `+RTS -K` syntax: `4M`), `engine` (`id`, `buildUrl`, `harnessUrl`, `harnessVersion`) | Sent once, first. The worker loads MicroHs only after it. |
-| `run` | `runId`, `source`, `examples` (list of strings), `options` (object, optional) | Compile the source if it changed since the last good compile, then run the harness on the examples. `options` goes to the engine: `limit` (characters of each `show`n value to keep, 0 for all, default 200) now; Phase 1 adds its own. |
+| `run` | `runId`, `source`, `examples` (list of strings), `options` (object, optional) | Compile the source if it changed since the last good compile, then run the harness on the examples. `options` goes to the engine. For harness version 1: `limit` (characters of each `show`n value to keep, 0 for all, default 200), `cap` (the trace's event cap, default 2000) and `tokens` (`true` for token events, default `false`). |
 | `cancel` | `runId` | Stop that run if it is still going. Ignored for any other run. |
 
 ## Worker to main thread
@@ -70,9 +70,9 @@ A run is answered `cancelled` even if it finished first. The client terminates a
 
 MicroHs's REPL gets slower with every module it compiles (about 14 ms more per later edit on the test VM, from both the import and the harness compile), and `:clear` breaks it. So the client replaces a worker once it has compiled 20 modules (`recycle_after`), at its first moment with no run in flight and none waiting. The next run waits for the new worker's boot.
 
-## Harness I/O, version 0
+## Harness I/O, version 1
 
-How the worker talks to the harness inside MicroHs (the engine adapter, `runtime/worker/engine-v0.js`). Phase 1's harness can keep this or change it; a change means a new adapter and `harnessVersion`, and nothing else in the runtime.
+How the worker talks to the harness inside MicroHs (the engine adapter, `runtime/worker/engine-v1.js`). The harness is `Text.Parsec.Trace.Run.runExamples` from `parsec-traced`. A change to this I/O means a new adapter and `harnessVersion`, and nothing else in the runtime. (Version 0 was the Phase 0 spike's harness, without the trace; nothing speaks it now.)
 
 Before each run the worker writes into MEMFS, in the REPL's working directory:
 
@@ -83,6 +83,8 @@ Before each run the worker writes into MEMFS, in the REPL's working directory:
 | `ex/n` | The number of examples |
 | `ex/0`, `ex/1`, … | Each example, UTF-8 |
 | `ex/limit` | `options.limit` (default 200) |
+| `ex/cap` | `options.cap`, or empty for the harness's default (2000) |
+| `ex/tokens` | `1` or `0` from `options.tokens`, or empty for the default (`0`) |
 | `ex/nonce` | 16 random hex digits, new for every run |
 
-Then it types `import Harness` (only when the source changed) and `Harness.main`. The harness prints one line, `@@BEGIN<nonce>@@<json>@@END<nonce>@@`, and escapes every `@` inside the JSON as `\u0040`, so no text the parser prints itself (`Debug.Trace`) can pass for the result. The JSON is an object with a `version` field. A line with the begin marker and no end marker means the parser threw while the harness printed: that is a `runtime-error`, never a partial result.
+Then it types `import Harness` (only when the source changed) and `Harness.main`. The harness prints one line, `@@BEGIN<nonce>@@<json>@@END<nonce>@@`, and escapes every `@` inside the JSON as `\u0040`, so no text the parser prints itself (`Debug.Trace`) can pass for the result. The JSON is the trace, version 1 of the contract in [build-plan.md](build-plan.md) (Rust types in `crates/trace-contract`); the adapter checks only its `version` field. A line with the begin marker and no end marker means the parser threw while the harness printed: that is a `runtime-error`, never a partial result.

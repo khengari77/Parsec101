@@ -7,7 +7,7 @@ const { ReplDriver } = require('../worker/repl-driver.js');
 const { Runtime } = require('../worker/runtime.js');
 const guard = require('../worker/guard.js');
 const { compileVerdict } = require('../worker/diagnostics.js');
-const engine = require('../worker/engine-v0.js');
+const engine = require('../worker/engine-v1.js');
 const { fakeRepl } = require('./fake-repl.cjs');
 
 const GOOD = 'module UserParser (parser) where\nimport Text.Parsec\nparser = many1 digit\n';
@@ -39,6 +39,20 @@ test('a good module compiles, says so first, then runs', async () => {
   assert.deepStrictEqual(log.filter((l) => l !== ':set -s'), ['import Harness', 'Harness.main']);
   assert.strictEqual(files['Harness.hs'], '-- harness');
   for (const k of ['write', 'compile', 'run', 'total']) assert.strictEqual(typeof r.timings[k], 'number', k);
+});
+
+test('harness files: options become ex/limit, ex/cap and ex/tokens; unset ones are empty, not left over', () => {
+  assert.deepStrictEqual(engine.files({ examples: ['a', 'b'], options: { limit: 0, cap: 50, tokens: true } }, 'N'),
+    { 'ex/n': '2', 'ex/0': 'a', 'ex/1': 'b', 'ex/limit': '0', 'ex/cap': '50', 'ex/tokens': '1', 'ex/nonce': 'N' });
+  assert.deepStrictEqual(engine.files({ examples: [] }, 'N'),
+    { 'ex/n': '0', 'ex/limit': '200', 'ex/cap': '', 'ex/tokens': '', 'ex/nonce': 'N' });
+  assert.strictEqual(engine.files({ examples: [], options: { tokens: false } }, 'N')['ex/tokens'], '0');
+});
+
+test('a result of another harness version is a runtime-error', () => {
+  const r = engine.result(['@@BEGINN@@{"version":0,"examples":[]}@@ENDN@@'], 'N');
+  assert.strictEqual(r.phase, 'runtime-error');
+  assert.strictEqual(engine.result(['@@BEGINN@@{"version":1,"examples":[]}@@ENDN@@'], 'N').phase, 'run');
 });
 
 test('an examples-only edit skips the import and the compiled message', async () => {

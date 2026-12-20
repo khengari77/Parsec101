@@ -353,13 +353,13 @@ impl Sim {
 }
 
 fn engine() -> Engine {
-    Engine { id: "sim".into(), build_url: "b/".into(), harness_url: "h.hs".into(), harness_version: 0 }
+    Engine { id: "sim".into(), build_url: "b/".into(), harness_url: "h.hs".into(), harness_version: 1 }
 }
 
 fn ready() -> FromWorker {
     FromWorker::Ready {
         boot_ms: 1.0,
-        engine: EngineInfo { id: "sim".into(), harness_version: 0 },
+        engine: EngineInfo { id: "sim".into(), harness_version: 1 },
         heap: "32M".into(),
         stack: None,
         memory_bytes: 0,

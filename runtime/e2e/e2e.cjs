@@ -115,7 +115,7 @@ function serve() {
   const unsafe = await run('main', head + 'import System.IO.Unsafe (unsafePerformIO)\nparser = digit\n', ['1']);
   check('unsafePerformIO is rejected', unsafe.answer.outcome?.phase === 'rejected', unsafe.answer);
   const arabic = await run('main', head + 'parser :: Parsec String () String\nparser = many1 digit <?> "رقم"\n', ['x']);
-  check('a raw Arabic label comes through as UTF-8', arabic.answer.outcome?.phase === 'run' && JSON.parse(arabic.answer.outcome.json).examples[0].error.includes('expecting رقم'), arabic.answer);
+  check('a raw Arabic label comes through as UTF-8', arabic.answer.outcome?.phase === 'run' && JSON.parse(arabic.answer.outcome.json).examples[0].error.rendered.includes('expecting رقم'), arabic.answer);
 
   // A reference, and how fast an unchanged module answers in this browser.
   const ref = await run('main', good, ['123', 'x']);

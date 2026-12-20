@@ -1,1 +1,1 @@
-{"protocol": 1, "type": "init", "heap": "32M", "stack": "4M", "engine": {"id": "parsec-upstream", "buildUrl": "build/parsec/", "harnessUrl": "build/Harness.hs", "harnessVersion": 0}}
+{"protocol": 1, "type": "init", "heap": "32M", "stack": "4M", "engine": {"id": "parsec-traced", "buildUrl": "build/parsec/", "harnessUrl": "build/Harness.hs", "harnessVersion": 1}}

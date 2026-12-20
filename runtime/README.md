@@ -13,7 +13,7 @@ its protocol. The plan is `docs/phase2-plan.md`; the protocol reference is
 | `worker/repl-driver.js` | Types commands into the MicroHs REPL and reads what it prints |
 | `worker/diagnostics.js` | MicroHs compile errors as `{ line, column, message }` |
 | `worker/guard.js` | Refuses modules that could reach stdin or the FFI |
-| `worker/engine-v0.js` | Harness I/O version 0: the files a run writes, and its marked result |
+| `worker/engine-v1.js` | Harness I/O version 1 (the trace): the files a run writes, and its marked result |
 | `worker/protocol.js` | Protocol v1 checks, shared by the worker and the tests |
 | `node/host.cjs` | Boots the web build in Node with the same runtime code |
 | `test/*.test.cjs` | Node unit tests against a fake REPL, no wasm needed: `node --test runtime/test/*.test.cjs` |

@@ -6,7 +6,7 @@ use worker_client::supervisor::{
 };
 
 fn engine() -> Engine {
-    Engine { id: "test".into(), build_url: "b/".into(), harness_url: "h.hs".into(), harness_version: 0 }
+    Engine { id: "test".into(), build_url: "b/".into(), harness_url: "h.hs".into(), harness_version: 1 }
 }
 
 fn config(supersede: Supersede, spare: Spare) -> Config {
@@ -20,7 +20,7 @@ fn req(src: &str) -> Request {
 fn ready() -> FromWorker {
     FromWorker::Ready {
         boot_ms: 1.0,
-        engine: EngineInfo { id: "test".into(), harness_version: 0 },
+        engine: EngineInfo { id: "test".into(), harness_version: 1 },
         heap: "32M".into(),
         stack: None,
         memory_bytes: 0,

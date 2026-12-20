@@ -17,9 +17,9 @@ pub const PROTOCOL: u32 = 1;
 /// Identifies one run. Positive, and increasing for the life of the client.
 pub type RunId = u64;
 
-/// What the worker should load. Phase 2 runs upstream parsec with harness
-/// version 0; the traced build (Phase 1) changes `id` and `harness_version`,
-/// and the runtime passes its JSON through without looking inside.
+/// What the worker should load: today the traced parsec build with harness
+/// version 1 (Text.Parsec.Trace.Run). The runtime passes its JSON through
+/// without looking inside.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Engine {
@@ -50,8 +50,14 @@ pub struct RunOptions {
     /// How many characters of each `show`n value to keep; 0 keeps all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u64>,
-    /// Engine options this crate doesn't name (the entry name, the trace's
-    /// granularity and event cap, from Phase 1).
+    /// The trace's event cap (harness version 1); none means its default, 2000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cap: Option<u64>,
+    /// Whether the trace records token events (harness version 1); none
+    /// means no.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<bool>,
+    /// Engine options this crate doesn't name.
     #[serde(flatten)]
     pub other: serde_json::Map<String, serde_json::Value>,
 }

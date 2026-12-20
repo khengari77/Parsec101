@@ -103,7 +103,7 @@ else (async () => {
   // UTF-8 out: a raw Arabic label in an error message, and emoji in a value.
   const label = await run(head + 'parser :: Parsec String () String\nparser = many1 digit <?> "رقم"\n', ['x', '😀']);
   const lj = label.phase === 'run' ? JSON.parse(label.json) : null;
-  check('a raw Arabic label reaches the JSON as UTF-8', lj && lj.examples[0].error.includes('expecting رقم'), label);
+  check('a raw Arabic label reaches the JSON as UTF-8', lj && lj.examples[0].error.rendered.includes('expecting رقم'), label);
   const emoji = await run(head + 'parser :: Parsec String () String\nparser = many1 anyChar\n', ['😀 سلام']);
   const ej = emoji.phase === 'run' ? JSON.parse(emoji.json) : null;
   check('emoji and Arabic input come back in show', ej && ej.examples[0].value === JSON.stringify('😀 سلام').replace(/[^\x20-\x7e]/gu, (c) => '\\' + c.codePointAt(0)), emoji);

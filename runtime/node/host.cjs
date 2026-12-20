@@ -10,7 +10,7 @@ const { ReplDriver } = require('../worker/repl-driver.js');
 const { Runtime } = require('../worker/runtime.js');
 const guard = require('../worker/guard.js');
 const { compileVerdict } = require('../worker/diagnostics.js');
-const engineV0 = require('../worker/engine-v0.js');
+const engineV1 = require('../worker/engine-v1.js');
 
 const DEFAULT_HARNESS = path.join(__dirname, '..', '..', 'spike', 'hs', 'Harness.hs');
 
@@ -55,7 +55,7 @@ async function boot({ build, heap = '32M', stack, harness = DEFAULT_HARNESS }) {
   vm.runInThisContext(fs.readFileSync(g.__filename, 'utf8'), { filename: 'mhs-embed.js' });
   driver.attach(g.Module);
   await driver.ready();
-  const runtime = new Runtime({ driver, engine: engineV0, harness: fs.readFileSync(harness, 'utf8'), guard, compileVerdict });
+  const runtime = new Runtime({ driver, engine: engineV1, harness: fs.readFileSync(harness, 'utf8'), guard, compileVerdict });
   const memoryBytes = g.wasmMemory ? g.wasmMemory.buffer.byteLength : 0;
   return { runtime, driver, bootMs: performance.now() - t0, memoryBytes, crash };
 }

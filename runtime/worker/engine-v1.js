@@ -1,25 +1,30 @@
-// The engine adapter for harness I/O version 0 (docs/runtime-protocol.md):
+// The engine adapter for harness I/O version 1 (docs/runtime-protocol.md):
 // which files a run writes into MEMFS, and how its output becomes a result.
-// Phase 1's harness can keep this I/O or bring its own adapter; nothing else
-// in the runtime knows what the harness prints.
+// The harness is Text.Parsec.Trace.Run (parsec-traced) and prints the trace,
+// version 1; nothing else in the runtime knows what the harness prints.
 //
 // Works in a Web Worker (importScripts) and in Node (require).
 /* global module */
 (function (root) {
   'use strict';
 
-  const VERSION = 0;
+  const VERSION = 1;
   const EXCEPTION = '*** Exception: ';
 
   /**
    * The files one run writes, apart from UserParser.hs and Harness.hs.
-   * @param {{ examples: string[], options?: { limit?: number } }} req
+   * @param {{ examples: string[], options?: { limit?: number, cap?: number, tokens?: boolean } }} req
    * @param {string} nonce
    * @returns {Record<string, string>}
    */
   function files(req, nonce) {
     /** @type {Record<string, string>} */
-    const out = { 'ex/n': String(req.examples.length), 'ex/limit': String(req.options?.limit ?? 200), 'ex/nonce': nonce };
+    const o = req.options ?? {};
+    const out = { 'ex/n': String(req.examples.length), 'ex/limit': String(o.limit ?? 200), 'ex/nonce': nonce };
+    // Always written, since MEMFS keeps the last run's files: an empty file
+    // is the harness's own default (a cap of 2000, no token events).
+    out['ex/cap'] = o.cap === undefined ? '' : String(o.cap);
+    out['ex/tokens'] = o.tokens === undefined ? '' : (o.tokens ? '1' : '0');
     req.examples.forEach((e, i) => { out['ex/' + i] = e; });
     return out;
   }
@@ -71,5 +76,5 @@
 
   const api = { VERSION, files, result };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  else root.P101EngineV0 = api;
+  else root.P101EngineV1 = api;
 })(typeof self !== 'undefined' ? self : globalThis);

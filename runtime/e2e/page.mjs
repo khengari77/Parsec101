@@ -19,10 +19,10 @@ const pending = new Map();
    */
   make(name, settings = {}, workerScript = 'worker/worker.js') {
     const engine = {
-      id: 'parsec-upstream',
+      id: 'parsec-traced',
       buildUrl: new URL('build/', here).href,
       harnessUrl: new URL('build/Harness.hs', here).href,
-      harnessVersion: 0,
+      harnessVersion: 1,
     };
     clients.set(name, new JsClient(new URL(workerScript, here).href, JSON.stringify({ engine, ...settings })));
   },

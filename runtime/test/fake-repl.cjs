@@ -47,12 +47,12 @@ function fakeRepl(driver) {
         const nonce = files['ex/nonce'] || '';
         driver.onLine('@@RUN' + nonce + '@@');
         if (/SLOW/.test(src)) {
-          driver.onLine('@@BEGIN' + nonce + '@@{"version":0,"examples":[');
+          driver.onLine('@@BEGIN' + nonce + '@@{"version":1,"examples":[');
           interruptRunning = () => { driver.onLine('*** Exception: user interrupt'); finish(); };
           return;
         }
-        if (/THROW/.test(src)) driver.onLine('@@BEGIN' + nonce + '@@{"version":0,"examples":[*** Exception: error: "./UserParser.hs",6:10: boom');
-        else driver.onLine('@@BEGIN' + nonce + '@@{"version":0,"examples":' + JSON.stringify(Array.from({ length: Number(files['ex/n']) }, (_, i) => files['ex/' + i])) + '}@@END' + nonce + '@@');
+        if (/THROW/.test(src)) driver.onLine('@@BEGIN' + nonce + '@@{"version":1,"examples":[*** Exception: error: "./UserParser.hs",6:10: boom');
+        else driver.onLine('@@BEGIN' + nonce + '@@{"version":1,"examples":' + JSON.stringify(Array.from({ length: Number(files['ex/n']) }, (_, i) => files['ex/' + i])) + '}@@END' + nonce + '@@');
         finish();
       } else {
         finish();
