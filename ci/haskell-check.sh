@@ -10,10 +10,10 @@
 # programs. Extend this script when a cabal project lands.
 # Modules are checked as Haskell2010 (plus their own LANGUAGE pragmas), not
 # GHC's default GHC2021, because the same modules must build under MicroHs.
-# With PARSEC_SRC set to an unpacked parsec source tree (the version MicroHs
-# uses, from spike/toolchain.env), that parsec is built once into a private
-# package database and used instead of GHC's bundled one.
-# Usage: [PARSEC_SRC=.../parsec-X/src] ci/haskell-check.sh   (needs ghc with QuickCheck, and hlint)
+# First, parsec-traced (our parsec fork, the one MicroHs uses) is built with
+# its tests, its upstream test suites run, and it is installed into a private
+# package database that the type-checks use instead of GHC's bundled parsec.
+# Usage: ci/haskell-check.sh   (needs ghc with QuickCheck, tasty and tasty-hunit, and hlint)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 WARN=(-Wall -Wcompat -Widentities -Wincomplete-record-updates -Wincomplete-uni-patterns
@@ -21,18 +21,30 @@ WARN=(-Wall -Wcompat -Widentities -Wincomplete-record-updates -Wincomplete-uni-p
 out="$(mktemp -d)"; trap 'rm -rf "$out"' EXIT
 status=0
 GHCFLAGS=(-XHaskell2010)
-if [ -n "${PARSEC_SRC:-}" ]; then
-  src="$(cd "$PARSEC_SRC/.." && pwd)"
-  echo "== building $(basename "$src") into a private package database"
-  db="$out/package.db"; ghc-pkg init "$db"
-  cp -r "$src" "$out/parsec-build"
-  (cd "$out/parsec-build" &&
-    runghc Setup.hs configure -v0 --package-db="$db" --prefix="$out/parsec-inst" --disable-library-profiling &&
-    runghc Setup.hs build -v0 && runghc Setup.hs install -v0)
-  bundled="$(ghc-pkg --global field parsec version --simple-output | head -1)"
-  # Hide only the bundled version; the private one stays exposed.
-  GHCFLAGS+=(-package-db "$db" -hide-package "parsec-$bundled")
-fi
+echo "== parsec-traced: build with tests, install into a private package database"
+db="$out/package.db"; ghc-pkg init "$db"
+# A copy, so the build never writes into the checkout.
+cp -r parsec-traced "$out/parsec-build"
+(cd "$out/parsec-build" &&
+  runghc Setup.hs configure -v0 --enable-tests --package-db="$db" --prefix="$out/parsec-inst" --disable-library-profiling &&
+  runghc Setup.hs build -v0 && runghc Setup.hs install -v0)
+bundled="$(ghc-pkg --global field parsec version --simple-output | head -1)"
+# Hide only the bundled version; the private one stays exposed.
+GHCFLAGS+=(-package-db "$db" -hide-package "parsec-$bundled")
+
+echo "== parsec-traced: upstream test suites"
+suites="$out/parsec-build/dist/build"
+for s in parsec-tests parsec-issue127 parsec-issue175; do
+  if "$suites/$s/$s" > "$out/$s.log" 2>&1; then echo "ok   $s"; else cat "$out/$s.log"; echo "FAIL $s"; status=1; fi
+done
+# parsec-issue171 asserts that a parse takes under 200 ms of CPU. That is a
+# machine-speed bound: unchanged upstream code takes about 245 ms on a 4-core
+# laptop. The bug it guards against was quadratic and took seconds, so the
+# bound here is 2000 ms, read from the time the test prints.
+"$suites/parsec-issue171/parsec-issue171" > "$out/issue171.log" 2>&1 || true
+ms="$(grep -oE '[0-9]+ milliseconds' "$out/issue171.log" | head -1 | cut -d' ' -f1)"
+if [ -n "$ms" ] && [ "$ms" -lt 2000 ]; then echo "ok   parsec-issue171 (${ms} ms, bound 2000)"
+else cat "$out/issue171.log"; echo "FAIL parsec-issue171 (${ms:-no time printed} ms, bound 2000)"; status=1; fi
 
 # listed FILE PATTERN-FILE: is FILE matched by a glob line in PATTERN-FILE?
 listed() {

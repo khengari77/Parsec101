@@ -1,4 +1,6 @@
 # Haskell files GHC should not type-check, as globs, one per line:
-# modules that only MicroHs can compile, and test inputs that are not programs.
+# modules that only MicroHs can compile, test inputs that are not programs, and
+# parsec-traced (it is built as a package, with its own flags, by ci/haskell-check.sh).
 spike/hs/P101Driver.hs
 crates/*/tests/corpus/*
+parsec-traced/*

@@ -24,7 +24,7 @@ Inside a job, every check runs even when an earlier one failed, so one run lists
 | --- | --- |
 | Lint | Repository hygiene (no symlinks or submodules, no file over 1 MiB, no binaries judged by NUL bytes or invalid UTF-8, no conflict markers, no CRLF, `.sh` files executable and nothing else); actionlint on the workflows; shellcheck on every script; ESLint and `tsc --checkJs` (strict, except that implicit `any` is allowed) on the JavaScript; Node unit tests; markdownlint; relative links and `#anchors` in Markdown |
 | Rust | Every `Cargo.toml` in the root workspace; rustfmt; clippy with warnings as errors, with and without features; extra lints on library code (truncating casts, since `usize` is 32 bits on wasm32, `dbg!`, `todo!`, printing, `mem::forget`, unsafe blocks without a `SAFETY:` comment); rustdoc with warnings as errors; cargo-deny; tests in release with debug assertions and overflow checks; the wasm32 build of `parse-check` against its size budget |
-| Haskell | hlint (every hint fails); GHC 9.4 `-Wall -Wcompat` and more, as errors, as Haskell2010 (the modules must also build under MicroHs), against the parsec version pinned in `spike/toolchain.env`, on every module GHC can compile |
+| Haskell | builds `parsec-traced/` and runs its upstream test suites (tasty); then hlint (every hint fails) and GHC 9.4 `-Wall -Wcompat` and more, as errors, as Haskell2010 (the modules must also build under MicroHs), against `parsec-traced/`, on every module GHC can compile |
 | MicroHs | The web build from the pins; size budgets; the build is static files only; the native smoke test (mhs and GHC print the same JSON); the session tests in Node; headless Chrome: each grammar's output equals GHC's, 1k and 100k inputs parse, the four runaway programs are stopped and the next run works; QuickCheck of the browser build against GHC |
 | App | Exactly one app; `trunk build --release`; the bundle is static files only and fits its size budget |
 
@@ -55,7 +55,7 @@ The repository is private, so runs use the account's Actions minutes. The build 
 
 The caches first fill when the first push to `main` runs the MicroHs, Haskell and Rust jobs, that is, when the Phase 0 code merges. Until then a push to `main` only runs Lint and saves nothing.
 
-- **Reuse of passing results.** For the Rust, Haskell and MicroHs jobs, `detect` hashes everything the job reads (its part's files, `ci/` and the workflow; for Rust every `*.rs` and `Cargo.toml` anywhere plus the Cargo, toolchain and lint config; for Haskell also the parsec pin in `spike/toolchain.env`). A job that starts reading a new file must add it to its hash in the `keys` step. After a job passes on `main`, that hash is recorded. A pull request whose inputs for that job are byte-for-byte the same doesn't run the job again; the run's summary says which jobs were reused. Pushes to `main` and the weekly run always run everything.
+- **Reuse of passing results.** For the Rust, Haskell and MicroHs jobs, `detect` hashes everything the job reads (its part's files, `ci/` and the workflow; for Rust every `*.rs` and `Cargo.toml` anywhere plus the Cargo, toolchain and lint config; for Haskell and MicroHs also `parsec-traced/`). A job that starts reading a new file must add it to its hash in the `keys` step. After a job passes on `main`, that hash is recorded. A pull request whose inputs for that job are byte-for-byte the same doesn't run the job again; the run's summary says which jobs were reused. Pushes to `main` and the weekly run always run everything.
 - The MicroHs job caches native `mhs` with its packages and the finished web build (about 15 MB), keyed on the pins and the build scripts. On a miss it rebuilds both from the pins (about 3 minutes).
 - Chrome for Testing is cached as the downloaded zip, which is checked against its sha256 every run before it is unzipped.
 - Rust builds are cached with `Swatinem/rust-cache`.
@@ -99,7 +99,7 @@ npx --prefix ci/js markdownlint-cli2 --config ci/js/.markdownlint-cli2.jsonc
 ci/check-workspace.sh
 cargo fmt --all -- --check && cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo deny --all-features --locked check
-PARSEC_SRC=path/to/parsec-3.1.18.0/src ci/haskell-check.sh   # needs ghc, QuickCheck and hlint
+ci/haskell-check.sh   # needs ghc with QuickCheck, tasty and tasty-hunit, and hlint
 ```
 
 The MicroHs job's steps are the commands in `spike/README.md`, plus `node ci/check-browser.cjs` on the benchmark output.

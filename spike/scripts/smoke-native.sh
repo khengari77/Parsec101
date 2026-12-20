@@ -3,10 +3,11 @@
 # run both on the short examples and compare the JSON output.
 # Usage: scripts/smoke-native.sh [WORKDIR]
 set -euo pipefail
-# GHC uses its bundled parsec unless PARSEC_SRC points at a parsec source tree
-# (e.g. the unpacked parsec-3.1.18.0/src), to match the version MicroHs uses.
-if [ -n "${PARSEC_SRC:-}" ]; then ghc_parsec=(-XCPP -hide-package parsec -i"$PARSEC_SRC"); else ghc_parsec=(-package parsec); fi
 here="$(cd "$(dirname "$0")/.." && pwd)"
+# GHC compiles the same parsec MicroHs uses, the repository's parsec-traced,
+# from source. PARSEC_SRC can point at another parsec source tree.
+PARSEC_SRC="$(cd "${PARSEC_SRC:-$here/../parsec-traced/src}" && pwd)"
+ghc_parsec=(-XCPP -hide-package parsec -i"$PARSEC_SRC")
 work="${1:-/tmp/parsec101-smoke}"; mkdir -p "$work"; work="$(cd "$work" && pwd)"
 export PATH="$HOME/.mcabal/bin:$PATH"
 status=0

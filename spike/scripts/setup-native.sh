@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Issues #1 and #2: build native MicroHs at the pinned commit, install it with
-# base into ~/.mcabal, then install the pinned Hackage packages, and the emsdk.
+# base into ~/.mcabal, then install the pinned Hackage packages, our parsec fork
+# (parsec-traced, from this repository), and the emsdk.
 # Usage: scripts/setup-native.sh DEPS_DIR
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -25,6 +26,10 @@ for pv in $HACKAGE_PKGS; do
   rm -rf "hackage/$pv"; tar -C hackage -xzf "$tgz"
   (cd "hackage/$pv" && mcabal install)
 done
+
+# parsec: the repository's fork, copied so the build never writes into the checkout
+rm -rf parsec-traced; cp -r "$here/../parsec-traced" parsec-traced
+(cd parsec-traced && mcabal install)
 
 # canvhs, only for the stock web build
 [ -d canvhs ] || git clone "$CANVHS_REPO" canvhs

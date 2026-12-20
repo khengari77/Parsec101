@@ -11,5 +11,6 @@
     "MD036": false
   },
   "globs": ["**/*.md"],
-  "ignores": ["**/node_modules/**", "target/**", "**/dist/**", ".task-notes/**"]
+  // parsec-traced/README.md and ChangeLog.md are upstream's, kept as they are.
+  "ignores": ["**/node_modules/**", "target/**", "**/dist/**", ".task-notes/**", "parsec-traced/README.md", "parsec-traced/ChangeLog.md", "dist-newstyle/**"]
 }
