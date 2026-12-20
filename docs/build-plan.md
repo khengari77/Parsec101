@@ -194,7 +194,7 @@ Phases 1 and 2 touch no UI, so the engine and runtime are proven with native and
 
 A wrong trace is worse than a plain UI bug, so most tests sit at the engine.
 
-- **Fork against upstream.** Run parsec’s own test suite against parsec-traced under GHC. It uses tasty, which MicroHs can’t build, so the fork’s MicroHs build is checked separately, with the GHC-against-MicroHs tests below. Under GHC, QuickCheck properties check that parse results and rendered errors match upstream parsec on random inputs for a set of sample grammars.
+- **Fork against upstream.** Run parsec’s own test suite against parsec-traced under GHC. It uses tasty, which is not known to build under MicroHs (untested), so the fork’s MicroHs build is checked separately, with the GHC-against-MicroHs tests below. Under GHC, QuickCheck properties check that parse results and rendered errors match upstream parsec on random inputs for a set of sample grammars.
 - **Trace invariants.** Committed spans nest properly, lie inside the consumed input, and each has a matching `ok` event in the attempt log.
 - **GHC against MicroHs.** Run the same harness natively under GHC and under MicroHs on a corpus of grammars and inputs; the JSON must be identical. This catches MicroHs semantic differences early.
 - **Contract.** Every golden file decodes with the Rust serde types.
