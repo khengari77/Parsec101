@@ -17,7 +17,7 @@ import { EditorState, Compartment, StateEffect, StateField, RangeSetBuilder, Pre
 import {
   EditorView, Decoration, WidgetType, keymap, lineNumbers, highlightActiveLine,
   highlightActiveLineGutter, drawSelection, highlightSpecialChars, placeholder as placeholderExt,
-  hoverTooltip,
+  showTooltip,
 } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import {
@@ -91,45 +91,48 @@ const p101TestStringTheme = EditorView.theme({
   '.cm-scroller': { lineHeight: 'var(--p101-leading-code)' },
 });
 
-/** A hover card for the span mark under the pointer: the innermost mark with a `data-label`. */
-const spanTooltip = (field) => hoverTooltip((view, pos, side) => {
-  let best = null;
-  view.state.field(field).between(Math.max(0, pos - 1), pos + 1, (from, to, deco) => {
-    const a = deco.spec.attributes;
-    if (!a || !a['data-label']) return;
-    if ((side < 0 && pos <= from) || (side > 0 && pos >= to) || pos < from || pos > to) return;
-    if (!best || to - from <= best.to - best.from) best = { from, to, a };
-  });
-  if (!best) return null;
-  return {
-    pos: best.from,
-    end: best.to,
+/** The hover card's DOM: `label :: range`, and `data-meta` under it. */
+function cardDom(attrs) {
+  const dom = document.createElement('div');
+  dom.className = 'p101-tooltip-card';
+  const sig = dom.appendChild(document.createElement('span'));
+  sig.className = 'p101-sig';
+  const name = sig.appendChild(document.createElement('bdi'));
+  name.className = 'p101-sig-name';
+  name.textContent = attrs['data-label'];
+  sig.append(' ');
+  const op = sig.appendChild(document.createElement('span'));
+  op.className = 'p101-sig-op';
+  op.textContent = '::';
+  sig.append(' ');
+  const ty = sig.appendChild(document.createElement('span'));
+  ty.className = 'p101-sig-type';
+  ty.textContent = attrs['data-range'] || '';
+  if (attrs['data-meta']) {
+    const meta = dom.appendChild(document.createElement('div'));
+    meta.className = 'p101-tooltip-meta';
+    meta.textContent = attrs['data-meta'];
+  }
+  return dom;
+}
+
+// The hover card for the span mark under the pointer (the test string). Set
+// from `markEvent`, not CodeMirror's hoverTooltip: the marks re-render as
+// the hover changes their class, which hoverTooltip can't follow.
+const setCardEffect = StateEffect.define();
+const cardField = StateField.define({
+  create: () => null,
+  update(card, tr) {
+    for (const e of tr.effects) if (e.is(setCardEffect)) card = e.value;
+    return card && tr.docChanged ? null : card;
+  },
+  provide: (f) => showTooltip.from(f, (card) => card && {
+    pos: card.from,
+    end: card.to,
     above: false,
-    create() {
-      const dom = document.createElement('div');
-      dom.className = 'p101-tooltip-card';
-      const sig = dom.appendChild(document.createElement('span'));
-      sig.className = 'p101-sig';
-      const name = sig.appendChild(document.createElement('bdi'));
-      name.className = 'p101-sig-name';
-      name.textContent = best.a['data-label'];
-      sig.append(' ');
-      const op = sig.appendChild(document.createElement('span'));
-      op.className = 'p101-sig-op';
-      op.textContent = '::';
-      sig.append(' ');
-      const ty = sig.appendChild(document.createElement('span'));
-      ty.className = 'p101-sig-type';
-      ty.textContent = best.a['data-range'] || '';
-      if (best.a['data-meta']) {
-        const meta = dom.appendChild(document.createElement('div'));
-        meta.className = 'p101-tooltip-meta';
-        meta.textContent = best.a['data-meta'];
-      }
-      return { dom };
-    },
-  };
-}, { hoverTime: 120 });
+    create: () => ({ dom: cardDom(card.attrs) }),
+  }),
+});
 
 /** The UTF-16 offset of code point `cp` in `text` (clamped to its end). */
 export function cpToUtf16(text, cp) {
@@ -263,7 +266,7 @@ export class P101Editor {
     if (o.language === 'haskell') exts.push(StreamLanguage.define(haskell));
     if (o.placeholder) exts.push(placeholderExt(o.placeholder));
     if (o.label) exts.push(EditorView.contentAttributes.of({ 'aria-label': o.label }));
-    if (o.variant === 'teststring') exts.push(p101TestStringTheme, spanTooltip(marksField));
+    if (o.variant === 'teststring') exts.push(p101TestStringTheme, cardField);
     this.view = new EditorView({ state: EditorState.create({ doc: o.doc || '', extensions: exts }), parent });
   }
 
@@ -351,23 +354,41 @@ export class P101Editor {
   setMarkHandler(handler) { this.onMark = handler; }
 
   markEvent(kind, ev) {
-    if (!this.onMark) return false;
     let span = '';
-    if (ev) {
+    if (ev && kind !== 'leave') {
       const el = ev.target instanceof Element ? ev.target.closest('[data-span]') : null;
       if (el && this.view.contentDOM.contains(el)) span = el.getAttribute('data-span') || '';
     }
     if (kind === 'hover') {
       if (span === this.hoveredSpan) return false;
       this.hoveredSpan = span;
+      this.showCard(span);
     } else if (kind === 'leave') {
       if (this.hoveredSpan === null) return false;
       this.hoveredSpan = null;
+      this.showCard('');
     } else if (kind === 'click' && !this.view.state.selection.main.empty) {
       return false;
     }
-    this.onMark(kind, span);
+    if (this.onMark) this.onMark(kind, span);
     return false;
+  }
+
+  /** Shows the hover card for the mark whose `data-span` is `span` ('' hides it). */
+  showCard(span) {
+    if (this.view.state.field(cardField, false) === undefined) return;
+    let card = null;
+    if (span) {
+      this.view.state.field(marksField).between(0, this.view.state.doc.length, (from, to, deco) => {
+        const a = deco.spec.attributes;
+        if (a && a['data-span'] === span && a['data-label']) {
+          card = { from, to, attrs: a };
+          return false;
+        }
+        return undefined;
+      });
+    }
+    this.view.dispatch({ effects: setCardEffect.of(card) });
   }
 
   destroy() {
