@@ -1,1 +1,1 @@
-["let x in y", "letx in", "ab", "ac", "xz", "x1", "lets .", "in let.", ""]
+["let x in y", "letx in", "in let", "#ab", "x #ac", "#xz", "#xq", "#?", "#", "lets .", ""]

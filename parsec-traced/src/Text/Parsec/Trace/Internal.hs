@@ -47,9 +47,13 @@ data TraceOptions = TraceOptions
     }
     deriving ( Eq, Show )
 
--- | Labels only, and at most 10,000 events and 10,000 spans.
+-- | Labels only, and at most 2,000 events and 2,000 spans. In the browser
+-- build (MicroHs), printing the trace JSON takes most of a traced run's
+-- time, and the JSON grows with the events: for a 1,000-character
+-- expression it is 227 KB at this cap, against 716 KB at 10,000. A caller
+-- that wants more raises 'traceCap'.
 defaultTraceOptions :: TraceOptions
-defaultTraceOptions = TraceOptions { traceTokens = False, traceCap = 10000 }
+defaultTraceOptions = TraceOptions { traceTokens = False, traceCap = 2000 }
 
 data EventKind
     = EvEnter         -- ^ a labelled parser starts

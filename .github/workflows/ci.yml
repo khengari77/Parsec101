@@ -80,9 +80,10 @@ jobs:
         # Rust: every crate wherever it lives, plus Cargo, toolchain, clippy, rustfmt and deny config,
         # and the golden trace files, which crates/trace-contract's tests decode.
         # Haskell and MicroHs: also parsec-traced/, the parsec both build against.
+        # Haskell also reads spike/grammars/*/examples.json, the golden files' inputs.
         env:
           RUST_HASH: ${{ hashFiles('**/Cargo.toml', 'Cargo.lock', '**/*.rs', 'crates/**', '.cargo/**', 'rust-toolchain', 'rust-toolchain.toml', 'clippy.toml', '.clippy.toml', 'rustfmt.toml', '.rustfmt.toml', 'deny.toml', 'parsec-traced/golden/**', 'ci/**', '.github/workflows/ci.yml') }}
-          HASKELL_HASH: ${{ hashFiles('**/*.hs', 'parsec-traced/**', 'ci/**', '.github/workflows/ci.yml') }}
+          HASKELL_HASH: ${{ hashFiles('**/*.hs', 'parsec-traced/**', 'spike/grammars/**', 'ci/**', '.github/workflows/ci.yml') }}
           MICROHS_HASH: ${{ hashFiles('spike/**', 'parsec-traced/**', 'ci/**', '.github/workflows/ci.yml') }}
         run: |
           {

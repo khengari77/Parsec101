@@ -59,8 +59,9 @@ function firstDiff(/** @type {string} */ a, /** @type {string} */ b) {
   const forgeX = await s.run({ source: header + traced + 'parser :: Parsec String () Int\nparser = trace forged (error "boom")\n', harness, examples: ['ok'] });
   check('a traced fake result, then a throw -> runtime-error', forgeX.phase === 'runtime-error', JSON.stringify(forgeX).slice(0, 300));
   // The golden-only grammars print what GHC printed into their golden
-  // files, byte for byte: non-ASCII input and labels as raw UTF-8 (#17),
-  // commit and rewind events, token events, and the cap.
+  // files: the same text once the output is decoded from UTF-8. They cover
+  // non-ASCII input and labels as raw UTF-8 (#17), every event kind for
+  // labels and tokens, and the cap.
   const golden = path.join(__dirname, '..', '..', 'parsec-traced', 'golden');
   for (const g of fs.readdirSync(path.join(golden, 'grammars')).sort()) {
     const dir = path.join(golden, 'grammars', g);
@@ -72,7 +73,7 @@ function firstDiff(/** @type {string} */ a, /** @type {string} */ b) {
       tokens: opt('tokens'),
     });
     const want = fs.readFileSync(path.join(golden, g + '.json'), 'utf8').replace(/\n$/, '');
-    check('golden ' + g + ': same bytes as GHC', r.phase === 'run' && r.json === want,
+    check('golden ' + g + ': same text as GHC', r.phase === 'run' && r.json === want,
       r.phase === 'run' ? firstDiff(r.json, want) : JSON.stringify(r).slice(0, 300));
   }
   // Examples-only edit: same source, so the session skips the re-import.

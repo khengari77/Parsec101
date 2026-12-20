@@ -100,7 +100,7 @@ if [ -f spike/test/Differential.hs ]; then
     g=$(basename "$gdir")
     for gen in spike/test/gen/"$g" spike/test/gen/"$g"-*; do
       [ -f "$gen/Gen.hs" ] || continue
-      tc "$(basename "$gen")" -i"$gdir" -ispike/hs -i"$gen" spike/test/Differential.hs
+      tc "$(basename "$gen")" -i"$gdir" -i"$gen" spike/test/Differential.hs
       compiled+=("$gdir"UserParser.hs "$gen/Gen.hs" spike/test/Differential.hs)
     done
     tc "harness-$g" -i"$gdir" spike/hs/Harness.hs

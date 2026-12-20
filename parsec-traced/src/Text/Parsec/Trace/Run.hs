@@ -24,9 +24,12 @@ module Text.Parsec.Trace.Run
     , jstr
     ) where
 
-import Control.Exception ( SomeException, evaluate, try )
-import Data.List ( intercalate, nub )
+import Control.Exception ( evaluate, try )
+import Data.Char ( isSpace )
+import Data.List ( nub )
 import System.IO
+import System.IO.Error ( isDoesNotExistError )
+import Text.Read ( readMaybe )
 
 import Text.Parsec.Error
 import Text.Parsec.Pos ( sourceColumn, sourceLine )
@@ -46,62 +49,94 @@ defaultRunOptions = RunOptions { runLimit = Just 200, runTrace = defaultTraceOpt
 
 -- | Runs the parser on every example in the directory @ex/@ and prints the
 -- JSON document on one line, between markers:
--- @\@\@BEGIN\<nonce>\@\@{...}\@\@END\<nonce>\@\@@.
+-- @\@\@BEGIN\<nonce>\@\@{...}\@\@END\<nonce>\@\@@. The parser reads a
+-- 'String' and has no user state (@'Parsec' String () a@).
 --
 -- @ex/@ holds @n@, the number of examples, and the examples @0@ to @n-1@;
 -- optionally @limit@ (characters of each value kept, 200 by default, 0
 -- keeps all), @cap@ (the trace's cap, 'traceCap' by default), @tokens@ (1
--- for token events) and @nonce@ (a word the caller picks for each run, so
--- that text the parser prints itself can't pass for the result; empty by
--- default). Files are read, and the output written, as UTF-8.
+-- for token events, 0 for none, the default) and @nonce@ (a word the
+-- caller picks for each run, so that text the parser prints itself can't
+-- pass for the result; empty by default). An empty @limit@, @cap@ or
+-- @tokens@ is the same as none, so a caller that keeps old files around
+-- can ask for the default without knowing it. Files are read, and the
+-- output written, as UTF-8.
+--
+-- Every file is read, and every number checked, before anything is
+-- printed: a missing or malformed one is an 'IOError' naming it. The
+-- document itself is written as it is rendered, so if the parser throws
+-- (@error@, @undefined@, a @many@ of a parser that accepts nothing), the
+-- line stops where it was and has no END marker. A caller takes only a
+-- line with both markers as a result.
 runExamples :: Show a => Parsec String () a -> IO ()
 runExamples p = do
     hSetEncoding stdout utf8
-    n <- required "n"
-    inputs <- mapM (required . show) [0 .. read n - 1 :: Int]
-    limit <- setting "limit" 200
-    cap <- setting "cap" (traceCap defaultTraceOptions)
-    tokens <- setting "tokens" (0 :: Int)
-    nonce <- maybe "" (filter (/= '\n')) <$> readEx "nonce"
+    n <- number "n" Nothing
+    inputs <- mapM (required . show) [0 .. n - 1]
+    limit <- number "limit" (Just 200)
+    cap <- number "cap" (Just (traceCap defaultTraceOptions))
+    tokens <- number "tokens" (Just 0)
+    nonce <- maybe "" (filter (not . isSpace)) <$> readEx "nonce"
     let o = RunOptions
               { runLimit = if limit <= 0 then Nothing else Just limit
               , runTrace = defaultTraceOptions { traceCap = cap, traceTokens = tokens /= 0 } }
     putStrLn ("@@BEGIN" ++ nonce ++ "@@" ++ renderRun o p inputs ++ "@@END" ++ nonce ++ "@@")
     hFlush stdout
   where
-    required name = readEx name >>= maybe (ioError (userError ("ex/" ++ name ++ " is missing"))) return
-    setting name def = maybe def read <$> readEx name
+    required name = readEx name >>= maybe (missing name) return
+    number :: String -> Maybe Int -> IO Int
+    number name def = do
+        m <- readEx name
+        case m of
+            Nothing -> maybe (missing name) return def
+            Just s | Just d <- def, all isSpace s -> return d
+            Just s -> case readMaybe (trim s) of
+                Just k -> return k
+                Nothing -> ioError (userError ("ex/" ++ name ++ ": not a whole number: " ++ show s))
+    missing name = ioError (userError ("ex/" ++ name ++ " is missing"))
+    trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
 
--- | The file @ex/\<name>@, read whole as UTF-8, or 'Nothing' if it can't
--- be read.
+-- | The file @ex/\<name>@, read whole as UTF-8, or 'Nothing' if there is
+-- no such file. Any other failure (unreadable, not UTF-8) is an 'IOError'
+-- naming the file.
 readEx :: String -> IO (Maybe String)
 readEx name = do
     r <- try $ do
-        h <- openFile ("ex/" ++ name) ReadMode
+        h <- openFile path ReadMode
         hSetEncoding h utf8
         s <- hGetContents h
         _ <- evaluate (length s)
         hClose h
         return s
-    return (either (\e -> const Nothing (e :: SomeException)) Just r)
+    case r of
+        Right s -> return (Just s)
+        Left e
+            | isDoesNotExistError e -> return Nothing
+            | otherwise -> ioError (userError (path ++ ": " ++ show e))
+  where
+    path = "ex/" ++ name
 
 -- | The JSON document for a batch of examples.
 renderRun :: Show a => RunOptions -> Parsec String () a -> [String] -> String
 renderRun o p inputs =
-    "{\"version\":1,\"phase\":\"run\",\"examples\":["
-    ++ intercalate "," (map (renderExample o p) inputs) ++ "]}"
+    ( str "{\"version\":1,\"phase\":\"run\",\"examples\":"
+    . arr (map (renderExampleS o p) inputs)
+    . chr '}' ) ""
 
 -- | The JSON object for one example.
 renderExample :: Show a => RunOptions -> Parsec String () a -> String -> String
-renderExample o p input = obj
-    [ ("input", jstr input)
-    , ("status", jstr (either (const "fail") (const "ok") res))
-    , ("value", either (const "null") (jstr . maybe id cut (runLimit o) . show) res)
-    , ("consumed", show (traceConsumed tr))
+renderExample o p input = renderExampleS o p input ""
+
+renderExampleS :: Show a => RunOptions -> Parsec String () a -> String -> ShowS
+renderExampleS o p input = obj
+    [ ("input", jstrS input)
+    , ("status", str (either (const "\"fail\"") (const "\"ok\"") res))
+    , ("value", either (const (str "null")) (jstrS . maybe id cut (runLimit o) . show) res)
+    , ("consumed", shows (traceConsumed tr))
     , ("spans", arr (map spanJ (spanTree (traceSpans tr))))
     , ("attempts", arr (map eventJ (traceEvents tr)))
-    , ("error", either errorJ (const "null") res)
-    , ("truncated", if traceTruncated tr then "true" else "false")
+    , ("error", either errorJ (const (str "null")) res)
+    , ("truncated", str (if traceTruncated tr then "true" else "false"))
     ]
   where
     (res, tr) = runParserTraced (runTrace o) p () "" input
@@ -128,46 +163,46 @@ spanTree = go []
         let (kids, others) = span (\(Node k _) -> spanDepth k > spanDepth s) pending
         in go (Node s (reverse kids) : others) rest
 
-spanJ :: Tree -> String
+spanJ :: Tree -> ShowS
 spanJ (Node s kids) = obj
-    [ ("name", jstr (spanName s))
-    , ("start", show (spanStart s))
-    , ("end", show (spanEnd s))
+    [ ("name", jstrS (spanName s))
+    , ("start", shows (spanStart s))
+    , ("end", shows (spanEnd s))
     , ("children", arr (map spanJ kids))
     ]
 
 ------------------------------------------------------------------------------
 -- Events and errors
 
--- | An event; @end@ only for the kinds that end (ok and the two failures),
--- and @token@ only on token events.
-eventJ :: Event -> String
+-- | An event: @end@ on every kind but @enter@, and @token@ only on token
+-- events.
+eventJ :: Event -> ShowS
 eventJ e = obj $
-    [ ("ev", jstr name), ("label", jstr (evLabel e)), ("at", show (evAt e)) ]
-    ++ [ ("end", show (evEnd e)) | ends ]
-    ++ [ ("depth", show (evDepth e)) ]
-    ++ [ ("token", "true") | evToken e ]
+    [ ("ev", str name), ("label", jstrS (evLabel e)), ("at", shows (evAt e)) ]
+    ++ [ ("end", shows (evEnd e)) | evKind e /= EvEnter ]
+    ++ [ ("depth", shows (evDepth e)) ]
+    ++ [ ("token", str "true") | evToken e ]
   where
-    (name, ends) = case evKind e of
-        EvEnter        -> ("enter", False)
-        EvOk           -> ("ok", True)
-        EvFailEmpty    -> ("fail-empty", True)
-        EvFailConsumed -> ("fail-consumed", True)
-        EvRewind       -> ("rewind", False)
-        EvCommit       -> ("commit", False)
+    name = case evKind e of
+        EvEnter        -> "\"enter\""
+        EvOk           -> "\"ok\""
+        EvFailEmpty    -> "\"fail-empty\""
+        EvFailConsumed -> "\"fail-consumed\""
+        EvRewind       -> "\"rewind\""
+        EvCommit       -> "\"commit\""
 
 -- | An error. @unexpected@, @expected@ and @messages@ are what parsec's
 -- own rendering (@rendered@) shows, in its order: empty and repeated
 -- entries dropped, and a system "unexpected" only when there is no other.
-errorJ :: ParseError -> String
+errorJ :: ParseError -> ShowS
 errorJ err = obj
-    [ ("offset", show (errorOffset err))
-    , ("line", show (sourceLine pos))
-    , ("column", show (sourceColumn pos))
-    , ("unexpected", arr (map jstr unexpected))
-    , ("expected", arr (map jstr (clean [ m | Expect m <- msgs ])))
-    , ("messages", arr (map jstr (clean [ m | Message m <- msgs ])))
-    , ("rendered", jstr (show err))
+    [ ("offset", shows (errorOffset err))
+    , ("line", shows (sourceLine pos))
+    , ("column", shows (sourceColumn pos))
+    , ("unexpected", arr (map jstrS unexpected))
+    , ("expected", arr (map jstrS (clean [ m | Expect m <- msgs ])))
+    , ("messages", arr (map jstrS (clean [ m | Message m <- msgs ])))
+    , ("rendered", jstrS (show err))
     ]
   where
     pos = errorPos err
@@ -178,31 +213,43 @@ errorJ err = obj
         (us, _)     -> clean us
 
 ------------------------------------------------------------------------------
--- JSON
+-- JSON, as 'ShowS' so the document is built in one pass
 
-obj :: [(String, String)] -> String
-obj kvs = "{" ++ intercalate "," [ jstr k ++ ":" ++ v | (k, v) <- kvs ] ++ "}"
+str :: String -> ShowS
+str = showString
 
-arr :: [String] -> String
-arr xs = "[" ++ intercalate "," xs ++ "]"
+chr :: Char -> ShowS
+chr = showChar
 
--- | A JSON string. Other code points are written as they are (the output
--- is UTF-8), except control characters, surrogates (which UTF-8 can't
--- carry) and \'\@\', which is escaped so that no string can contain the
--- markers around the document.
+obj :: [(String, ShowS)] -> ShowS
+obj kvs = chr '{' . commas [ chr '"' . str k . str "\":" . v | (k, v) <- kvs ] . chr '}'
+
+arr :: [ShowS] -> ShowS
+arr xs = chr '[' . commas xs . chr ']'
+
+commas :: [ShowS] -> ShowS
+commas []       = id
+commas (x : xs) = x . foldr (\y acc -> chr ',' . y . acc) id xs
+
+-- | A JSON string. Code points are written as they are (the output is
+-- UTF-8), except @"@, @\\@ and control characters below U+0020, which are
+-- escaped; \'\@\', escaped so that no string can contain the markers
+-- around the document; and surrogates (U+D800 to U+DFFF), which neither
+-- UTF-8 nor a JSON decoder accepts alone, written as U+FFFD.
 jstr :: String -> String
-jstr s = "\"" ++ concatMap esc s ++ "\""
+jstr s = jstrS s ""
+
+jstrS :: String -> ShowS
+jstrS s rest = '"' : foldr esc ('"' : rest) s
   where
-    esc '"'  = "\\\""
-    esc '\\' = "\\\\"
-    esc '\n' = "\\n"
-    esc '\r' = "\\r"
-    esc '\t' = "\\t"
-    esc '@'  = "\\u0040"
-    esc c | c < ' ' || (c >= '\xD800' && c <= '\xDFFF') = "\\u" ++ pad4 (hex (fromEnum c))
-          | otherwise = [c]
-    pad4 h = replicate (4 - length h) '0' ++ h
-    hex 0 = "0"
-    hex k = go k ""
-      where go 0 acc = acc
-            go m acc = go (m `div` 16) ("0123456789abcdef" !! (m `mod` 16) : acc)
+    esc '"'  r = '\\' : '"' : r
+    esc '\\' r = '\\' : '\\' : r
+    esc '\n' r = '\\' : 'n' : r
+    esc '\r' r = '\\' : 'r' : r
+    esc '\t' r = '\\' : 't' : r
+    esc '@'  r = "\\u0040" ++ r
+    esc c r
+        | c < ' ' = '\\' : 'u' : '0' : '0' : hexDigit (fromEnum c `div` 16) : hexDigit (fromEnum c `mod` 16) : r
+        | c >= '\xD800' && c <= '\xDFFF' = '\xFFFD' : r
+        | otherwise = c : r
+    hexDigit k = "0123456789abcdef" !! k

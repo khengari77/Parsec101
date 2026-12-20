@@ -4,7 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
-use trace_contract::{Event, Example, Span, Status, TraceDoc};
+use std::collections::HashSet;
+
+use trace_contract::{Attempt, Event, Example, Span, Status, TraceDoc};
 
 fn golden_files() -> Vec<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../parsec-traced/golden");
@@ -41,43 +43,98 @@ fn example_ok(e: &Example, at: &str) {
     if let Some(err) = &e.error {
         assert!(err.offset <= len, "{at}: error offset past the input");
     }
-    spans_ok(&e.spans, 0, if e.status == Status::Ok { e.consumed } else { len }, at);
+    if e.status == Status::Fail {
+        assert!(e.spans.is_empty(), "{at}: spans on a failed parse");
+    }
+    spans_ok(&e.spans, 0, e.consumed, at);
     for a in &e.attempts {
         assert_eq!(a.end.is_some(), a.ev.has_end(), "{at}: {a:?}");
         if let Some(end) = a.end {
             assert!(a.at <= end && end <= len, "{at}: {a:?}");
         }
     }
+    attempts_nest(e, at);
+}
+
+/// Labels nest. Every `enter` is closed by an `ok` or a failure with the
+/// same label, `at` and depth. Rewinds, commits and token events sit at
+/// the depth of the labels open around them. Rewinds and commits name the
+/// innermost of those labels. Every label is closed, unless the trace is
+/// truncated.
+fn attempts_nest(e: &Example, at: &str) {
+    let mut open: Vec<&Attempt> = Vec::new();
+    for (i, a) in e.attempts.iter().enumerate() {
+        let at = format!("{at} attempt {i} {a:?}");
+        let height = open.len() as u32;
+        match (a.ev, a.token) {
+            (Event::Enter, true) => panic!("{at}: a token event never enters"),
+            (Event::Enter, false) => {
+                assert_eq!(a.depth, height, "{at}: depth is not the number of open labels");
+                open.push(a);
+            }
+            (Event::Ok | Event::FailEmpty | Event::FailConsumed, false) => {
+                let enter = open.pop().unwrap_or_else(|| panic!("{at}: closes no label"));
+                assert!(
+                    enter.label == a.label && enter.at == a.at && enter.depth == a.depth,
+                    "{at}: closes {enter:?}"
+                );
+            }
+            (Event::Rewind | Event::Commit, true) => panic!("{at}: a token event never rewinds or commits"),
+            (ev, _) => {
+                assert_eq!(a.depth, height, "{at}: depth is not the number of open labels");
+                if matches!(ev, Event::Rewind | Event::Commit) {
+                    let inner = open.last().map_or("", |o| o.label.as_str());
+                    assert_eq!(a.label, inner, "{at}: not the innermost label");
+                }
+            }
+        }
+    }
+    assert!(open.is_empty() || e.truncated, "{at}: labels left open: {open:?}");
+}
+
+/// What one golden file exercises.
+#[derive(Default)]
+struct Coverage {
+    events: HashSet<(Event, bool)>,
+    truncated: bool,
 }
 
 #[test]
 fn every_golden_file_decodes() {
     let files = golden_files();
     assert!(files.len() >= 7, "expected the golden files, found {files:?}");
-    let mut events = std::collections::HashSet::new();
-    let mut tokens = false;
-    let mut truncated = false;
+    let mut cover = std::collections::HashMap::new();
     for f in &files {
         let text = std::fs::read_to_string(f).unwrap();
         let name = f.display().to_string();
         assert_eq!(text.lines().count(), 1, "{name}: one line");
         let doc: TraceDoc = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert_eq!(doc.version, 1, "{name}");
         let back = serde_json::to_value(&doc).unwrap();
         let orig: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(back, orig, "{name}: re-encoding changes the document");
+        let mut c = Coverage::default();
         for (i, e) in doc.examples.iter().enumerate() {
             example_ok(e, &format!("{name} example {i}"));
-            events.extend(e.attempts.iter().map(|a| a.ev));
-            tokens |= e.attempts.iter().any(|a| a.token);
-            truncated |= e.truncated;
+            c.events.extend(e.attempts.iter().map(|a| (a.ev, a.token)));
+            c.truncated |= e.truncated;
         }
+        cover.insert(f.file_stem().unwrap().to_string_lossy().into_owned(), c);
     }
-    // The corpus exercises every part of the contract.
+    // The grammars written for the goldens exercise what they were written
+    // for, so a change to one cannot quietly drop it.
+    let choice = &cover["choice"].events;
     for ev in [Event::Enter, Event::Ok, Event::FailEmpty, Event::FailConsumed, Event::Rewind, Event::Commit] {
-        assert!(events.contains(&ev), "no golden file has a {ev:?} event");
+        assert!(choice.contains(&(ev, false)), "choice.json has no label {ev:?} event");
     }
-    assert!(tokens && truncated, "the goldens need token events and a truncated trace");
+    for ev in [Event::Ok, Event::FailEmpty, Event::FailConsumed] {
+        assert!(choice.contains(&(ev, true)), "choice.json has no token {ev:?} event");
+    }
+    assert!(cover["capped"].truncated, "capped.json is not truncated");
+    let unicode = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../parsec-traced/golden/unicode.json"),
+    )
+    .unwrap();
+    assert!(unicode.contains('\u{FFFD}'), "unicode.json lost its surrogate label");
 }
 
 #[test]
@@ -86,4 +143,17 @@ fn unknown_fields_are_refused() {
     assert!(serde_json::from_str::<TraceDoc>(doc).is_err());
     let ex = r#"{"version":1,"phase":"run","examples":[{"input":"","status":"ok","value":"()","consumed":0,"spans":[],"attempts":[{"ev":"enter","label":"x","at":0,"depth":0,"cost":1}],"error":null,"truncated":false}]}"#;
     assert!(serde_json::from_str::<TraceDoc>(ex).is_err());
+}
+
+#[test]
+fn other_versions_and_missing_keys_are_refused() {
+    let ok = r#"{"version":1,"phase":"run","examples":[{"input":"","status":"ok","value":"()","consumed":0,"spans":[],"attempts":[],"error":null,"truncated":false}]}"#;
+    assert!(serde_json::from_str::<TraceDoc>(ok).is_ok());
+    let v7 = ok.replace(r#""version":1"#, r#""version":7"#);
+    let e = serde_json::from_str::<TraceDoc>(&v7).unwrap_err().to_string();
+    assert!(e.contains("version 7"), "{e}");
+    for key in [r#""value":"()","#, r#""error":null,"#] {
+        let missing = ok.replace(key, "");
+        assert!(serde_json::from_str::<TraceDoc>(&missing).is_err(), "accepted without {key}");
+    }
 }

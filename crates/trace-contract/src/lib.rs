@@ -9,20 +9,48 @@
 //!
 //! Positions (`at`, `end`, `start`, `offset`, `consumed`) count Unicode code
 //! points from the start of the input, not bytes or UTF-16 units. Strings
-//! are UTF-8 JSON: the harness escapes `"`, `\`, control characters and `@`
-//! (as `\u0040`, so no string can contain a marker) and writes every other
-//! character raw.
+//! are UTF-8 JSON. The harness escapes `"` and `\`, writes `\n`, `\r` and
+//! `\t`, and writes the other characters below U+0020 as `\u00XX`. It writes
+//! `@` as `\u0040`, so no string can contain a marker. It replaces a
+//! surrogate code point (which a Haskell `String` can hold but UTF-8 cannot)
+//! with U+FFFD. Every other character, DEL and C1 controls included, is
+//! raw.
+//!
+//! The rules below hold for parsers that move only forwards through the
+//! input. A parser that rewrites the parser state (`setParserState`,
+//! `setInput`, `setPosition`) can put positions out of order. Spans may then
+//! not nest, and `end` may come before `at`.
 
 use serde::{Deserialize, Serialize};
+
+/// The contract's version: 1, and a document with any other number fails
+/// to decode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u32", into = "u32")]
+pub struct Version1;
+
+impl TryFrom<u32> for Version1 {
+    type Error = String;
+    fn try_from(v: u32) -> Result<Self, String> {
+        if v == 1 { Ok(Version1) } else { Err(format!("trace version {v}: this contract reads version 1")) }
+    }
+}
+
+impl From<Version1> for u32 {
+    fn from(_: Version1) -> u32 {
+        1
+    }
+}
 
 /// One run of the parser over the examples.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TraceDoc {
-    /// Always 1 for this contract.
-    pub version: u32,
-    /// Always [`Phase::Run`]: the harness prints a document only after the
-    /// module compiled and the run finished.
+    /// Always 1.
+    pub version: Version1,
+    /// Always [`Phase::Run`]. A module that fails to compile prints no
+    /// document. A parser that throws stops the output midway, so the line
+    /// has no END marker and there is no document either.
     pub phase: Phase,
     /// One entry per example, in the order given.
     pub examples: Vec<Example>,
@@ -45,21 +73,35 @@ pub struct Example {
     /// Whether the parse succeeded.
     pub status: Status,
     /// On success, `show` of the result, cut to the run's limit (default
-    /// 200 characters; a cut value ends in `...`). `None` on failure.
+    /// 200 characters; a cut value ends in `...`). `null` on failure; the
+    /// key is never left out.
+    #[serde(deserialize_with = "Option::deserialize")]
     pub value: Option<String>,
     /// Code points consumed: on success, where the parser stopped; on
     /// failure, how far it got.
     pub consumed: u64,
     /// The committed spans: labelled parsers that succeeded on the path the
     /// parse finally took. Siblings are in input order, children lie
-    /// within their parent. Spans of abandoned branches are not here.
+    /// within their parent. Spans of abandoned branches are not here, and
+    /// on failure there are none.
     pub spans: Vec<Span>,
     /// Every attempt, in the order it happened, backtracked ones included.
     pub attempts: Vec<Attempt>,
-    /// The parse error; `None` exactly when `status` is `ok`.
+    /// The parse error; `null` exactly when `status` is `ok`. The key is
+    /// never left out.
+    #[serde(deserialize_with = "Option::deserialize")]
     pub error: Option<ParseError>,
-    /// The trace hit its cap (default 10000 events and spans): `spans` and
-    /// `attempts` stop early. The result and error are still complete.
+    /// The trace hit its cap: at most that many events (default 2000), and
+    /// separately at most that many spans, are kept. The result and error
+    /// are complete either way.
+    ///
+    /// `attempts` is then the first events of the run. They usually reach
+    /// the cap well before the spans do, so `spans` may be complete.
+    /// Spans are recorded as each label ends, children before parents, so
+    /// the span cap drops the outermost spans first. Their children then
+    /// appear at the top level of `spans`. The flag is also set when a
+    /// branch that was later abandoned went past the span cap. In that
+    /// case the spans that remain can be complete.
     pub truncated: bool,
 }
 
@@ -93,15 +135,26 @@ pub struct Span {
 pub struct Attempt {
     /// What happened.
     pub ev: Event,
-    /// The label of the parser it happened to.
+    /// For a label's events, the label. For a token event, the token as
+    /// the parser shows it: the token it saw for a one-token parser (""
+    /// at the end of input), the string it expected for `string`. For
+    /// `rewind` and `commit`, the innermost label around the `try` or
+    /// `<|>` ("" at top level).
     pub label: String,
-    /// Where that parser started.
+    /// Where the labelled parser, the token parser, the `try` or the `<|>`
+    /// started.
     pub at: u64,
-    /// Where it stopped: present exactly for `ok`, `fail-empty` and
-    /// `fail-consumed`.
+    /// Absent for `enter`, present for every other event. For `ok`, where
+    /// the parser stopped. For the failures, `rewind` and `commit`, the
+    /// offset of the parse error. That can lie past `at` even for
+    /// `fail-empty`, when the error was merged from an earlier parser.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<u64>,
-    /// Nesting depth: 0 for an outermost label.
+    /// How many labels enclose the event. A label's `enter` and its `ok`
+    /// or failure share one depth, and the events inside it are one
+    /// deeper. Labels nest: each `enter` is closed by the next unclosed
+    /// `ok`, `fail-empty` or `fail-consumed` at its depth, unless the
+    /// trace is truncated first.
     pub depth: u32,
     /// The event belongs to a single token parser (`char`, `string`,
     /// `satisfy`...) rather than a label. Present, and true, only then;
@@ -131,9 +184,9 @@ pub enum Event {
 }
 
 impl Event {
-    /// Whether an attempt with this event carries `end`.
+    /// Whether an attempt with this event carries `end`: all but `enter`.
     pub fn has_end(self) -> bool {
-        matches!(self, Event::Ok | Event::FailEmpty | Event::FailConsumed)
+        self != Event::Enter
     }
 }
 

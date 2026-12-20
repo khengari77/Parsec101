@@ -78,9 +78,11 @@ main = runExamples parser  -- reads the examples, prints the JSON trace
 
 - `n` and `0` … `n-1`: the examples, as UTF-8;
 - `limit`: the cut for `value`, 200 by default, 0 for none;
-- `cap`: the trace's cap on events and spans, 10000 by default;
+- `cap`: the trace's cap on events and spans, 2000 by default;
 - `tokens`: `1` adds token-level events;
 - `nonce`: the marker suffix.
+
+An empty `limit`, `cap` or `tokens` file means the default.
 
 It prints the document on one line, between `@@BEGIN<nonce>@@` and `@@END<nonce>@@`. A hand-written JSON encoder avoids depending on aeson.
 
@@ -132,20 +134,31 @@ A failed example has `"status": "fail"`, `"value": null` and an error object. `m
 **Rules**
 
 - Offsets are code points from the start of the input; `end` is exclusive.
-- Spans nest by containment; siblings are in input order. Only committed spans appear: those on the path the parse finally took.
+- Spans nest by containment; siblings are in input order. Only committed spans appear: those on the path the parse finally took. A failed parse has none.
 - `attempts` lists every event in order, backtracked ones included. `ev` is one of these:
   - `enter`;
-  - `ok`, `fail-empty` or `fail-consumed`, which carry `end`;
+  - `ok`, `fail-empty` or `fail-consumed`;
   - `rewind`, when `try` turns a consuming failure into an empty one;
   - `commit`, when `<|>` skips its right side because the left side consumed.
-- Token-level events carry `"token": true`. The key is absent otherwise.
+- Every event but `enter` carries `end`: where the parser stopped for `ok`, and the parse error's offset for the others.
+- Labels nest. A label's `enter` and its `ok` or failure share a `depth`, the number of labels around it. `rewind` and `commit` are labelled with the innermost label around the `try` or `<|>` ("" at top level).
+- Token-level events carry `"token": true`, and the key is absent otherwise. They have no `enter`, and their label is the token.
+- `truncated` means the cap was reached: `attempts` is then the run's first events. A label's spans are recorded as it ends, so the span cap drops outer spans first.
+- These rules assume a parser that moves only forwards. `setParserState`, `setInput` and `setPosition` can break the ordering and the nesting.
+- `runExamples` takes a `Parsec String () a`: `String` input, no user state.
 - `value` is the `show` output, truncated.
-- Strings are UTF-8, with non-ASCII written raw. `@` is escaped as `\u0040`, so no string can contain a marker.
+- Strings are UTF-8, with non-ASCII written raw. `@` is escaped as `\u0040`, so no string can contain a marker. A surrogate code point, which UTF-8 cannot carry, becomes U+FFFD.
 - `rendered` is parsec’s own error text, so users see the message the library itself produces.
 - `"phase": "compile"` replaces `examples` with `diagnostics`: a list of `{ line, column, message }` from MicroHs.
 - Timeouts and worker crashes are reported by the worker client, not the engine, as `"phase": "timeout"` or `"phase": "crash"`.
 
-The Rust types in `crates/trace-contract` define the `run` document. Their structs refuse unknown fields. `parsec-traced/golden/*.json` are the documents GHC prints for the spike grammars and three golden-only grammars, which cover commit and rewind, non-ASCII input and labels, and the cap. `ci/golden.sh` rewrites them, and `ci/golden.sh --check` fails on any difference. The contract crate's tests decode every golden file. The MicroHs job's session test checks that the browser build prints the golden-only grammars byte for byte.
+The Rust types in `crates/trace-contract` define the `run` document. Their structs refuse unknown fields and any version but 1. `parsec-traced/golden/*.json` are the documents GHC prints for the spike grammars and three golden-only grammars:
+
+- `choice` covers every event kind, for labels and for tokens, and a `fail` message.
+- `unicode` covers non-ASCII input and labels, and a surrogate in a label.
+- `capped` covers the cap.
+
+`ci/golden.sh` rewrites the golden files, and `ci/golden.sh --check` fails on any difference. The contract crate's tests decode every golden file and check the rules above. The MicroHs job's session test checks that the browser build prints the same text for the golden-only grammars, decoded from UTF-8.
 
 ## Browser runtime: MicroHs in a worker
 
