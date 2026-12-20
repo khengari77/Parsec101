@@ -59,11 +59,16 @@ ui/scripts/dev.sh build --release --public-url /parsec101/   # for a sub-path (G
 | `snippets/ui-*/js/dist/p101-codemirror.js` | `ui/js/codemirror.js` and CodeMirror | `ui/js/build.mjs` (esbuild, trunk's `pre_build` hook), then wasm-bindgen |
 | `worker/*.js` | `runtime/worker/` | `ui/scripts/stage-build.sh` (`post_build` hook) |
 | `build/mhs-embed.{js,wasm}` | `$P101_BUILD_DIR` | the same |
-| `build/Harness.hs` | `spike/hs/Harness.hs` | the same |
-| `fixtures/golden/`, `fixtures/grammars/` | `parsec-traced/golden/`, `spike/grammars/` | the same |
+| `build/Harness.hs.txt` | `spike/hs/Harness.hs` | the same |
+| `fixtures/golden/<name>.json` | `parsec-traced/golden/*.json` | the same |
+| `fixtures/grammars/<name>/` | `spike/grammars/`, `parsec-traced/golden/grammars/` | the same; `UserParser.hs`, `cap` and `tokens` get a `.txt` suffix |
 | `style/` | `ui/style/` (agent A), linked from `index.html` | the same |
 
-The CodeMirror bundle `ui/js/dist/p101-codemirror.js` is committed. That way `cargo check` and `cargo clippy` work without npm. After you change `ui/js/codemirror.js`, run `node ui/js/build.mjs` and commit the bundle. Trunk does this on every build anyway, and it rewrites the file only when the bundle changes.
+Every file is copied, never linked, and has an extension a static host serves. CI's App bundle job runs `ci/check-static-bundle.sh` on the release dist: it refuses symlinks, executables, other file types (`.hs`, no extension) and more than 6,000,000 bytes after brotli.
+
+The release dist needs the MicroHs build, so CI must build or download it first and point `P101_BUILD_DIR` at it. Without it `stage-build.sh` warns, the site still loads, and fixture mode works, but no real runs.
+
+The CodeMirror bundle `ui/js/dist/p101-codemirror.js` is committed. That way `cargo check` and `cargo clippy` work without npm. After you change `ui/js/codemirror.js`, run `node ui/js/build.mjs` and commit the bundle. Trunk does this on every build anyway, and it rewrites the file only when the bundle changes. Without `ui/js/node_modules`, as in CI, `build.mjs` keeps the committed bundle.
 
 ## Checks
 
@@ -72,6 +77,15 @@ cargo fmt -p ui
 cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
 cargo test -p ui                  # native: derive.rs and bridge/marks.rs, the pure parts
 ```
+
+A browser smoke test, against a running `dev.sh serve`, checks that `?fixture=json` renders with marks, and that the worker returns a v1 trace for the JSON grammar:
+
+```sh
+npm ci --prefix runtime/e2e       # Playwright; or set P101_PLAYWRIGHT=/path/to/node_modules/playwright
+node ui/scripts/smoke.cjs http://127.0.0.1:8101/ chromium [/path/to/chrome]
+```
+
+The worker uses the default heap (32M cells, about 448 MiB of wasm memory). The run timeout is 30 s (`RUN_TIMEOUT_MS` in `runtime.rs`), not worker-client's default 5 s, because a run's time includes its compile.
 
 On a native target the crate is only `derive` and `bridge::marks`, so the workspace's native checks never compile Leptos. Keep `derive.rs` free of Leptos and web-sys for this reason.
 
