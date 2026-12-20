@@ -3,8 +3,8 @@
 //! Compile errors, refusals and runtime errors become editor diagnostics
 //! (a gutter dot and a wavy underline, with a hover card) and a message
 //! list under the editor; a click on a message's place puts the cursor
-//! there. They stay while the next run compiles, and go when a run
-//! succeeds.
+//! there. They come from `state.problem`, which the runtime keeps while
+//! the next run compiles and clears when a run succeeds.
 
 use crate::bridge::codemirror::{CodeEditor, Language};
 use crate::bridge::marks::EditorDiagnostic;
@@ -30,22 +30,18 @@ impl Problem {
     }
 }
 
-/// The problems a finished run reports, or `None` when it says nothing
-/// about the source (keep what is shown).
-fn problems_of(phase: &RunPhase) -> Option<Vec<Problem>> {
-    let RunPhase::Done(result) = phase else { return None };
-    match result {
-        RunResult::Compile(ds) | RunResult::Rejected(ds) => Some(
-            ds.iter()
-                .map(|d| Problem { line: d.line, column: d.column, message: d.message.clone() })
-                .collect(),
-        ),
-        RunResult::Runtime(message) => {
+/// The problems in an error the runtime keeps on screen.
+fn problems_of(problem: Option<&RunResult>) -> Vec<Problem> {
+    match problem {
+        Some(RunResult::Compile(ds) | RunResult::Rejected(ds)) => ds
+            .iter()
+            .map(|d| Problem { line: d.line, column: d.column, message: d.message.clone() })
+            .collect(),
+        Some(RunResult::Runtime(message)) => {
             let (line, column) = location_in(message).unzip();
-            Some(vec![Problem { line, column: column.flatten(), message: message.clone() }])
+            vec![Problem { line, column: column.flatten(), message: message.clone() }]
         }
-        RunResult::Trace(_) | RunResult::TimedOut => Some(Vec::new()),
-        RunResult::Crashed(_) | RunResult::Broken(_) => None,
+        _ => Vec::new(),
     }
 }
 
@@ -69,6 +65,7 @@ fn badge(run: &RunState) -> Option<(&'static str, String)> {
             RunResult::TimedOut => ("warn", "timed out".to_string()),
             RunResult::Crashed(_) => ("fail", "crashed".to_string()),
             RunResult::Broken(_) => ("fail", "unavailable".to_string()),
+            RunResult::Cancelled => ("warn", "cancelled".to_string()),
         },
     })
 }
@@ -88,13 +85,9 @@ pub fn SourcePanel(
     height: Signal<Option<f64>>,
 ) -> impl IntoView {
     let state = use_app_state();
-    // TODO(runtime): agent C's sticky `state.problem` can replace this.
-    let problems = RwSignal::new(Vec::<Problem>::new());
-    Effect::new(move |_| {
-        if let Some(p) = state.run.with(|r| problems_of(&r.phase)) {
-            problems.set(p);
-        }
-    });
+    // The runtime keeps the error while the fix compiles and clears it on
+    // the next trace.
+    let problems = Memo::new(move |_| state.problem.with(|p| problems_of(p.as_ref())));
     let diagnostics = Signal::derive(move || {
         problems.with(|ps| {
             ps.iter()

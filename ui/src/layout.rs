@@ -119,6 +119,7 @@ pub fn Layout() -> impl IntoView {
                     <ModeSwitch />
                 </RailSection>
                 <panels::gallery::GalleryPanel />
+                <panels::settings::SettingsPanel />
                 <div class="p101-rail-foot">
                     <button
                         class="p101-btn p101-btn--ghost p101-btn--sm"
@@ -173,7 +174,12 @@ pub fn Layout() -> impl IntoView {
                 on_reset=move || sizes.update(|s| s.right = None)
                 on_end=move || sizes.get_untracked().save()
             />
-            <aside class="p101-right-rail" aria-label="Results" node_ref=rail_right>
+            <aside
+                class="p101-right-rail"
+                aria-label="Results"
+                node_ref=rail_right
+                data-stale=move || state.stale.get().then_some("")
+            >
                 <panels::match_info::MatchInfoPanel />
                 <panels::error::ErrorPanel />
                 <panels::quickref::QuickrefPanel />
@@ -193,9 +199,7 @@ fn keyboard(left_collapsed: RwSignal<bool>) {
         let mod_key = e.ctrl_key() || e.meta_key();
         if mod_key && key == "Enter" {
             e.prevent_default();
-            // TODO(runtime): `state.run_now.notify()` once agent C's
-            // trigger lands; until then a run follows the next edit.
-            leptos::logging::log!("Parsec101: run now (Ctrl+Enter) needs the runtime's trigger");
+            state.run_now.notify();
             return;
         }
         let digit = key.chars().next().filter(|_| key.len() == 1).and_then(|c| c.to_digit(10));

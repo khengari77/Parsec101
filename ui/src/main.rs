@@ -3,14 +3,15 @@
 //! ui/CONTRACT.md.
 //!
 //! The app exists only on wasm32. On other targets only the pure modules
-//! (`derive`, `bridge::marks`) build, so `cargo test -p ui` runs their tests
-//! natively and the workspace's native checks never compile Leptos.
+//! (`derive`, `bridge::marks`, `content`, `permalink`'s codec) build, so
+//! `cargo test -p ui` runs their tests natively and the workspace's native
+//! checks never compile Leptos.
 
 #[cfg(target_arch = "wasm32")]
 mod app;
 #[allow(dead_code, reason = "the bridge's whole API; panels use it as they land")]
 mod bridge;
-#[cfg(target_arch = "wasm32")]
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod content;
 #[allow(dead_code)] // TODO(B): narrow once the tests panel uses it all
 mod derive;
@@ -20,7 +21,7 @@ mod fixture;
 mod layout;
 #[cfg(target_arch = "wasm32")]
 mod panels;
-#[cfg(target_arch = "wasm32")]
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod permalink;
 #[cfg(target_arch = "wasm32")]
 mod runtime;

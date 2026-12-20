@@ -1469,3 +1469,12 @@ textarea {
   text-underline-offset: 2px;
   cursor: pointer;
 }
+
+/* Results for an older state of the editors (state.stale): dimmed until the next trace. */
+.p101-right-rail[data-stale] .p101-rail-body,
+.p101-teststring[data-stale] .p101-span,
+[data-stale] .p101-tab .p101-dot,
+[data-stale] .p101-verdict {
+  opacity: 0.55;
+  transition: opacity 120ms ease;
+}

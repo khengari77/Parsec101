@@ -2,7 +2,7 @@
 //! renders the layout. Owned by the integrator; the bootstrap keeps it minimal.
 
 use crate::state::AppState;
-use crate::{fixture, layout, runtime};
+use crate::{fixture, layout, permalink, runtime};
 use leptos::prelude::*;
 
 /// The JSON grammar, the page's first content until the gallery has its own.
@@ -19,8 +19,11 @@ pub fn App() -> impl IntoView {
         provide_context(runtime::RawAnswer(RwSignal::new(None)));
         leptos::task::spawn_local(fixture::load(state, name));
     } else {
-        state.source.set(DEFAULT_SOURCE.to_owned());
-        state.set_example_texts(serde_json::from_str(DEFAULT_EXAMPLES).unwrap_or_default());
+        // A share link in the fragment wins over the default grammar.
+        if !permalink::restore(&state) {
+            state.source.set(DEFAULT_SOURCE.to_owned());
+            state.set_example_texts(serde_json::from_str(DEFAULT_EXAMPLES).unwrap_or_default());
+        }
         runtime::start(state);
     }
     view! { <layout::Layout /> }
