@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 156 32" width="156" height="32" role="img" aria-labelledby="p101-logo-title">
+  <title id="p101-logo-title">Parsec101</title>
+  <style>
+    .tile { fill: #6a3fa3; }
+    .lambda { fill: none; stroke: #ffffff; stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; }
+    .underline { fill: none; stroke: #f2b84b; stroke-width: 2.4; stroke-linecap: round; }
+    .word { fill: #1f1a26; font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif; font-size: 19px; font-weight: 650; letter-spacing: -0.2px; }
+    .num { fill: #6a3fa3; }
+    @media (prefers-color-scheme: dark) {
+      .tile { fill: #b896f2; }
+      .lambda { stroke: #1b1324; }
+      .word { fill: #ece7f2; }
+      .num { fill: #b896f2; }
+    }
+  </style>
+  <!-- The mark: a lambda on a plum tile, underlined like a highlighted span. -->
+  <rect class="tile" x="0" y="0" width="32" height="32" rx="8"/>
+  <path class="lambda" d="M9 6.5 H11.6 L23 23.5"/>
+  <path class="lambda" d="M16.6 14.4 L9.4 23.5"/>
+  <path class="underline" d="M8 27.2 H24"/>
+  <!-- The wordmark. -->
+  <text class="word" x="40" y="22.5">Parsec<tspan class="num">101</tspan></text>
+</svg>
