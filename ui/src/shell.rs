@@ -23,56 +23,6 @@ pub fn parser_type(source: &str) -> Option<String> {
     })
 }
 
-/// Labels that only mark layout, drawn as no span (their children still are).
-pub const QUIET_LABELS: [&str; 2] = ["white space", "space"];
-
-/// A span to draw: where it sits in the tree and its colour depth.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Flat {
-    /// Child indexes from the top-level list.
-    pub path: Vec<usize>,
-    /// The label.
-    pub name: String,
-    /// Start, in code points.
-    pub start: u64,
-    /// End, in code points.
-    pub end: u64,
-    /// Nesting among the drawn spans, from 1.
-    pub depth: usize,
-}
-
-/// The spans to draw, outermost first: quiet labels and empty spans are
-/// left out, and don't count for the depth of what is inside them.
-#[must_use]
-pub fn flatten(spans: &[Span]) -> Vec<Flat> {
-    fn walk(spans: &[Span], path: &mut Vec<usize>, depth: usize, out: &mut Vec<Flat>) {
-        for (i, s) in spans.iter().enumerate() {
-            path.push(i);
-            let shown = s.start < s.end && !QUIET_LABELS.contains(&s.name.as_str());
-            if shown {
-                out.push(Flat {
-                    path: path.clone(),
-                    name: s.name.clone(),
-                    start: s.start,
-                    end: s.end,
-                    depth: depth + 1,
-                });
-            }
-            walk(&s.children, path, depth + usize::from(shown), out);
-            path.pop();
-        }
-    }
-    let mut out = Vec::new();
-    walk(spans, &mut Vec::new(), 0, &mut out);
-    out
-}
-
-/// The `data-depth` colour for a nesting depth: 1 to 8, then round again.
-#[must_use]
-pub fn depth_attr(depth: usize) -> usize {
-    (depth.max(1) - 1) % 8 + 1
-}
-
 /// A path as a `data-span` value: `0.2.1`.
 #[must_use]
 pub fn path_key(path: &[usize]) -> String {
@@ -140,26 +90,6 @@ mod tests {
         assert_eq!(parser_type("module M where\nparser :: P JSON\nparser = x"), Some("P JSON".into()));
         assert_eq!(parser_type("parserX :: Int"), None);
         assert_eq!(parser_type("p = 1"), None);
-    }
-
-    #[test]
-    fn flatten_skips_quiet_and_empty_spans() {
-        let spans = vec![span(
-            "value",
-            0,
-            9,
-            vec![
-                span("white space", 0, 1, vec![]),
-                span("space", 1, 9, vec![span("number", 2, 4, vec![])]),
-                span("eof", 9, 9, vec![]),
-            ],
-        )];
-        let flat = flatten(&spans);
-        let got: Vec<_> = flat.iter().map(|f| (path_key(&f.path), f.name.as_str(), f.depth)).collect();
-        assert_eq!(got, vec![("0".into(), "value", 1), ("0.1.0".into(), "number", 2)]);
-        assert_eq!(depth_attr(1), 1);
-        assert_eq!(depth_attr(9), 1);
-        assert_eq!(depth_attr(10), 2);
     }
 
     #[test]

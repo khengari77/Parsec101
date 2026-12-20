@@ -181,7 +181,7 @@ pub fn highlight_marks(
             }
             Mark::new(conv.at(f.start), conv.at(f.end), class)
                 .attr("data-depth", depth_attr(f.shown_depth).to_string())
-                .attr("data-span", f.path.iter().map(ToString::to_string).collect::<Vec<_>>().join("."))
+                .attr("data-span", crate::shell::path_key(&f.path))
                 .attr("data-label", f.name.clone())
                 .attr("data-range", range_text(f.start, f.end))
         })
@@ -1947,22 +1947,45 @@ mod tests {
     }
 
     #[test]
-    fn marks_key_spans_as_the_shell_does() {
-        // tests.rs keys its marks with shell::flatten; these must match it.
+    fn mark_keys_lead_back_to_their_spans() {
+        // The test-string editor reads a hovered mark's `data-span` with
+        // shell::parse_path and shell::lineage: each key must lead back to
+        // the span the mark was drawn for.
         use crate::shell;
         for name in ["json", "expr", "unicode", "capped"] {
             for e in &golden(name).examples {
-                let marks = highlight_marks(&e.input, &e.spans, None, None);
-                let flat = shell::flatten(&e.spans);
-                assert_eq!(marks.len(), flat.len(), "{name}");
-                for (m, f) in marks.iter().zip(&flat) {
-                    assert_eq!(m.attrs["data-span"], shell::path_key(&f.path));
-                    assert_eq!(m.attrs["data-range"], format!("{}\u{2013}{}", f.start, f.end));
-                    assert_eq!(m.attrs["data-depth"], shell::depth_attr(f.depth).to_string());
-                    assert_eq!(m.attrs["data-label"], f.name);
+                for m in highlight_marks(&e.input, &e.spans, None, None) {
+                    let path = shell::parse_path(&m.attrs["data-span"]).expect(name);
+                    let lineage = shell::lineage(&e.spans, &path).expect(name);
+                    let (_, s) = lineage.last().expect(name);
+                    assert_eq!(m.attrs["data-label"], s.name, "{name}");
+                    assert_eq!(m.attrs["data-range"], format!("{}\u{2013}{}", s.start, s.end), "{name}");
                 }
             }
         }
+    }
+
+    #[test]
+    fn quiet_and_empty_spans_draw_nothing_nor_count_for_depth() {
+        let leaf = |n: &str, a, b| Span { name: n.into(), start: a, end: b, children: vec![] };
+        let spans = vec![Span {
+            name: "value".into(),
+            start: 0,
+            end: 9,
+            children: vec![
+                leaf("white space", 0, 1),
+                Span { name: "space".into(), start: 1, end: 9, children: vec![leaf("number", 2, 4)] },
+                leaf("eof", 9, 9),
+            ],
+        }];
+        let got: Vec<_> = highlight_marks("123456789", &spans, None, None)
+            .iter()
+            .map(|m| {
+                (m.attrs["data-span"].clone(), m.attrs["data-label"].clone(), m.attrs["data-depth"].clone())
+            })
+            .collect();
+        let want = |k: &str, l: &str, d: &str| (k.to_string(), l.to_string(), d.to_string());
+        assert_eq!(got, vec![want("0", "value", "1"), want("0.1.0", "number", "2")]);
     }
 
     #[test]

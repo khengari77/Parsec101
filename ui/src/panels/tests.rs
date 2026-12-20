@@ -14,10 +14,8 @@
 //! text, so a removed or edited tab never shows another string's result.
 
 use crate::bridge::codemirror::{CodeEditor, MarkEvent, Variant};
-use crate::bridge::marks::Mark;
-use crate::derive::cp_to_utf16;
 use crate::layout::Icon;
-use crate::shell::{depth_attr, flatten, lineage, parse_path, path_key, snippet, sync_text};
+use crate::shell::{lineage, parse_path, snippet, sync_text};
 use crate::state::{AppState, ExampleInput, Expect, use_app_state};
 use crate::verdict::{self, Verdict, Want};
 use leptos::prelude::*;
@@ -138,38 +136,10 @@ pub fn TestsPanel(
     });
     let result = Memo::new(move |_| selected_index.get().and_then(|i| result_for(state, i)));
     let spans = Memo::new(move |_| result.with(|r| r.as_ref().map(|r| r.spans.clone()).unwrap_or_default()));
-    let flat = Memo::new(move |_| spans.with(|s| flatten(s)));
-    let marks = Signal::derive(move || {
-        let input = text.get();
-        let selected = state.selected_span.get();
-        let hovered = state.hovered_span.get();
-        let to16 = |cp: u64| cp_to_utf16(&input, cp);
-        let mut marks: Vec<Mark> = flat.with(|fs| {
-            fs.iter()
-                .map(|f| {
-                    let mut class = String::from("p101-span");
-                    if selected.as_ref() == Some(&f.path) {
-                        class.push_str(" is-selected");
-                    }
-                    if hovered.as_ref() == Some(&f.path) {
-                        class.push_str(" is-hovered");
-                    }
-                    Mark::new(to16(f.start), to16(f.end), class)
-                        .attr("data-depth", depth_attr(f.depth).to_string())
-                        .attr("data-span", path_key(&f.path))
-                        .attr("data-label", f.name.clone())
-                        .attr("data-range", format!("{}\u{2013}{}", f.start, f.end))
-                })
-                .collect()
-        });
-        // Another view's hovered range (the tree, the debugger).
-        if hovered.is_none()
-            && let Some((from, to, _)) = state.hovered_range.get()
-        {
-            marks.push(Mark::new(to16(from as u64), to16(to as u64), "p101-span is-hovered"));
-        }
-        marks
-    });
+    // The span marks, the debugger's cursor, the error caret and other views'
+    // hovered range, shared with the analysis panels. None while the text on
+    // screen is not the one the trace was made from.
+    let marks = crate::panels::analysis::test_string_marks(state, text.into());
     let span_range = move |path: &[usize]| {
         spans.with_untracked(|s| {
             lineage(s, path).and_then(|l| l.last().map(|(_, s)| (s.start as usize, s.end as usize)))
@@ -244,7 +214,7 @@ pub fn TestsPanel(
             <header class="p101-panel-header">
                 <h2 class="p101-panel-title">"Test string"</h2>
                 <div class="p101-panel-meta">
-                    <span>{move || format!("{} code points", text.with(|t| t.chars().count()))}</span>
+                    <span>{move || code_points(text.with(|t| t.chars().count()))}</span>
                     <span class="p101-hint">"hover a span · click to select"</span>
                 </div>
             </header>
@@ -462,7 +432,8 @@ fn Crumbs(spans: Memo<Vec<trace_contract::Span>>) -> impl IntoView {
         spans.with(|s| {
             let l = lineage(s, &path)?;
             let (_, last) = l.last()?;
-            let range = format!("{}\u{2013}{} · {} code points", last.start, last.end, last.end - last.start);
+            let range =
+                format!("{}\u{2013}{} · {}", last.start, last.end, code_points(last.end - last.start));
             let items: Vec<(Vec<usize>, String, u64, u64)> =
                 l.iter().map(|(p, s)| (p.clone(), s.name.clone(), s.start, s.end)).collect();
             Some((items, range, path))
@@ -659,4 +630,9 @@ fn DiffView(diff: verdict::Diff) -> impl IntoView {
             </dd>
         </dl>
     }
+}
+
+/// `1 code point`, `3 code points`.
+fn code_points<N: std::fmt::Display + PartialEq + From<u8>>(n: N) -> String {
+    if n == N::from(1) { "1 code point".into() } else { format!("{n} code points") }
 }

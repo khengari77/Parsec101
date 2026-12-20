@@ -152,12 +152,7 @@ pub fn tag_view(status: Option<&'static str>, glyph: &'static str, word: &'stati
 /// the hovered range. UTF-16. Empty while `text` differs from the traced
 /// input (the trace is stale).
 ///
-/// Agent B's test-string editor calls this:
-/// `<CodeEditor text=text marks=test_string_marks(state, text.into()) .../>`.
-#[cfg_attr(
-    target_arch = "wasm32",
-    allow(dead_code, reason = "agent B's test-string editor calls it as it lands")
-)]
+/// The test-string editor (`panels::tests`) shows these.
 pub fn test_string_marks(state: AppState, text: Signal<String>) -> Signal<Vec<Mark>> {
     let cur = current(state);
     Signal::derive(move || {
