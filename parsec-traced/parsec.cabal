@@ -69,6 +69,7 @@ library
     Text.Parsec.Text.Lazy
     Text.Parsec.Token
     Text.Parsec.Trace
+    Text.Parsec.Trace.Run
     Text.ParserCombinators.Parsec
     Text.ParserCombinators.Parsec.Char
     Text.ParserCombinators.Parsec.Combinator

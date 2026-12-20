@@ -24,7 +24,7 @@ Our changes so far:
   offset is a hidden field of `SourcePos`; the trace travels as an extra
   argument of the internal continuations in `Text.Parsec.Prim`, so no
   exported type changes. Options: token events (off by default) and a cap on
-  events and spans (10000 by default; past it the result is marked
+  events and spans (2000 by default; past it the result is marked
   truncated, and 0 turns tracing off). The modules that hold the trace's
   internals (`Text.Parsec.Pos.Internal`, `Text.Parsec.Prim.Internal`,
   `Text.Parsec.Trace.Internal`) are hidden: they are not part of the API.
@@ -40,6 +40,17 @@ Our changes so far:
   allocation. The cost is the larger `SourcePos` and one more value captured
   by each continuation, spread thinly. Space is constant, as upstream's.
   Traced cost is measured in the browser build (`docs/phase1-results.md`).
+- `Text.Parsec.Trace.Run` (a new module) is the playground's harness:
+  `runExamples parser` reads the examples from `ex/`, traces each, and
+  prints the trace JSON, version 1 (`docs/build-plan.md`), between markers.
+  `renderRun` is the pure part. The Rust types in `crates/trace-contract`
+  define the document.
+- `golden/`: the trace JSON that GHC prints for the spike grammars and for
+  `golden/grammars/*`. Those cover every event kind, non-ASCII input and
+  labels, and the cap. `ci/golden.sh` rewrites the files, and CI runs
+  `ci/golden.sh --check`. The contract crate decodes them and checks
+  their rules. The browser build must print the same text for the
+  golden-only grammars.
 
 Tests of our own, in `test-traced/`:
 

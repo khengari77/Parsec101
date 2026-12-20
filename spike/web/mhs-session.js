@@ -12,8 +12,10 @@
 
   /**
    * One run: the user's module, the harness (left out when unchanged), the
-   * test strings, and the cut for long values (default 200, 0 keeps all).
-   * @typedef {{ source: string, harness?: string, examples: string[], limit?: number }} RunRequest
+   * test strings, the cut for long values (default 200, 0 keeps all), the
+   * trace's cap on events and spans (default the engine's own, 2000; 0
+   * turns tracing off), and whether to log token events (default no).
+   * @typedef {{ source: string, harness?: string, examples: string[], limit?: number, cap?: number, tokens?: boolean }} RunRequest
    */
 
   const BANNER = "Type ':quit' to quit";
@@ -66,9 +68,15 @@
    * @param {RunRequest} req
    * @param {string} nonce
    */
-  function runFiles({ source, harness, examples, limit }, nonce) {
+  function runFiles({ source, harness, examples, limit, cap, tokens }, nonce) {
+    // Every setting is written on every run: the files stay in MEMFS, so
+    // one left out would keep the previous run's value. An empty file asks
+    // the engine for its own default.
     /** @type {Record<string, string>} */
-    const files = { 'UserParser.hs': source, 'ex/n': String(examples.length), 'ex/limit': String(limit ?? 200), 'ex/nonce': nonce };
+    const files = {
+      'UserParser.hs': source, 'ex/n': String(examples.length), 'ex/limit': String(limit ?? ''),
+      'ex/cap': String(cap ?? ''), 'ex/tokens': tokens ? '1' : '0', 'ex/nonce': nonce,
+    };
     if (harness) files['Harness.hs'] = harness;
     examples.forEach((e, i) => { files['ex/' + i] = e; });
     return files;
