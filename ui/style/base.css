@@ -1657,3 +1657,7 @@ textarea {
 .p101-tabs .p101-tab {
   flex: 0 0 auto;
 }
+
+.p101-table .p101-verdict--words {
+  white-space: nowrap;
+}
