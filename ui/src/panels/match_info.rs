@@ -3,7 +3,7 @@
 //! A tree row selects its span (`selected_span`) on click and hovers it
 //! (`hovered_span`) under the pointer; the test string mirrors both.
 
-use super::analysis::{Current, current};
+use super::analysis::{Current, StaleDim, current};
 use crate::derive::{self, FlatSpan, SpanPath};
 use crate::layout::RailSection;
 use crate::state::{AppState, RunPhase, RunResult, use_app_state};
@@ -22,10 +22,12 @@ pub fn MatchInfoPanel() -> impl IntoView {
     });
     view! {
         <RailSection title="Match information" panel="match-info" meta=meta>
+            <StaleDim>
             {move || match cur.get() {
                 Some(c) => body(state, c).into_any(),
                 None => no_trace(state).into_any(),
             }}
+            </StaleDim>
         </RailSection>
     }
 }

@@ -6,7 +6,7 @@
 //! view; the position is always `error.offset`.
 
 use super::analysis::{
-    Current, current, fail_count, hover, open_node, open_step, parts_view, sentences, tag_view,
+    Current, StaleDim, current, fail_count, hover, open_node, open_step, parts_view, sentences, tag_view,
 };
 use super::match_info::no_trace;
 use crate::derive::{self, AltOutcome, Alternative, NodeKind, Outcome, Reason, Sentence};
@@ -29,10 +29,12 @@ pub fn ErrorPanel() -> impl IntoView {
     });
     view! {
         <RailSection title="Error" panel="error" meta=meta>
+            <StaleDim>
             {move || match cur.get() {
                 Some(c) => body(state, c, said).into_any(),
                 None => no_trace(state).into_any(),
             }}
+            </StaleDim>
         </RailSection>
     }
 }

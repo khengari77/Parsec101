@@ -4,7 +4,7 @@
 
 use crate::bridge::marks::Mark;
 use crate::derive::{self, AttemptTree, ExplainCtx, Overlay, Part, Sentence};
-use crate::state::{AppState, Mode};
+use crate::state::{AppState, Mode, use_app_state};
 use leptos::prelude::*;
 use std::sync::Arc;
 use trace_contract::Example;
@@ -179,4 +179,23 @@ pub fn test_string_marks(state: AppState, text: Signal<String>) -> Signal<Vec<Ma
         marks.extend(derive::overlay_marks(&c.example, Some(&c.tree), &overlay));
         marks
     })
+}
+
+/// Wraps a panel's body: dimmed, with `data-stale="true"`, while the trace
+/// on screen belongs to an older state of the editors (`AppState::stale`).
+#[component]
+pub fn StaleDim(children: Children) -> impl IntoView {
+    let state = use_app_state();
+    let stale = move || state.stale.get();
+    view! {
+        <div
+            data-stale=move || stale().then_some("true")
+            aria-busy=move || stale().then_some("true")
+            style=move || {
+                if stale() { "opacity: 0.55; transition: opacity 120ms" } else { "transition: opacity 120ms" }
+            }
+        >
+            {children()}
+        </div>
+    }
 }
