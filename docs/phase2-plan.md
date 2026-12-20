@@ -1,6 +1,6 @@
 # Phase 2 plan: the browser runtime
 
-Dec 20, 2026. Branch `phase2-runtime`, tracking issue #9. This is the plan only: no runtime code is written until it is agreed.
+Dec 20, 2026. Branch `phase2-runtime`, tracking issue #9. Agreed on Dec 20 with both decisions below taken as recommended: a 32M heap with no spare, and soft cancel (option C).
 
 Phase 2 turns the Phase 0 spike (`spike/web/`) into the runtime the UI will use: a worker that owns one MicroHs instance, a versioned protocol to it, a worker client in Rust that handles timeouts, cancelling, crashes, the heap and the spare worker, and tests that prove the browser gives the same JSON as native GHC.
 
@@ -38,9 +38,9 @@ Left for Phase 2 (#9, #14, #18, and the roadmap):
 - Headless Firefox in CI, and the corpus gate.
 - The measurements #18 asks for: a type-changing edit, memory per heap size measured properly, and cancel latency.
 
-## Decisions that are yours
+## Decisions
 
-Both are designed as one setting each, so either answer, or a change of mind later, is a one-line change. Nothing below settles them; the build uses the current provisional values (32M, wait) until you answer.
+Both were open (#18) and were decided on Dec 20, 2026, as recommended below: **a 32M heap with no spare worker, and soft cancel (option C), falling back to waiting (option A) if step 4 shows an interrupted REPL isn't always safe.** Each is one setting, so a change of mind later is a one-line change. The tables are kept as the reasoning.
 
 ### 1. Heap size
 
