@@ -408,9 +408,14 @@ parserPlus m n
                   neok y s' err' t' = eok y s' (mergeError err err') t'
                   neerr err' l'' = eerr (mergeError err err') l''
               in unParser n s (T.resume t l') cok cerr neok neerr
-          -- Parsec101: m failed after consuming, so n is skipped.
-          commit err l' = cerr err (T.emit (choiceEvent T.EvCommit s (trCursor t) err) l')
-      in unParser m s t cok (if T.tracing (trLog t) then commit else cerr) eok meerr
+          -- Parsec101: m failed after consuming, so n is skipped. The
+          -- continuation is chosen here, not passed as a lazy 'if': a thunk
+          -- would keep s, and with it the input, alive while m runs.
+          commit err l' = cerr err (T.emit (choiceEvent T.EvCommit at (trCursor t) err) l')
+          at = sourceOffset (statePos s)
+      in if T.tracing (trLog t)
+         then at `seq` unParser m s t cok commit eok meerr
+         else unParser m s t cok cerr eok meerr
 
 instance MonadTrans (ParsecT s u) where
     lift amb = ParsecT $ \s t _ _ eok _ -> do
@@ -463,33 +468,43 @@ labels p msgs =
                   else setExpectErrors error msgs) t'
         eerr' err l' = eerr (setExpectErrors err msgs) l'
 
-    in if not (T.tracing (trLog t)) || null name
-       then unParser p s t cok cerr eok' eerr'
-       else
-         -- Parsec101: record the attempt, and on success a span.
-         let Trace c l = t
-             at = sourceOffset (statePos s)
-             d = curDepth c
-             ev k end = T.Event k name at end d False
-             leave s' (Trace c' l') =
-                 let end = sourceOffset (statePos s')
-                 in T.pushSpan (T.Span name at end d)
-                               c' { curDepth = d, curLabel = curLabel c }
-                               (T.emit (ev T.EvOk end) l')
-             tcok x s' err t' = cok x s' err (leave s' t')
-             teok x s' err t' = eok' x s' err (leave s' t')
-             tcerr err l' = cerr err (T.emit (ev T.EvFailConsumed (errorOffset err)) l')
-             teerr err l' = eerr' err (T.emit (ev T.EvFailEmpty (errorOffset err)) l')
-             inner = Trace c { curDepth = d + 1, curLabel = name } (T.emit (ev T.EvEnter at) l)
-         in unParser p s inner tcok tcerr teok teerr
+    in if T.tracing (trLog t)
+       then traceLabel msgs p s t cok cerr eok' eerr'
+       else unParser p s t cok cerr eok' eerr'
 
  where
-   name = intercalate " or " (filter (not . null) msgs)
    setExpectErrors err []         = setErrorMessage (Expect "") err
    setExpectErrors err [msg]      = setErrorMessage (Expect msg) err
    setExpectErrors err (msg:msgs)
        = foldr (\msg' err' -> addErrorMessage (Expect msg') err')
          (setErrorMessage (Expect msg) err) msgs
+
+-- | Parsec101: a label, traced: record the attempt, and on success a span.
+-- Kept out of 'labels', so that 'labels' stays as small as upstream's and
+-- is inlined as upstream's is.
+traceLabel :: [String] -> ParsecT s u m a -> State s u -> Trace
+           -> (a -> State s u -> ParseError -> Trace -> m b) -> (ParseError -> Log -> m b)
+           -> (a -> State s u -> ParseError -> Trace -> m b) -> (ParseError -> Log -> m b)
+           -> m b
+{-# NOINLINE traceLabel #-}
+traceLabel msgs p s t@(Trace c l) cok cerr eok eerr
+    | null name = unParser p s t cok cerr eok eerr
+    | otherwise = at `seq` unParser p s inner tcok tcerr teok teerr
+  where
+    name = intercalate " or " (filter (not . null) msgs)
+    at = sourceOffset (statePos s)
+    d = curDepth c
+    ev k end = T.Event k name at end d False
+    leave s' (Trace c' l') =
+        let end = sourceOffset (statePos s')
+        in T.pushSpan (T.Span name at end d)
+                      c' { curDepth = d, curLabel = curLabel c }
+                      (T.emit (ev T.EvOk end) l')
+    tcok x s' err t' = cok x s' err (leave s' t')
+    teok x s' err t' = eok x s' err (leave s' t')
+    tcerr err l' = cerr err (T.emit (ev T.EvFailConsumed (errorOffset err)) l')
+    teerr err l' = eerr err (T.emit (ev T.EvFailEmpty (errorOffset err)) l')
+    inner = Trace c { curDepth = d + 1, curLabel = name } (T.emit (ev T.EvEnter at) l)
 
 -- TODO: There should be a stronger statement that can be made about this
 
@@ -537,7 +552,12 @@ tokens _ _ []
 tokens showTokens nextposs tts@(tok:toks)
     = ParsecT $ \(State input pos u) t cok cerr _eok eerr ->
     let
+        -- The log is forced before it is passed on: a lazy one is a thunk
+        -- per failed match, holding t and pos.
         note k = tokenEvent k (showTokens tts) pos (sourceOffset pos) t
+        failWith k c err
+            | logTokens (trLog t) = let l = note k in l `seq` c err l
+            | otherwise = c err (trLog t)
         errEof = (setErrorMessage (Expect (showTokens tts))
                   (newErrorMessage (SysUnExpect "") pos))
 
@@ -548,12 +568,12 @@ tokens showTokens nextposs tts@(tok:toks)
         walk (t:ts) rs = do
           sr <- uncons rs
           case sr of
-            Nothing                 -> cerr errEof (note T.EvFailConsumed)
+            Nothing                 -> failWith T.EvFailConsumed cerr errEof
             Just (x,xs) | t == x    -> walk ts xs
-                        | otherwise -> cerr (errExpect x) (note T.EvFailConsumed)
+                        | otherwise -> failWith T.EvFailConsumed cerr (errExpect x)
 
         ok rs = let end = sourceOffset pos + length tts
-                    pos' = setSourceOffset end (nextposs pos tts)
+                    pos' = withOffset end (nextposs pos tts)
                     s' = State rs pos' u
                     t' = if logTokens (trLog t)
                          then t { trLog = tokenEvent T.EvOk (showTokens tts) pos end t }
@@ -562,10 +582,10 @@ tokens showTokens nextposs tts@(tok:toks)
     in do
         sr <- uncons input
         case sr of
-            Nothing         -> eerr errEof (note T.EvFailEmpty)
+            Nothing         -> failWith T.EvFailEmpty eerr errEof
             Just (x,xs)
                 | tok == x  -> walk toks xs
-                | otherwise -> eerr (errExpect x) (note T.EvFailEmpty)
+                | otherwise -> failWith T.EvFailEmpty eerr (errExpect x)
 
 -- | Like 'tokens', but doesn't consume matching prefix.
 --
@@ -582,7 +602,12 @@ tokens' _ _ []
 tokens' showTokens nextposs tts@(tok:toks)
     = ParsecT $ \(State input pos u) t cok _cerr _eok eerr ->
     let
+        -- The log is forced before it is passed on: a lazy one is a thunk
+        -- per failed match, holding t and pos.
         note k = tokenEvent k (showTokens tts) pos (sourceOffset pos) t
+        failWith k c err
+            | logTokens (trLog t) = let l = note k in l `seq` c err l
+            | otherwise = c err (trLog t)
         errEof = (setErrorMessage (Expect (showTokens tts))
                   (newErrorMessage (SysUnExpect "") pos))
 
@@ -593,12 +618,12 @@ tokens' showTokens nextposs tts@(tok:toks)
         walk (t:ts) rs = do
           sr <- uncons rs
           case sr of
-            Nothing                 -> eerr errEof (note T.EvFailEmpty)
+            Nothing                 -> failWith T.EvFailEmpty eerr errEof
             Just (x,xs) | t == x    -> walk ts xs
-                        | otherwise -> eerr (errExpect x) (note T.EvFailEmpty)
+                        | otherwise -> failWith T.EvFailEmpty eerr (errExpect x)
 
         ok rs = let end = sourceOffset pos + length tts
-                    pos' = setSourceOffset end (nextposs pos tts)
+                    pos' = withOffset end (nextposs pos tts)
                     s' = State rs pos' u
                     t' = if logTokens (trLog t)
                          then t { trLog = tokenEvent T.EvOk (showTokens tts) pos end t }
@@ -607,10 +632,10 @@ tokens' showTokens nextposs tts@(tok:toks)
     in do
         sr <- uncons input
         case sr of
-            Nothing         -> eerr errEof (note T.EvFailEmpty)
+            Nothing         -> failWith T.EvFailEmpty eerr errEof
             Just (x,xs)
                 | tok == x  -> walk toks xs
-                | otherwise -> eerr (errExpect x) (note T.EvFailEmpty)
+                | otherwise -> failWith T.EvFailEmpty eerr (errExpect x)
 
 -- | The parser @try p@ behaves like parser @p@, except that it
 -- pretends that it hasn't consumed any input when an error occurs.
@@ -646,8 +671,12 @@ tokens' showTokens nextposs tts@(tok:toks)
 try :: ParsecT s u m a -> ParsecT s u m a
 try p =
     ParsecT $ \s t cok _ eok eerr ->
-    let rewind err l' = eerr err (T.emit (choiceEvent T.EvRewind s (trCursor t) err) l')
-    in unParser p s t cok (if T.tracing (trLog t) then rewind else eerr) eok eerr
+    if T.tracing (trLog t)
+    then -- Parsec101: rewind keeps the offset, not s (and the input).
+         let at = sourceOffset (statePos s)
+             rewind err l' = eerr err (T.emit (choiceEvent T.EvRewind at (trCursor t) err) l')
+         in at `seq` unParser p s t cok rewind eok eerr
+    else unParser p s t cok eerr eok eerr
 
 -- | @lookAhead p@ parses @p@ without consuming any input.
 --
@@ -759,9 +788,10 @@ unexpectError msg pos = newErrorMessage (SysUnExpect msg) pos
 -- Parsec101: the trace helpers.
 
 -- | One token consumed: the offset advances by one, whatever position the
--- user's next-position function computed.
+-- user's next-position function computed. 'updatePosChar' already did it,
+-- in which case the position is not copied.
 tokenPos :: SourcePos -> SourcePos -> SourcePos
-tokenPos old new = setSourceOffset (sourceOffset old + 1) new
+tokenPos old new = withOffset (sourceOffset old + 1) new
 {-# INLINE tokenPos #-}
 
 -- | Record a token event, if token events are on.
@@ -782,11 +812,18 @@ tokenFail :: String -> SourcePos -> Trace -> Log
 tokenFail lbl pos = tokenEvent T.EvFailEmpty lbl pos (sourceOffset pos)
 {-# INLINE tokenFail #-}
 
--- | A 'T.EvRewind' or 'T.EvCommit' for the @try@ or @<|>@ that started in
--- state @s@ and saw error @err@.
-choiceEvent :: T.EventKind -> State s u -> Cursor -> ParseError -> T.Event
-choiceEvent k s c err =
-    T.Event k (curLabel c) (sourceOffset (statePos s)) (errorOffset err) (curDepth c) False
+-- | A 'T.EvRewind' or 'T.EvCommit' for the @try@ or @<|>@ that started at
+-- offset @at@ and saw error @err@.
+choiceEvent :: T.EventKind -> Int -> Cursor -> ParseError -> T.Event
+choiceEvent k at c err =
+    T.Event k (curLabel c) at (errorOffset err) (curDepth c) False
+
+-- | The position with offset @o@, copied only if its offset is not @o@.
+withOffset :: Int -> SourcePos -> SourcePos
+withOffset o p
+    | sourceOffset p == o = p
+    | otherwise = setSourceOffset o p
+{-# INLINE withOffset #-}
 
 errorOffset :: ParseError -> Int
 errorOffset = sourceOffset . errorPos

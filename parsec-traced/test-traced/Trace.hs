@@ -17,7 +17,7 @@
 -- QuickCheck settings (P101_QC_SCALE, P101_QC_SEED).
 module Main (main) where
 
-import Data.List (isPrefixOf)
+import Data.List (intercalate, isPrefixOf)
 import Test.QuickCheck
 import Test.Tasty (TestTree, defaultMain, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
@@ -45,6 +45,10 @@ tr p = runParserTraced defaultTraceOptions p () ""
 
 trTokens :: Parser a -> String -> (Either ParseError a, TraceResult)
 trTokens p = runParserTraced defaultTraceOptions { traceTokens = True } p () ""
+
+-- | A random parser, then the input it left, from user state 0.
+trP :: P -> String -> (Either ParseError (String, String), TraceResult)
+trP p = runParserTraced defaultTraceOptions (withRest p) 0 ""
 
 -- (kind, label, at, end, depth) of the non-token events
 evs :: TraceResult -> [(EventKind, String, Int, Int, Int)]
@@ -185,12 +189,12 @@ units =
 properties :: QC -> [TestTree]
 properties qc =
   [ prop "tracing changes no result" $ \(Case p s) withTokens (Small k) ->
-      let plain = runParser (withRest p) () "" s
+      let plain = runParser (withRest p) 0 "" s
           o = TraceOptions { traceTokens = withTokens, traceCap = k }
-          (traced, _) = runParserTraced o (withRest p) () "" s
+          (traced, _) = runParserTraced o (withRest p) 0 "" s
       in counterexample (show traced) (show traced === show plain)
   , prop "the trace is what the model predicts" $ \(Case p s) ->
-      let (res, r) = tr (withRest p) s
+      let (res, r) = trP p s
           (wantEvs, want) = model p (0, "") 0 s []
           gotEvs = [ (evKind e, evLabel e, evAt e, endOf e, evDepth e)
                    | e <- traceEvents r, not (evToken e) ]
@@ -204,12 +208,12 @@ properties qc =
          conjoin [ gotEvs === wantEvs
                  , fmap (fmap (map spanTuple)) got === wantRes ]
   , prop "the offset is the code points consumed" $ \(Case p s) ->
-      let (res, r) = tr (withRest p) s
+      let (res, r) = trP p s
       in case res of
            Right (_, rest) -> traceConsumed r === length s - length rest
            Left err -> traceConsumed r === errorOffset err
   , prop "spans nest, in order, inside the input, each with its ok event" $ \(Case p s) ->
-      let (res, r) = tr (withRest p) s
+      let (res, r) = trP p s
           ok = either (const False) (const True) res
       in cover 40 ok "parsed"
        $ cover 5 (ok && any ((> 0) . spanDepth) (traceSpans r)) "nested spans"
@@ -219,12 +223,12 @@ properties qc =
            Right _ -> spanProblems r === []
   , prop "label events bracket, with depth the nesting level" $ \(Case p s) withTokens ->
       let o = defaultTraceOptions { traceTokens = withTokens }
-          (_, r) = runParserTraced o (withRest p) () "" s
+          (_, r) = runParserTraced o (withRest p) 0 "" s
       in not (traceTruncated r) ==> bracketProblems (traceEvents r) === []
   , prop "the cap keeps the first events" $ \(Case p s) (Positive k) ->
       let o = defaultTraceOptions { traceCap = k }
-          (_, r) = runParserTraced o (withRest p) () "" s
-          (_, full) = tr (withRest p) s
+          (_, r) = runParserTraced o (withRest p) 0 "" s
+          (_, full) = trP p s
           dropped = length (traceEvents full) > k || length (traceSpans full) > k
       in conjoin
            [ traceEvents r === take k (traceEvents full)
@@ -267,9 +271,19 @@ model p ctx@(d, lab) off inp sps = case p of
     | str `isPrefixOf` inp -> ([], ROk True (off + length str) (drop (length str) inp) sps)
     | take 1 str == take 1 inp -> ([], RErr True)
     | otherwise -> ([], RErr False)
+  Str' str
+    | str `isPrefixOf` inp -> model (Str str) ctx off inp sps
+    | otherwise -> ([], RErr False)
+  TokU c -> sat (== c)
   Fail -> ([], RErr False)
+  Unexp _ -> ([], RErr False)
   Pure -> ([], ROk False off inp sps)
+  GetPos -> ([], ROk False off inp sps)
   Lbl name q -> lbl name (\ctx' -> model q ctx' off inp sps)
+  -- labels: the names joined by " or "; none, or all empty, is no label
+  Lbls names q -> case intercalate " or " (filter (not . null) names) of
+    "" -> model q ctx off inp sps
+    name -> lbl name (\ctx' -> model q ctx' off inp sps)
   Seq a b -> case model a ctx off inp sps of
     (e1, RErr c) -> (e1, RErr c)
     (e1, ROk c1 o1 i1 s1) -> case model b ctx o1 i1 s1 of
@@ -284,6 +298,11 @@ model p ctx@(d, lab) off inp sps = case p of
     r -> r
   Opt q -> model (Alt q Pure) ctx off inp sps
   Many q -> manyLoop q False off inp sps []
+  Many1 q -> model (Seq q (Many q)) ctx off inp sps
+  -- sepBy a b = sepBy1 a b <|> return []; sepBy1 a b = a, then many (b >> a)
+  SepBy a b -> model (Alt (Seq a (Many (Seq b a))) Pure) ctx off inp sps
+  -- eof = notFollowedBy anyToken <?> "end of input"
+  Eof -> model (Lbl "end of input" (NotF AnyC)) ctx off inp sps
   Look q -> case model q ctx off inp sps of
     (e, ROk {}) -> (e, ROk False off inp sps)
     r -> r

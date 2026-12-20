@@ -107,9 +107,13 @@ updatePosString pos string
 -- ((column-1) \`mod\` 8)@. In all other cases, the column is
 -- incremented by 1.
 
+-- Parsec101: it also advances the hidden offset by one, so the positions
+-- the Char parsers compute already carry the right offset, and the token
+-- parsers in "Text.Parsec.Prim" need not copy them to set it.
 updatePosChar   :: SourcePos -> Char -> SourcePos
 updatePosChar (SourcePos name line column o) c
     = case c of
-        '\n' -> SourcePos name (line+1) 1 o
-        '\t' -> SourcePos name line (column + 8 - ((column-1) `mod` 8)) o
-        _    -> SourcePos name line (column + 1) o
+        '\n' -> SourcePos name (line+1) 1 o'
+        '\t' -> SourcePos name line (column + 8 - ((column-1) `mod` 8)) o'
+        _    -> SourcePos name line (column + 1) o'
+  where o' = o + 1

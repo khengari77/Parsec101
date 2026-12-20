@@ -21,14 +21,16 @@
 --   path, abandoned branches included.
 --
 -- Offsets count tokens from the start of the input: code points, for
--- 'String' input. See "Text.Parsec.Trace.Internal" for what each event
--- records.
+-- 'String' input. 'Event' says what each event records.
 --
 -- Known limits: a parser built with 'Text.Parsec.Prim.mkPT', or run with
 -- 'Text.Parsec.Prim.runParsecT', records nothing; 'Text.Parsec.setInput'
 -- does not change the offset, and a position stored with
 -- 'Text.Parsec.setParserState' or 'Text.Parsec.updateParserState' brings
--- its own offset (0, if made with 'Text.Parsec.Pos.newPos').
+-- its own offset (0, if made with 'Text.Parsec.Pos.newPos'); and a
+-- 'Control.Monad.Error.Class.catchError' in the underlying monad drops the
+-- events of the parser it protects, since its handler starts from the
+-- trace saved before that parser.
 -----------------------------------------------------------------------------
 
 module Text.Parsec.Trace

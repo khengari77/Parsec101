@@ -3,13 +3,17 @@
 --
 -- The same parsers (Parsers.inc) are compiled against both packages: Up.hs
 -- against upstream, Fork.hs against parsec-traced. For random inputs they
--- must print the same thing: the result and the input left, or the error
--- with its position and its messages. The fork's traced run must too,
+-- must print the same thing: the result, the input left, the end position
+-- and the user state; or the error's position, each of its messages, and
+-- its rendering. The fork's traced run must too,
 -- whatever the trace options, so tracing changes no result either.
 --
---   * random parsers (RandomParser.P): labels, try, choice, many, option,
---     lookAhead, notFollowedBy, fail, on input with newlines, tabs, an
---     emoji and Arabic;
+--   * random parsers (RandomParser.P): labels (one, several, empty), try,
+--     choice, many, many1, sepBy, option, lookAhead, notFollowedBy, eof,
+--     string', unexpected, fail, a token parser that updates the user state,
+--     getPosition, on input with newlines, tabs, an emoji and Arabic; the
+--     end position and user state are compared too;
+--   * the same parsers over Reader and Either, under local and catchError;
 --   * an expression grammar over Text.Parsec.Token and Text.Parsec.Expr,
 --     on valid expressions, mutations of them, and random fragments.
 module Main (main) where
@@ -17,7 +21,6 @@ module Main (main) where
 import Test.QuickCheck
 import Test.Tasty (defaultMain, testGroup)
 import Test.Tasty.HUnit (testCase)
-import "parsec-traced" Text.Parsec (runParser)
 import "parsec-traced" Text.Parsec.Trace
 
 import qualified Fork
@@ -37,7 +40,9 @@ main = do
     , testCase "random parsers, traced: same result or same error" $ check qc $
         \(Case p s) withTokens (Small k) ->
           let o = TraceOptions { traceTokens = withTokens, traceCap = k }
-          in show (fst (runParserTraced o (Fork.withRest p) () "" s)) === Up.runShown p s
+          in Fork.shownResult (fst (runParserTraced o (Fork.withAll p) 0 "" s)) === Up.runShown p s
+    , testCase "random parsers over Reader and Either: same result or same error" $ check qc $
+        \(Case p s) -> Fork.monadShown p s === Up.monadShown p s
     , testCase "expressions (Token, Expr): same result or same error" $ check qc $
         forAll genExprInput $ \s ->
           let up = Up.exprShown s
@@ -47,9 +52,7 @@ main = do
     , testCase "expressions, traced: same result or same error" $ check qc $
         forAll genExprInput $ \s withTokens ->
           let o = defaultTraceOptions { traceTokens = withTokens }
-          in show (fst (runParserTraced o Fork.expr () "" s)) === Up.exprShown s
-    , testCase "the untraced fork is the fork's runParser" $ check qc $
-        \(Case p s) -> show (runParser (Fork.withRest p) () "" s) === Fork.runShown p s
+          in Fork.shownResult (fst (runParserTraced o Fork.expr () "" s)) === Up.exprShown s
     ]
 
 ------------------------------------------------------------------------------

@@ -23,8 +23,11 @@ import Text.Read (readMaybe)
 
 data P
   = Chr Char | Str String | AnyC
-  | Lbl String P | Seq P P | Alt P P | Try P
-  | Many P | Opt P | Look P | NotF P
+  | Str' String     -- ^ string': fails without consuming
+  | TokU Char       -- ^ tokenPrimEx, counting tokens in the user state
+  | Lbl String P | Lbls [String] P | Seq P P | Alt P P | Try P
+  | Many P | Many1 P | SepBy P P | Opt P | Look P | NotF P
+  | Eof | Unexp String | GetPos
   | Fail | Pure
   deriving (Show)
 
@@ -44,6 +47,9 @@ genP n
       , (3, Alt <$> sub <*> sub)
       , (2, Try <$> sub)
       , (2, Many <$> genC (n `div` 2))
+      , (1, Many1 <$> genC (n `div` 2))
+      , (1, SepBy <$> genC (n `div` 2) <*> genC (n `div` 4))
+      , (1, Lbls <$> resize 3 (listOf (elements ("" : labelNames))) <*> sub)
       , (1, Opt <$> sub)
       , (1, Look <$> sub)
       , (1, NotF <$> sub)
@@ -53,7 +59,10 @@ genP n
     leaf = frequency
       [ (4, Chr <$> elements alphabet)
       , (2, Str <$> resize 3 (listOf1 (elements alphabet)))
-      , (1, pure AnyC), (1, pure Fail), (1, pure Pure) ]
+      , (1, Str' <$> resize 3 (listOf1 (elements alphabet)))
+      , (1, TokU <$> elements alphabet)
+      , (1, pure AnyC), (1, pure Fail), (1, pure Pure)
+      , (1, pure Eof), (1, Unexp <$> elements labelNames), (1, pure GetPos) ]
 
 -- | Parsers that consume whenever they succeed: 'many' calls 'error' on a
 -- parser that succeeds without consuming.
@@ -67,16 +76,22 @@ genC n
       , (2, Seq <$> genP (n `div` 2) <*> genC (n `div` 2))
       , (2, Alt <$> genC (n `div` 2) <*> genC (n `div` 2))
       , (1, Try <$> genC (n `div` 2))
+      , (1, Many1 <$> genC (n `div` 2))
       ]
   where
     cleaf = oneof
       [ Chr <$> elements alphabet
       , Str <$> resize 3 (listOf1 (elements alphabet))
+      , Str' <$> resize 3 (listOf1 (elements alphabet))
+      , TokU <$> elements alphabet
       , pure AnyC ]
 
 shrinkP :: P -> [P]
 shrinkP p = case p of
   Lbl l q -> q : [Lbl l q' | q' <- shrinkP q]
+  Lbls ls q -> q : [Lbls ls q' | q' <- shrinkP q]
+  Many1 q -> q : map Many1 (shrinkP q)
+  SepBy a b -> [Many1 a] ++ [SepBy a' b | a' <- shrinkP a] ++ [SepBy a b' | b' <- shrinkP b]
   Seq a b -> [a, b] ++ [Seq a' b | a' <- shrinkP a] ++ [Seq a b' | b' <- shrinkP b]
   Alt a b -> [a, b] ++ [Alt a' b | a' <- shrinkP a] ++ [Alt a b' | b' <- shrinkP b]
   Try q -> q : map Try (shrinkP q)

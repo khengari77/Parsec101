@@ -17,6 +17,8 @@
 --
 -- * A 'Log' goes along every path, failures included, and is never taken
 --   from a saved value, so nothing recorded in it is lost by backtracking.
+--   (A 'catchError' in the underlying monad is not backtracking: its handler
+--   starts from the trace saved before the protected parser.)
 --
 -- Success paths carry both in one 'Trace', failure paths only the 'Log':
 -- one argument more than upstream's continuations either way. A parser
@@ -68,9 +70,13 @@ data EventKind
 -- started. 'evEnd' is where it stopped: the end for 'EvOk', the error's
 -- offset for the others, and 'evAt' for 'EvEnter'.
 --
--- Token events ('evToken', recorded only with 'traceTokens') are 'EvOk' or
--- 'EvFailEmpty' with no 'EvEnter' before them; 'evLabel' is the token as the
--- token parser shows it, or "" at the end of input.
+-- Token events ('evToken', recorded only with 'traceTokens') have no
+-- 'EvEnter' before them. A one-token parser ('Text.Parsec.Prim.tokenPrim'
+-- and those built on it) records 'EvOk' or 'EvFailEmpty', with 'evLabel'
+-- the token it saw as it shows it ("" at the end of input). A token-string
+-- parser ('Text.Parsec.Prim.tokens', 'Text.Parsec.Char.string') records
+-- 'EvOk', 'EvFailEmpty' (first token wrong) or 'EvFailConsumed' (a later
+-- one), with 'evLabel' the string it expected, as it shows it.
 data Event = Event
     { evKind  :: !EventKind
     , evLabel :: String
@@ -124,9 +130,11 @@ tracing :: Log -> Bool
 tracing l = logCap l > 0
 {-# INLINE tracing #-}
 
+-- | Append an event, unless the cap is reached. The event is forced before
+-- it is stored, so it keeps no parser state (and no input) alive.
 emit :: Event -> Log -> Log
 emit e l
-    | logNEvents l < logCap l =
+    | logNEvents l < logCap l = e `seq`
         l { logEvents = e : logEvents l, logNEvents = logNEvents l + 1 }
     | logTruncated l = l
     | otherwise = l { logTruncated = True }
@@ -149,10 +157,11 @@ resume t l
     | otherwise = t
 {-# INLINE resume #-}
 
--- | Record a span that ends a label at the cursor's depth.
+-- | Record a span that ends a label at the cursor's depth. Forced before it
+-- is stored, as in 'emit'.
 pushSpan :: Span -> Cursor -> Log -> Trace
 pushSpan sp c l
-    | curNSpans c < logCap l =
+    | curNSpans c < logCap l = sp `seq`
         Trace c { curSpans = sp : curSpans c, curNSpans = curNSpans c + 1 } l
     | logTruncated l = Trace c l
     | otherwise = Trace c l { logTruncated = True }
