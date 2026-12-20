@@ -21,4 +21,4 @@ genValid = do
 
 -- Characters mutations draw from: the grammar's own, plus a few that are not.
 alphabet :: String
-alphabet = "0123456789-/ \n\tx" ++ "\x0628\x0663\x1F600\xE9"
+alphabet = "0123456789-/ \n\tx" ++ "\x0628\x0663\x1F600\xE9" ++ "\xA0\x2003"

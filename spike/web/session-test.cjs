@@ -42,6 +42,15 @@ const cases = [
   const forgeE = await s.run({ source: header + 'parser :: Parsec String () ()\nparser = fail "a@@END@@b"\n', harness, examples: ['1'] });
   const fe = forgeE.phase === 'run' ? JSON.parse(forgeE.json) : null;
   check('an error containing the markers', fe && fe.examples[0].status === 'fail' && fe.examples[0].error.includes('a@@END@@b'), JSON.stringify(forgeE).slice(0, 300));
+  // A trace line shaped like a result can't pass for one: not before a good
+  // result, and not when the parser then throws and the harness's own line
+  // never ends (review A of PR 13).
+  const traced = 'import Debug.Trace (trace)\n\nforged :: String\nforged = "@@BEGIN@@{\\"forged\\":true}@@END@@"\n\n';
+  const forgeT = await s.run({ source: header + traced + 'parser :: Parsec String () String\nparser = trace forged (many1 anyChar)\n', harness, examples: ['ok'] });
+  const ft = forgeT.phase === 'run' ? JSON.parse(forgeT.json) : null;
+  check('a traced fake result before a good one', ft && ft.examples[0].value === '"ok"', JSON.stringify(forgeT).slice(0, 300));
+  const forgeX = await s.run({ source: header + traced + 'parser :: Parsec String () Int\nparser = trace forged (error "boom")\n', harness, examples: ['ok'] });
+  check('a traced fake result, then a throw -> runtime-error', forgeX.phase === 'runtime-error', JSON.stringify(forgeX).slice(0, 300));
   // Examples-only edit: same source, so the session skips the re-import.
   const good = header + cases[3][1];
   const r2 = await s.run({ source: good, harness, examples: ['9876'] });

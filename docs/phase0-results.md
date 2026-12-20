@@ -34,7 +34,7 @@ Chrome for Testing 153.0.8010.12, headless, through Playwright 1.63. Heap 32M ce
 
 ## All grammars, Chrome
 
-Second 30-edit run (`spike/results/bench-chrome-32M.json`). Times are wall-clock on the main thread, from `postMessage` to the result.
+Second 30-edit run (`spike/results/bench-chrome-32M.json`). Times are wall-clock on the main thread, from `postMessage` to the result. A warm edit here appends a comment line (`bench-page.js` alternates `-- a` and `-- b`), so the user's module recompiles but its types don't change. An edit that changes types can cost more, so treat these times as a lower bound.
 
 | | date (21 lines) | JSON (71 lines) | expr (154 lines, `Token` + `Expr`) |
 | --- | --- | --- | --- |
@@ -63,6 +63,8 @@ After the reviews I timed the JSON grammar at six heap sizes in Chrome, 20 warm 
 | 16M | 229 MB | 2.60 / 3.14 s | 0.77 s | 1.5x slower |
 | 24M | 338 MB | 2.17 / 2.88 s | 0.85 s | 1.2x slower |
 | 32M | 448 MB | 1.80 / 2.34 s and 1.76 / 1.97 s | 0.64 and 0.61 s | |
+
+The memory column is approximate. It is the wasm memory size, read by hand during the sweep, and it isn't in the committed JSON. Emscripten grows the memory in steps, so the column doesn't follow 12 bytes per cell: 12M to 16M adds 21 MB, and 16M to 24M adds 109 MB. Re-measure it before sizing workers by it (#18).
 
 Earlier, on the first VM with a 1 GB cap, 48M and 64M gave JSON medians of 0.99 and 0.96 s against 1.43 s at 32M in the same session, about a third faster. Going above 32M is fast enough to matter; what rules it out is memory. Below 12M, edits slow down sharply.
 
@@ -109,6 +111,7 @@ What it took:
 - **`Double` conversion is not correctly rounded, and is worse in the browser.** Natively, MicroHs's `read` and `fromRational` are off in the last digit on some inputs (`6.111447E-22` reads as `6.111447000000001e-22`). In the browser build the error can be far larger: `read "0.3340013649"` gives `0.33400136503360056`, about 1.3e-10 off, while native `mhs` and GHC both give `0.3340013649`. Neighbouring inputs such as `0.334001365` read correctly. The digit string `3340013649` is just above 2^31, so the likely cause is the 32-bit `Int` inside the conversion; I haven't traced it in the MicroHs source. Review 2 found this with the full-number JSON generators.
 - **A record update through a qualified-only import fails** (see the table above).
 - **Deep recursion overflows much sooner in the browser, and takes the worker down.** `return (foldr (+) 0 [1 .. n :: Int])` runs at n = 90,000 but at n = 100,000 the browser build prints `ERR: stack overflow` and the runtime exits, so the worker is replaced (a boot plus the first compile). Native `mhs` handles 100,000 and overflows at 1,000,000; GHC handles 1,000,000. Users will hit this with `foldr` over long inputs.
+- **The Unicode tables differ.** MicroHs b71de37 classifies characters by Unicode 18.0 (`lib/Data/Char/Unicode.hs`); GHC 9.4.7, which CI compares against, uses Unicode 14.0. So `letter`, `alphaNum`, `space` and friends can disagree on characters added after 14.0, such as U+10D4A. The generators only use older characters (Arabic, accented Latin, an emoji, U+00A0 and U+2003), so this isn't tested. `isControl` differs too: MicroHs counts only U+0000 to U+001F and U+007F, while GHC also counts U+0080 to U+009F.
 - **MicroHs accepts imports after declarations, and GHC doesn't.** At b71de37 the parser takes `import` anywhere in a module body, so code that runs in the playground can fail in GHC. That is also why the QuickCheck break case that appends `import Nowhere.At.All` tests a missing module, not a syntax error.
 
 ## Ways into the worker (issue #4)
@@ -121,23 +124,23 @@ What it took:
 
 How the REPL route works (`spike/web/mhs-session.js`; `spike/web/session-test.cjs` tests it): the worker writes `UserParser.hs`, `Harness.hs` and the examples into MEMFS, then types `import Harness` and `Harness.main`. After each command it types `:set -s`, a command that prints nothing; the REPL only reads a line once the previous one has finished, and echoes each line as it reads it, so the echo of `:set -s` marks the end. An expression marker doesn't work: after a failed import every expression fails to compile too. When only the examples changed, the session skips the import, which is why test-string edits are fast.
 
-The session decides the outcome from the text the REPL prints. A compile error is any line matching `error` after the import, which is crude, and Phase 2 should use a structured marker. A run is a result only if the harness's line has both its start and end markers. Review 2 found that a parser hitting `undefined`, `error` or `head []` while the harness prints left the start marker without the end one, and the session returned that broken JSON as a success. It now reports `runtime-error`, and `session-test.cjs` covers the three cases (they failed on the old code and pass now).
+The session decides the outcome from the text the REPL prints. A compile error is a line in MicroHs's error format after the import: `error:` after a location or at the start of the line, or a line starting `*** Exception:` (`formatMhsError` and the REPL's `err` at the pinned commit); Phase 2 should still use a structured marker. A run is a result only if the harness's line has both its start and end markers. Review 2 found that a parser hitting `undefined`, `error` or `head []` while the harness prints left the start marker without the end one, and the session returned that broken JSON as a success. It now reports `runtime-error`, and `session-test.cjs` covers the three cases (they failed on the old code and pass now).
 
 Breakdown of a warm edit in Node (date grammar, 32M heap): `import Harness` about 255 ms, then the first expression after it about 400 ms while the REPL rebuilds its type-checking state for the imports, then `Harness.main` about 155 ms.
 
 ## Heap cap and restart (issue #6)
 
 - **The heap is fixed, so it is the cap for Haskell code.** MicroHs allocates its whole heap at start: 50M cells by default, which doesn't even fit in a 512 MB wasm memory. A cell is 12 bytes in the 32-bit browser build (a 4-byte pointer and an 8-byte union), so 32M cells is about 403 MB before the collector's bitmaps. The worker passes `+RTS -H32M -RTS`. The build also sets `-sMAXIMUM_MEMORY=512MB` (the stock target sets no maximum).
-- **A parser that keeps memory alive hits the cap.** `Hog` (keeps an infinite list alive) ends with `ERR: Out of memory` after 9.5 to 10.8 s; the worker reports a crash and the client replaces it.
-- **Loops are only stopped by the timeout.** Left recursion ran for 120 s without hitting the cap, and a constant-space loop never will, so the wall-clock timeout is what saves the tab. With a 5 s timeout, `Hog` also ends by timeout before it reaches the cap.
+- **A parser that keeps memory alive hits the cap.** `Hog` (keeps an infinite list alive) ended with `ERR: Out of memory` after 10.8 s in the one recorded run (`spike/results/runaway-chrome-32M-hog-60s.json`); the worker reports a crash and the client replaces it.
+- **Loops are only stopped by the timeout.** Left recursion ran for 120 s without hitting the cap (a manual run; only the 5 s runs are in `spike/results/`), and a constant-space loop never will, so the wall-clock timeout is what saves the tab. With a 5 s timeout, `Hog` also ends by timeout before it reaches the cap.
 - **`many` on a parser that accepts the empty string is a runtime error.** parsec 3.1.18.0 calls `error` there ("combinator 'many' is applied to a parser that accepts an empty string", `Text/Parsec/Prim.hs` line 750), so `ManyEmpty` gives `runtime-error` and the worker survives. `results/runaway-chrome-32M-5s.json` records `"phase": "run"` for it: that run predates the fix to the missing end-marker case (f07420e), and its `ManyEmpty` row is the old misreported result.
 - **Many runaways can be stopped without a new worker.** Typing Ctrl-C (`Module._set_input_char(3)`) makes MicroHs throw `UserInterrupt` at its next yield: review A stopped `Spin` and `Hog` within about 4 ms, and the next run on the same worker took 0.60 to 0.68 s in Node. `LeftRecursion` never yields, so it still needs `terminate()`. The worker doesn't use this yet (#18).
-- **Each worker holds about 448 MB at 32M cells.** The wasm memory reaches that at start and stays there: 120 warm edits of the expression grammar in one session didn't grow it at all. An active worker plus a spare is close to 900 MB per tab, which is too much for v1. The heap table above gives the trade-off.
+- **Each worker holds about 448 MB at 32M cells.** The wasm memory reaches that at start and stays there: 120 warm edits of the expression grammar in one session didn't grow it at all (`spike/web/leak-test.cjs`; its output isn't committed). An active worker plus a spare is close to 900 MB per tab, which is too much for v1. The heap table above gives the trade-off.
 - **Replacing a worker is cheap.** `terminate()` plus switching to the spare takes under 1 ms. The next run on the replacement takes 0.85 to 0.97 s, because the spare has to compile the user's module for the first time. A new spare boots in 0.6 s in the background. The tab stayed responsive through every case.
 
 ## QuickCheck (all issues)
 
-`spike/test/Differential.hs` generates random batches of inputs per grammar: valid ones from a generator for that grammar, mutations of them (insert, delete, replace, truncate), and random strings, with Arabic and emoji mixed in. For every batch, the browser build (the same wasm and session code the worker uses, run in Node by `spike/web/oracle.cjs`) must print exactly the JSON that GHC prints for the same grammar and harness. Each case also edits the user's module, so the runtime recompiles; about one case in five keeps the module unchanged, so the runtime takes the no-re-import path that test-string edits use; and one in ten breaks the module first, to check that the runtime reports a compile error and then recovers. Each run reports how many inputs parse and how many fail, so a generator that drifted to only failures would show.
+`spike/test/Differential.hs` generates random batches of inputs per grammar: valid ones from a generator for that grammar, mutations of them (insert, delete, replace, truncate), and random strings, with Arabic and emoji mixed in. For every batch, the browser build (the same wasm and session code the worker uses, run in Node by `spike/web/oracle.cjs`) must print exactly the JSON that GHC prints for the same grammar and harness. Each case also edits the user's module, so the runtime recompiles; about one case in five keeps the module unchanged, so the runtime takes the no-re-import path that test-string edits use; and one in ten breaks the module first, to check that the runtime reports a compile error and then recovers. Each run reports how many inputs parse and how many fail, and `checkCoverage` fails the run if fewer than 20% of the cases have an input that parses, so a generator that drifted to only failures can't pass.
 
 **Since the reviews, values are compared whole.** The harness cuts each value's `show` to 200 characters for the UI. In the runs before the reviews the test compared that cut output, so for long values (a third of the expression grammar's valid programs) only the first 200 characters were checked. The oracle now turns the cut off and GHC renders whole values; the rows marked "whole values" below are those reruns, with GHC on parsec 3.1.18.0 built from source.
 
@@ -159,6 +162,8 @@ About 2,250 random cases in all, plus review 2's own reruns. Runs (logs in `spik
 | expr, exact numbers, whole values | final build | 200 | Pass. 56% of inputs parse; 23% unchanged module |
 | ints (new), values above 2^31 | final build | 1 | **Fail, as expected: 32-bit `Int`.** `2287659334,829139777` gives `[-2007307962,829139777]`; GHC `[2287659334,829139777]` |
 | JSON, full number forms (review 2's run) | final build | 158 | **Fail: browser-only `Double` error.** `0.3340013649` gives `0.33400136503360056` |
+
+After review B of PR 13 the generators gained cases these runs didn't have: numbers below 1, `-0` and negative exponents in the exact generators, and U+00A0, U+2003 and digits right after non-ASCII text. CI's QuickCheck step runs them; the table above predates them.
 
 What the failures are:
 
