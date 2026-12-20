@@ -7,7 +7,7 @@
 //! `debug_step`, so the test-string editor shows the same cursor through
 //! `test_string_marks`.
 
-use super::analysis::{Current, StaleDim, claim_step, current, hover, parts_view, tag_view};
+use super::analysis::{Current, claim_step, current, hover, parts_view, tag_view};
 use crate::derive::{self, NodeKind, Outcome, ROOT};
 use crate::state::{AppState, RunPhase, RunResult, use_app_state};
 use leptos::ev::KeyboardEvent;
@@ -120,6 +120,11 @@ pub fn DebuggerPanel() -> impl IntoView {
         request_animation_frame(move || {
             let Some(box_) = list.get_untracked() else { return };
             let Ok(Some(row)) = box_.query_selector("[aria-selected=true]") else { return };
+            // On the last row, show what follows it too (the cap banner).
+            if row.next_element_sibling().is_none() {
+                box_.set_scroll_top(box_.scroll_height());
+                return;
+            }
             let Ok(row) = row.dyn_into::<web_sys::HtmlElement>() else { return };
             let (top, h) = (row.offset_top(), row.offset_height());
             let (st, ch) = (box_.scroll_top(), box_.client_height());
@@ -131,7 +136,7 @@ pub fn DebuggerPanel() -> impl IntoView {
         });
     });
 
-    let bar = "display: flex; flex-wrap: wrap; align-items: center; gap: var(--p101-space-2); \
+    let bar = "flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--p101-space-2); \
                padding: var(--p101-space-2) var(--p101-space-4)";
     let body = move || {
         let Some(c) = cur.get() else {
@@ -312,7 +317,7 @@ pub fn DebuggerPanel() -> impl IntoView {
                 node_ref=list
                 tabindex="0"
                 aria-label="Attempt timeline. Arrow keys step, Space plays."
-                style="position: relative; max-height: 28rem; overflow: auto; border-top: var(--p101-hairline)"
+                style="position: relative; flex: 1 1 auto; min-height: 8rem; overflow: auto; border-top: var(--p101-hairline)"
                 on:mouseleave=move |_| hover(state, None, None)
             >
                 {move || {
@@ -321,7 +326,7 @@ pub fn DebuggerPanel() -> impl IntoView {
                 }}
                 {c.example.truncated.then(|| truncated_banner(&c))}
             </div>
-            <p class="p101-hint" style="padding: var(--p101-space-2) var(--p101-space-4)">
+            <p class="p101-hint" style="flex: none; margin: 0; padding: var(--p101-space-2) var(--p101-space-4)">
                 "Keys: \u{2190} \u{2192} step, Shift+\u{2192} over, Shift+\u{2191} out, Home and End, \
                  Space plays, b and B backtrack, e the error."
             </p>
@@ -330,15 +335,31 @@ pub fn DebuggerPanel() -> impl IntoView {
     };
 
     view! {
-        <section class="p101-panel" data-panel="debugger" aria-label="Debugger" on:keydown=on_key>
+        <section
+            class="p101-panel"
+            data-panel="debugger"
+            aria-label="Debugger"
+            style="flex: 1 0 26rem"
+            on:keydown=on_key
+        >
             <header class="p101-panel-header">
                 <h2 class="p101-panel-title">"Debugger"</h2>
                 <span class="p101-panel-meta">
                     {move || cur.with(|c| c.as_ref().map(|c| format!("test #{}", c.index + 1)))}
                 </span>
             </header>
-            <div class="p101-panel-body">
-                <StaleDim>{body}</StaleDim>
+            <div
+                class="p101-panel-body"
+                data-stale=move || state.stale.get().then_some("true")
+                aria-busy=move || state.stale.get().then_some("true")
+                style=move || {
+                    format!(
+                        "display: flex; flex-direction: column; flex: 1; overflow: hidden; transition: opacity 120ms{}",
+                        if state.stale.get() { "; opacity: 0.55" } else { "" },
+                    )
+                }
+            >
+                {body}
             </div>
         </section>
     }
@@ -624,7 +645,7 @@ fn step_card(state: AppState, c: Arc<Current>, playing: RwSignal<bool>) -> impl 
         view! {
             <div
                 class="p101-banner"
-                style="margin: var(--p101-space-2) var(--p101-space-4); padding: 0; overflow: hidden"
+                style="flex: none; margin: var(--p101-space-2) var(--p101-space-4); padding: 0; overflow: hidden"
                 aria-live=move || if playing.get() { "off" } else { "polite" }
             >
                 <p style="margin: 0; padding: var(--p101-space-3) var(--p101-space-4)">
@@ -714,7 +735,7 @@ fn strip(c: &Current, v: &derive::StepView, ev: Event) -> AnyView {
 /// A bar before the character at the cursor, in the accent colour.
 fn cursor_view() -> AnyView {
     view! {
-        <span class="p101-error-at" aria-hidden="true" style="--p101-error-mark: var(--p101-accent)"></span>
+        <span class="p101-error-at" aria-hidden="true" style="--p101-error-mark: var(--p101-accent); --p101-span-border: var(--p101-accent)"></span>
     }
     .into_any()
 }

@@ -147,7 +147,12 @@ fn caret_line(cps: &[char], off: u64, line: u64) -> AnyView {
                 style="padding: 0; font-size: var(--p101-text-md)"
             >
                 {before}
-                <span class="p101-error-at" aria-label="parse error here" title=format!("offset {off}")></span>
+                <span
+                    class="p101-error-at"
+                    aria-label="parse error here"
+                    title=format!("offset {off}")
+                    style="--p101-span-border: var(--p101-error-mark)"
+                ></span>
                 <span class="p101-error-rest">{rest}</span>
                 {past.map(|p| view! { " " <span class="p101-hint">{p}</span> })}
             </div>

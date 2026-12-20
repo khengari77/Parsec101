@@ -1766,7 +1766,7 @@ fn cursor_mark(conv: &Utf16, len: u64, pos: u64, token: &str, class: &str) -> Op
     if pos < len {
         Some(
             Mark::new(conv.at(pos), conv.at(pos + 1), format!("p101-error-at {class}"))
-                .attr("style", format!("--p101-error-mark: var({token})"))
+                .attr("style", format!("--p101-error-mark: var({token}); --p101-span-border: var({token})"))
                 .attr("title", title),
         )
     } else if len > 0 {
