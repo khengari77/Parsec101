@@ -1,0 +1,1640 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parsec101 · Phase 4 prototype: debugger, error, explanation, tests</title>
+<!--
+  Clickable prototype of the Phase 4 analysis views (docs/interface.md).
+  No build step and nothing from the network: serve this folder
+  (python3 -m http.server -d ui/design/phase4) and open index.html.
+  It reads the golden traces in data/. Styling uses only --p101-* custom
+  properties; swap the two token blocks below for ui/style/theme.css.
+  The <script id="derive"> block is the reference for ui/src/derive.rs.
+-->
+<style>
+/* ---- placeholder tokens: replace with ui/style/theme.css ---- */
+:root {
+  --p101-font-ui: system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif;
+  --p101-font-mono: ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", "Noto Sans Mono", monospace;
+  --p101-text-size: 14px;
+  --p101-mono-size: 13px;
+  --p101-radius: 6px;
+  --p101-space-1: 4px;
+  --p101-space-2: 8px;
+  --p101-space-3: 12px;
+  --p101-space-4: 20px;
+  --p101-row-height: 24px;
+  --p101-indent: 14px;
+
+  --p101-bg: #f4f5f7;
+  --p101-surface: #ffffff;
+  --p101-surface-2: #eceef2;
+  --p101-border: #d3d7de;
+  --p101-text: #1f2430;
+  --p101-text-muted: #5f6878;
+  --p101-accent: #2f5fb3;
+  --p101-accent-text: #ffffff;
+  --p101-focus: #2f5fb3;
+
+  --p101-ok: #24773a;
+  --p101-ok-bg: #e2f2e5;
+  --p101-fail: #b42323;
+  --p101-fail-bg: #fbe4e4;
+  --p101-commit: #9a5200;
+  --p101-commit-bg: #fdeed8;
+  --p101-rewind: #5a3fb8;
+  --p101-rewind-bg: #ece6fb;
+  --p101-enter: #5f6878;
+
+  --p101-cursor: #d9480f;
+  --p101-progress-bg: #e3e9f8;
+  --p101-hover-bg: #ffe39a;
+  --p101-select-ring: #2f5fb3;
+
+  --p101-span-0: #dbe8fb;
+  --p101-span-1: #e5f3d6;
+  --p101-span-2: #fbe3d3;
+  --p101-span-3: #ece0f7;
+  --p101-span-4: #d6f1ef;
+  --p101-span-5: #f7ecc9;
+}
+[data-theme="dark"] {
+  --p101-bg: #15181d;
+  --p101-surface: #1c2027;
+  --p101-surface-2: #252a33;
+  --p101-border: #343a46;
+  --p101-text: #e4e7ec;
+  --p101-text-muted: #9aa3b2;
+  --p101-accent: #7ea6ef;
+  --p101-accent-text: #10131a;
+  --p101-focus: #7ea6ef;
+
+  --p101-ok: #6cc583;
+  --p101-ok-bg: #1d3424;
+  --p101-fail: #f08080;
+  --p101-fail-bg: #3d2224;
+  --p101-commit: #f0a64a;
+  --p101-commit-bg: #3b2c17;
+  --p101-rewind: #b39cf5;
+  --p101-rewind-bg: #2c2545;
+  --p101-enter: #9aa3b2;
+
+  --p101-cursor: #ff8a4c;
+  --p101-progress-bg: #232d42;
+  --p101-hover-bg: #5b4a12;
+  --p101-select-ring: #7ea6ef;
+
+  --p101-span-0: #22324d;
+  --p101-span-1: #26381f;
+  --p101-span-2: #42291c;
+  --p101-span-3: #332641;
+  --p101-span-4: #183a38;
+  --p101-span-5: #3d3417;
+}
+
+/* ---- layout ---- */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--p101-bg); color: var(--p101-text); font: var(--p101-text-size)/1.45 var(--p101-font-ui); }
+button, select, input { font: inherit; color: inherit; }
+select { background: var(--p101-surface); border: 1px solid var(--p101-border); border-radius: 4px; }
+.tests .linkish { text-align: left; }
+code, .mono { font-family: var(--p101-font-mono); font-size: var(--p101-mono-size); }
+:focus-visible { outline: 2px solid var(--p101-focus); outline-offset: 1px; }
+.p101-top { display: flex; gap: var(--p101-space-3); align-items: center; padding: var(--p101-space-2) var(--p101-space-3); background: var(--p101-surface); border-bottom: 1px solid var(--p101-border); flex-wrap: wrap; }
+.p101-top h1 { font-size: 15px; margin: 0; font-weight: 650; }
+.p101-top .note { color: var(--p101-text-muted); font-size: 12px; }
+.p101-top .grow { flex: 1; }
+.p101-layout { display: grid; grid-template-columns: minmax(320px, 5fr) minmax(380px, 6fr); gap: var(--p101-space-3); padding: var(--p101-space-3); height: calc(100% - 46px); }
+.col { display: flex; flex-direction: column; gap: var(--p101-space-3); min-height: 0; min-width: 0; }
+.p101-panel { background: var(--p101-surface); border: 1px solid var(--p101-border); border-radius: var(--p101-radius); min-width: 0; }
+.p101-panel > h2, .p101-panel > summary { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--p101-text-muted); margin: 0; padding: var(--p101-space-2) var(--p101-space-3); border-bottom: 1px solid var(--p101-border); font-weight: 600; }
+.p101-panel > summary { cursor: pointer; border-bottom: none; }
+.p101-panel[open] > summary { border-bottom: 1px solid var(--p101-border); }
+.pad { padding: var(--p101-space-3); }
+.muted { color: var(--p101-text-muted); }
+.small { font-size: 12px; }
+pre.source { margin: 0; padding: var(--p101-space-3); max-height: 220px; overflow: auto; font: var(--p101-mono-size)/1.5 var(--p101-font-mono); }
+.btn { border: 1px solid var(--p101-border); background: var(--p101-surface-2); border-radius: var(--p101-radius); padding: 2px 8px; cursor: pointer; min-height: 26px; }
+.btn:hover { border-color: var(--p101-text-muted); }
+.btn[aria-pressed="true"] { background: var(--p101-accent); color: var(--p101-accent-text); border-color: var(--p101-accent); }
+.btn.icon { min-width: 30px; }
+.btn:disabled { opacity: .45; cursor: default; }
+.linkish { border: none; background: none; color: var(--p101-accent); cursor: pointer; padding: 0; text-decoration: underline; text-underline-offset: 2px; }
+
+/* ---- test strings list ---- */
+.examples { list-style: none; margin: 0; padding: var(--p101-space-1) 0; max-height: 220px; overflow: auto; }
+.examples li { display: grid; grid-template-columns: 26px 46px 1fr auto; gap: var(--p101-space-2); align-items: center; padding: 3px var(--p101-space-3); cursor: pointer; border-left: 3px solid transparent; }
+.examples li:hover { background: var(--p101-surface-2); }
+.examples li[aria-selected="true"] { background: var(--p101-surface-2); border-left-color: var(--p101-accent); }
+.examples .num { color: var(--p101-text-muted); font-size: 12px; text-align: right; }
+.examples .preview { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--p101-font-mono); font-size: var(--p101-mono-size); }
+.p101-badge { display: inline-block; font-size: 11px; font-weight: 650; padding: 0 6px; border-radius: 10px; text-align: center; border: 1px solid currentColor; }
+.p101-badge.ok { color: var(--p101-ok); background: var(--p101-ok-bg); }
+.p101-badge.fail { color: var(--p101-fail); background: var(--p101-fail-bg); }
+.p101-badge.trunc { color: var(--p101-commit); background: var(--p101-commit-bg); }
+.p101-badge.none { color: var(--p101-text-muted); }
+.testmark { font-size: 12px; min-width: 16px; }
+.testmark.pass { color: var(--p101-ok); }
+.testmark.fail { color: var(--p101-fail); }
+
+/* ---- the test string ---- */
+.teststring { font: 18px/2 var(--p101-font-mono); padding: var(--p101-space-3); white-space: pre-wrap; word-break: break-all; min-height: 64px; }
+.teststring .ch { position: relative; border-radius: 2px; cursor: default; }
+.teststring .ch.ctl { color: var(--p101-text-muted); font-size: 12px; border: 1px dashed var(--p101-border); padding: 0 1px; }
+.teststring .eoi { display: inline-block; width: .6em; height: 1.2em; vertical-align: middle; border-radius: 2px; }
+.teststring .eoi::after { content: ""; }
+.teststring .ch[data-depth="0"] { background: var(--p101-span-0); }
+.teststring .ch[data-depth="1"] { background: var(--p101-span-1); }
+.teststring .ch[data-depth="2"] { background: var(--p101-span-2); }
+.teststring .ch[data-depth="3"] { background: var(--p101-span-3); }
+.teststring .ch[data-depth="4"] { background: var(--p101-span-4); }
+.teststring .ch[data-depth="5"] { background: var(--p101-span-5); }
+.teststring .ch.span-edge { box-shadow: inset 1px 0 0 var(--p101-text-muted); }
+.teststring .ch.is-hovered { background: var(--p101-hover-bg) !important; }
+.teststring .ch.is-selected { outline: 2px solid var(--p101-select-ring); outline-offset: -1px; }
+.teststring .ch.progress { background: var(--p101-progress-bg); }
+.teststring .ch.t-ok { background: var(--p101-ok-bg); box-shadow: inset 0 -3px 0 var(--p101-ok); }
+.teststring .ch.t-fail-consumed { background: var(--p101-fail-bg); box-shadow: inset 0 -3px 0 var(--p101-fail); }
+.teststring .ch.t-rewind { background: var(--p101-rewind-bg); box-shadow: inset 0 -3px 0 var(--p101-rewind); }
+.teststring .ch.t-commit { background: var(--p101-commit-bg); box-shadow: inset 0 -3px 0 var(--p101-commit); }
+.teststring .ch.cursor::before, .err-line .ch.caret::before { content: ""; position: absolute; left: -1px; top: .25em; bottom: .25em; width: 2px; background: var(--p101-cursor); }
+.teststring .ch.cursor::after { content: attr(data-o); position: absolute; left: -.5em; top: -1.15em; font: 10px/1 var(--p101-font-ui); color: var(--p101-cursor); }
+.teststring .ch.err-at { text-decoration: underline wavy var(--p101-fail); text-underline-offset: 4px; }
+.ts-status { display: flex; gap: var(--p101-space-2); align-items: center; flex-wrap: wrap; padding: 0 var(--p101-space-3) var(--p101-space-3); font-size: 12px; color: var(--p101-text-muted); }
+.ts-status code { color: var(--p101-text); }
+.legend { display: inline-flex; gap: var(--p101-space-1); align-items: center; }
+.sw { display: inline-block; width: 12px; height: 12px; border-radius: 2px; vertical-align: middle; }
+
+/* ---- tabs ---- */
+.p101-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--p101-border); padding: 0 var(--p101-space-2); }
+.p101-tab { border: none; background: none; padding: var(--p101-space-2) var(--p101-space-3); cursor: pointer; border-bottom: 2px solid transparent; color: var(--p101-text-muted); font-weight: 600; }
+.p101-tab[aria-selected="true"] { color: var(--p101-text); border-bottom-color: var(--p101-accent); }
+.p101-tab .count { font-weight: 500; font-size: 11px; margin-left: 4px; }
+.analysis { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.tabpanel { flex: 1; min-height: 0; overflow: auto; }
+.tabpanel[hidden] { display: none; }
+.empty { padding: var(--p101-space-4); color: var(--p101-text-muted); }
+.empty strong { color: var(--p101-text); }
+
+/* ---- match tab ---- */
+.spantree, .spantree ul { list-style: none; margin: 0; padding-left: var(--p101-indent); }
+.spantree { padding: var(--p101-space-2) var(--p101-space-3); }
+.spantree .srow { display: flex; gap: var(--p101-space-2); align-items: baseline; padding: 1px 4px; border-radius: 4px; cursor: pointer; }
+.spantree .srow:hover, .spantree .srow.is-hovered { background: var(--p101-hover-bg); }
+.spantree .srow.is-selected { outline: 2px solid var(--p101-select-ring); }
+.spantree .srow .sw { flex: none; }
+.spantree .range, .row .range { color: var(--p101-text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.excerpt { font-family: var(--p101-font-mono); font-size: 12px; color: var(--p101-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- debugger ---- */
+.dbg { display: flex; flex-direction: column; height: 100%; }
+.dbg:focus { outline: none; }
+.dbg:focus-visible .toolbar { box-shadow: inset 0 0 0 2px var(--p101-focus); }
+.toolbar { display: flex; gap: var(--p101-space-1); align-items: center; padding: var(--p101-space-2) var(--p101-space-3); border-bottom: 1px solid var(--p101-border); flex-wrap: wrap; }
+.toolbar .sep { width: 1px; height: 20px; background: var(--p101-border); margin: 0 var(--p101-space-1); }
+.toolbar input[type=range] { flex: 1; min-width: 120px; accent-color: var(--p101-accent); }
+.toolbar .pos { font-variant-numeric: tabular-nums; font-size: 12px; min-width: 92px; text-align: right; }
+.stepcard { padding: var(--p101-space-2) var(--p101-space-3); border-bottom: 1px solid var(--p101-border); background: var(--p101-surface-2); min-height: 62px; }
+.stepcard .crumbs { font-size: 12px; color: var(--p101-text-muted); margin-top: 2px; }
+.crumbs button { border: none; background: none; padding: 0 2px; color: var(--p101-accent); cursor: pointer; font-size: 12px; }
+.filters { display: flex; gap: var(--p101-space-2); align-items: center; padding: var(--p101-space-2) var(--p101-space-3); border-bottom: 1px solid var(--p101-border); flex-wrap: wrap; font-size: 12px; }
+.filters input[type=search] { border: 1px solid var(--p101-border); border-radius: var(--p101-radius); padding: 2px 6px; background: var(--p101-surface); min-width: 160px; }
+.chip { display: inline-flex; gap: 4px; align-items: center; border: 1px solid var(--p101-border); border-radius: 12px; padding: 0 4px 0 8px; background: var(--p101-surface-2); }
+.chip button { border: none; background: none; cursor: pointer; padding: 0 4px; }
+.timeline { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; font-size: 13px; position: relative; }
+.row { display: grid; grid-template-columns: 44px auto 1fr auto; align-items: center; height: var(--p101-row-height); padding-right: var(--p101-space-2); cursor: pointer; border-left: 3px solid transparent; }
+.row:hover, .row.is-hovered { background: var(--p101-surface-2); }
+.row.current { background: var(--p101-progress-bg); border-left-color: var(--p101-cursor); }
+.row.ctx { opacity: .55; }
+.row .stepno { color: var(--p101-text-muted); font-size: 11px; text-align: right; padding-right: 6px; font-variant-numeric: tabular-nums; }
+.row .indent { width: calc(var(--d) * var(--p101-indent)); height: 100%; background-image: repeating-linear-gradient(to right, var(--p101-border) 0 1px, transparent 1px var(--p101-indent)); background-position: 6px 0; }
+.row .body { display: flex; gap: 6px; align-items: center; min-width: 0; white-space: nowrap; overflow: hidden; }
+.row .twisty { width: 16px; border: none; background: none; padding: 0; cursor: pointer; color: var(--p101-text-muted); flex: none; }
+.row .twisty:empty { cursor: default; }
+.tag { font-size: 11px; font-weight: 650; border-radius: 3px; padding: 0 5px; flex: none; border: 1px solid transparent; }
+.tag.enter { color: var(--p101-enter); border-color: var(--p101-border); }
+.tag.ok { color: var(--p101-ok); background: var(--p101-ok-bg); }
+.tag.fail-empty { color: var(--p101-fail); border-color: var(--p101-fail); }
+.tag.fail-consumed { color: var(--p101-fail); background: var(--p101-fail-bg); border-color: var(--p101-fail); }
+.tag.rewind { color: var(--p101-rewind); background: var(--p101-rewind-bg); }
+.tag.commit { color: var(--p101-commit); background: var(--p101-commit-bg); }
+.tag.open { color: var(--p101-commit); border: 1px dashed var(--p101-commit); }
+.row .label { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.row .label.tok { font-weight: 400; font-family: var(--p101-font-mono); font-size: 12px; }
+.row .summary { color: var(--p101-text-muted); font-size: 12px; }
+.row .mute { opacity: 0; border: none; background: none; cursor: pointer; color: var(--p101-text-muted); font-size: 12px; }
+.row:hover .mute, .row .mute:focus-visible { opacity: 1; }
+.trunc-banner { margin: var(--p101-space-2) var(--p101-space-3); padding: var(--p101-space-2) var(--p101-space-3); border: 1px dashed var(--p101-commit); border-radius: var(--p101-radius); background: var(--p101-commit-bg); font-size: 13px; }
+.keys { font-size: 11px; color: var(--p101-text-muted); padding: var(--p101-space-1) var(--p101-space-3); border-top: 1px solid var(--p101-border); }
+kbd { font: 11px var(--p101-font-mono); border: 1px solid var(--p101-border); border-bottom-width: 2px; border-radius: 3px; padding: 0 3px; background: var(--p101-surface); }
+
+/* ---- error view ---- */
+.errhead { display: flex; gap: var(--p101-space-3); align-items: baseline; flex-wrap: wrap; }
+.errhead h3 { margin: 0; font-size: 16px; color: var(--p101-fail); }
+.err-line { font: 18px/2 var(--p101-font-mono); white-space: pre-wrap; word-break: break-all; padding: var(--p101-space-2) var(--p101-space-3); background: var(--p101-surface-2); border-radius: var(--p101-radius); margin: var(--p101-space-2) 0; }
+.err-line .lineno { color: var(--p101-text-muted); font-size: 12px; margin-right: var(--p101-space-2); user-select: none; }
+.err-line .ch { position: relative; }
+.err-line .ch.caret { background: var(--p101-fail-bg); box-shadow: inset 0 -3px 0 var(--p101-fail); }
+.err-line .ch.before { color: var(--p101-text); }
+.err-line .ch.after { color: var(--p101-text-muted); }
+.err-line .eoi-label { font: 11px var(--p101-font-ui); color: var(--p101-fail); border: 1px solid var(--p101-fail); border-radius: 3px; padding: 0 3px; margin-left: 2px; }
+.kv { display: grid; grid-template-columns: 110px 1fr; gap: var(--p101-space-1) var(--p101-space-3); align-items: baseline; margin: var(--p101-space-2) 0; }
+.kv dt { color: var(--p101-text-muted); font-size: 12px; }
+.kv dd { margin: 0; display: flex; gap: var(--p101-space-1); flex-wrap: wrap; }
+.tok { font-family: var(--p101-font-mono); font-size: 12px; border: 1px solid var(--p101-border); border-radius: 3px; padding: 0 4px; background: var(--p101-surface-2); }
+.tok.unexp { border-color: var(--p101-fail); color: var(--p101-fail); }
+pre.rendered { margin: var(--p101-space-1) 0 0; padding: var(--p101-space-2) var(--p101-space-3); background: var(--p101-surface-2); border-radius: var(--p101-radius); font: var(--p101-mono-size)/1.5 var(--p101-font-mono); white-space: pre-wrap; }
+.section-title { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--p101-text-muted); margin: var(--p101-space-4) 0 var(--p101-space-2); font-weight: 600; }
+.chain { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
+.chain .sepr { color: var(--p101-text-muted); }
+.alts { width: 100%; border-collapse: collapse; font-size: 13px; }
+.alts th { text-align: left; font-size: 11px; color: var(--p101-text-muted); font-weight: 600; padding: 2px 6px; border-bottom: 1px solid var(--p101-border); }
+.alts td { padding: 3px 6px; border-bottom: 1px solid var(--p101-border); vertical-align: top; }
+.alts tr.group td { background: var(--p101-surface-2); font-size: 12px; color: var(--p101-text-muted); }
+.alts tr.alt:hover { background: var(--p101-hover-bg); }
+.alts tr.dim { opacity: .6; }
+.why { border: 1px solid var(--p101-border); border-left: 4px solid var(--p101-commit); border-radius: var(--p101-radius); padding: var(--p101-space-2) var(--p101-space-3); margin: var(--p101-space-2) 0; }
+.why.rewind { border-left-color: var(--p101-rewind); }
+.why .hint { margin-top: var(--p101-space-1); font-size: 13px; color: var(--p101-text-muted); }
+.why:hover { background: var(--p101-surface-2); }
+
+/* ---- explanation ---- */
+.explain { list-style: none; margin: 0; padding: var(--p101-space-2) var(--p101-space-3); }
+.explain li { padding: 3px 6px 3px calc(6px + var(--lvl) * 18px); border-radius: 4px; position: relative; }
+.explain li:hover, .explain li.is-hovered { background: var(--p101-hover-bg); }
+.explain li.lvl0 { font-weight: 600; margin-bottom: 4px; }
+.explain li .rule { position: absolute; right: 6px; top: 3px; font-size: 10px; color: var(--p101-text-muted); }
+.lbl { font-weight: 650; border-bottom: 2px solid var(--p101-accent); }
+.explain .txt { font-family: var(--p101-font-mono); font-size: 12px; background: var(--p101-surface-2); border-radius: 3px; padding: 0 3px; }
+.explain .code { font-family: var(--p101-font-mono); font-size: 12px; color: var(--p101-accent); }
+.explain .more { padding-left: calc(6px + var(--lvl) * 18px); }
+
+/* ---- tests ---- */
+.tests { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tests th { text-align: left; font-size: 11px; color: var(--p101-text-muted); font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--p101-border); }
+.tests td { padding: 4px 6px; border-bottom: 1px solid var(--p101-border); vertical-align: top; }
+.tests tr[aria-selected="true"] td { background: var(--p101-surface-2); }
+.tests input[type=text] { width: 100%; font-family: var(--p101-font-mono); font-size: 12px; border: 1px solid var(--p101-border); border-radius: 4px; padding: 2px 4px; background: var(--p101-surface); }
+.tests select { border: 1px solid var(--p101-border); border-radius: 4px; background: var(--p101-surface); }
+.verdict { font-weight: 650; font-size: 12px; }
+.verdict.pass { color: var(--p101-ok); }
+.verdict.fail { color: var(--p101-fail); }
+.verdict.unknown { color: var(--p101-commit); }
+.diff { font-family: var(--p101-font-mono); font-size: 12px; white-space: pre-wrap; word-break: break-all; margin-top: 2px; }
+.diff mark { background: var(--p101-fail-bg); color: var(--p101-fail); }
+.summaryline { display: flex; gap: var(--p101-space-3); align-items: center; flex-wrap: wrap; padding: var(--p101-space-2) var(--p101-space-3); border-bottom: 1px solid var(--p101-border); }
+.permalink { font-family: var(--p101-font-mono); font-size: 11px; word-break: break-all; color: var(--p101-text-muted); background: var(--p101-surface-2); padding: var(--p101-space-2); border-radius: var(--p101-radius); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 900px) { .p101-layout { grid-template-columns: 1fr; height: auto; } .analysis { min-height: 600px; } }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+</style>
+</head>
+<body>
+<header class="p101-top">
+  <h1>Parsec101</h1>
+  <span class="note">Phase 4 prototype · analysis views over real golden traces</span>
+  <span class="grow"></span>
+  <label class="small">Grammar
+    <select id="fixture">
+      <option value="json">json</option>
+      <option value="choice">choice</option>
+      <option value="unicode">unicode</option>
+      <option value="capped">capped</option>
+      <option value="date">date</option>
+      <option value="expr">expr</option>
+      <option value="ints">ints</option>
+    </select>
+  </label>
+  <label class="btn small" title="Load any trace v1 document">Open trace…<input id="openfile" type="file" accept=".json,application/json" hidden></label>
+  <button class="btn small" id="theme" type="button" aria-label="Switch light or dark">Theme</button>
+</header>
+<main class="p101-layout">
+  <div class="col">
+    <details class="p101-panel" id="source-panel">
+      <summary>Source · UserParser.hs <span class="muted" style="text-transform:none;letter-spacing:0">(read-only here)</span></summary>
+      <pre class="source" id="source"></pre>
+    </details>
+    <section class="p101-panel" aria-labelledby="ex-h">
+      <h2 id="ex-h">Test strings</h2>
+      <ol class="examples" id="examples" role="listbox" aria-label="Test strings" tabindex="0"></ol>
+    </section>
+    <section class="p101-panel" aria-labelledby="ts-h">
+      <h2 id="ts-h">Selected test string</h2>
+      <div class="teststring" id="teststring" aria-describedby="ts-status"></div>
+      <div class="ts-status" id="ts-status"></div>
+    </section>
+  </div>
+  <div class="col">
+    <section class="p101-panel analysis">
+      <div class="p101-tabs" role="tablist" aria-label="Analysis">
+        <button class="p101-tab" role="tab" id="tab-match" aria-controls="panel-match" data-tab="match">Match</button>
+        <button class="p101-tab" role="tab" id="tab-debugger" aria-controls="panel-debugger" data-tab="debugger">Debugger</button>
+        <button class="p101-tab" role="tab" id="tab-error" aria-controls="panel-error" data-tab="error">Error</button>
+        <button class="p101-tab" role="tab" id="tab-explain" aria-controls="panel-explain" data-tab="explain">Explanation</button>
+        <button class="p101-tab" role="tab" id="tab-tests" aria-controls="panel-tests" data-tab="tests">Unit tests<span class="count" id="tests-count"></span></button>
+      </div>
+      <div class="tabpanel" role="tabpanel" id="panel-match" aria-labelledby="tab-match" hidden></div>
+      <div class="tabpanel" role="tabpanel" id="panel-debugger" aria-labelledby="tab-debugger" hidden>
+        <div class="dbg" id="dbg" tabindex="0" aria-label="Debugger. Arrow keys step.">
+          <div class="toolbar" role="toolbar" aria-label="Step controls">
+            <button class="btn icon" id="b-first" type="button" title="First step (Home)" aria-label="First step">|&#9664;</button>
+            <button class="btn icon" id="b-prev" type="button" title="Previous step (&#8592;)" aria-label="Previous step">&#9664;</button>
+            <button class="btn icon" id="b-play" type="button" title="Play or pause (Space)" aria-label="Play" aria-pressed="false">&#9654; Play</button>
+            <button class="btn icon" id="b-next" type="button" title="Next step (&#8594;)" aria-label="Next step">&#9654;</button>
+            <button class="btn icon" id="b-last" type="button" title="Last step (End)" aria-label="Last step">&#9654;|</button>
+            <span class="sep"></span>
+            <button class="btn icon" id="b-over" type="button" title="Step over this label (Shift+&#8594;)" aria-label="Step over">over</button>
+            <button class="btn icon" id="b-out" type="button" title="Step out to the end of the enclosing label (Shift+&#8593;)" aria-label="Step out">out</button>
+            <button class="btn icon" id="b-back" type="button" title="Next backtrack: fail after consuming, rewind or commit (B; Shift+B goes back)" aria-label="Next backtrack">&#8630; next backtrack</button>
+            <button class="btn icon" id="b-err" type="button" title="Jump to where the error was raised (E)" aria-label="Jump to the error">error</button>
+            <span class="sep"></span>
+            <label class="small">Speed <select id="speed"><option value="600">slow</option><option value="250" selected>normal</option><option value="80">fast</option></select></label>
+            <input type="range" id="scrub" min="0" max="0" value="0" aria-label="Step">
+            <span class="pos" id="pos"></span>
+          </div>
+          <div class="stepcard" id="stepcard" aria-live="polite"></div>
+          <div class="filters">
+            <label>Filter <input type="search" id="filter" placeholder="label name…  ( / )" aria-label="Filter by label"></label>
+            <label><input type="checkbox" id="showtok" checked> token events</label>
+            <button class="btn small" id="collapse-all" type="button">Collapse all</button>
+            <button class="btn small" id="expand-all" type="button">Expand all</button>
+            <span id="muted"></span>
+          </div>
+          <ol class="timeline" id="timeline" role="tree" aria-label="Attempt log"></ol>
+          <div class="keys"><kbd>&#8592;</kbd><kbd>&#8594;</kbd> step · <kbd>Shift</kbd>+<kbd>&#8594;</kbd> over · <kbd>Shift</kbd>+<kbd>&#8593;</kbd> out · <kbd>Home</kbd>/<kbd>End</kbd> · <kbd>Space</kbd> play · <kbd>B</kbd> backtrack · <kbd>E</kbd> error · <kbd>Enter</kbd> fold · <kbd>/</kbd> filter · click the test string to jump there</div>
+        </div>
+      </div>
+      <div class="tabpanel pad" role="tabpanel" id="panel-error" aria-labelledby="tab-error" hidden></div>
+      <div class="tabpanel" role="tabpanel" id="panel-explain" aria-labelledby="tab-explain" hidden></div>
+      <div class="tabpanel" role="tabpanel" id="panel-tests" aria-labelledby="tab-tests" hidden></div>
+    </section>
+  </div>
+</main>
+<script id="derive">
+// ==== derive begin
+// Reference derivations for the Phase 4 views (docs/interface.md, section 1).
+// Plain functions over one trace-v1 example; port these to ui/src/derive.rs.
+// Offsets are code points: `cps` is Array.from(input).
+"use strict";
+
+const CLOSE = { ok: 1, "fail-empty": 1, "fail-consumed": 1 };
+const isFail = (o) => o === "fail-empty" || o === "fail-consumed";
+
+// 1.1 The attempt tree. Every event becomes part of a node:
+//   label node  - an `enter` and its closing ok / fail-empty / fail-consumed
+//   token node  - one token event (token: true), a leaf
+//   rewind / commit node - a marker leaf, child of the label that encloses it
+// A label left open when the log ends (truncated) has outcome "open".
+function attemptTree(attempts) {
+  const root = { kind: "root", label: "", depth: -1, children: [], parent: null, at: 0, end: null };
+  const nodes = [];
+  const ofEvent = new Array(attempts.length); // event index -> node
+  const stack = [root];
+  const top = () => stack[stack.length - 1];
+  attempts.forEach((a, i) => {
+    if (a.ev === "enter") {
+      const n = { id: nodes.length, kind: "label", label: a.label, at: a.at, end: null, depth: a.depth,
+        outcome: "open", enter: i, close: null, children: [], parent: top() };
+      top().children.push(n); nodes.push(n); stack.push(n); ofEvent[i] = n;
+      return;
+    }
+    if (CLOSE[a.ev] && !a.token) {
+      // Close the open label at this depth. Labels nest, so it is the top;
+      // anything deeper still open is malformed and is closed as "open".
+      while (stack.length > 1 && top().depth > a.depth) stack.pop();
+      const n = top();
+      if (n !== root && n.depth === a.depth && n.label === a.label) {
+        n.outcome = a.ev; n.end = a.end; n.close = i; ofEvent[i] = n; stack.pop();
+        return;
+      }
+      // An orphan close (no matching enter): keep it as a leaf.
+      const o = { id: nodes.length, kind: "label", label: a.label, at: a.at, end: a.end, depth: a.depth,
+        outcome: a.ev, enter: null, close: i, children: [], parent: top(), orphan: true };
+      top().children.push(o); nodes.push(o); ofEvent[i] = o;
+      return;
+    }
+    // token events and the rewind / commit markers are leaves
+    const kind = a.token ? "token" : a.ev; // "token" | "rewind" | "commit"
+    const n = { id: nodes.length, kind, label: a.label, at: a.at, end: a.end, depth: a.depth,
+      outcome: a.token ? a.ev : null, enter: null, close: i, children: [], parent: top() };
+    top().children.push(n); nodes.push(n); ofEvent[i] = n;
+  });
+  return { root, nodes, ofEvent };
+}
+
+// Did this node consume input? fail-consumed always did, even with end == at
+// (parsec reports a failed `string` at its start).
+function consumed(n) {
+  return n.outcome === "fail-consumed" || (n.outcome === "ok" && n.end > n.at);
+}
+
+// The labels around a node, outermost first (root excluded).
+function ancestors(n) {
+  const out = [];
+  for (let p = n.parent; p && p.kind !== "root"; p = p.parent) out.unshift(p);
+  return out;
+}
+
+// 2.3 What one step shows. `i` is an index into attempts.
+//   pos     where the parse is after the event (the input cursor)
+//   subject the range the event is about, and how to colour it
+//   open    the labels open after the event, outermost first
+function stepView(tree, attempts, i) {
+  const a = attempts[i], n = tree.ofEvent[i];
+  let pos, from = a.at, to = a.end == null ? a.at : a.end, tone;
+  switch (a.ev) {
+    case "enter": pos = a.at; to = a.at; tone = "enter"; break;
+    case "ok": pos = a.end; tone = "ok"; break;
+    case "fail-empty": pos = a.at; tone = "fail-empty"; break;
+    case "fail-consumed": pos = a.end; tone = "fail-consumed"; break;
+    case "rewind": pos = a.at; tone = "rewind"; break;
+    case "commit": pos = a.end; tone = "commit"; break;
+  }
+  const open = a.ev === "enter" ? ancestors(n).concat([n]) : ancestors(n);
+  // the innermost open label: the range it has covered so far
+  const inner = open[open.length - 1];
+  return { pos, subject: { from, to, tone }, open, progress: inner ? { from: inner.at, to: Math.max(inner.at, pos) } : null };
+}
+
+// 1.2 The attempt node behind each span: the last `ok` label node with the
+// same name, start, end and depth. Spans are labels on the final path and
+// a label's depth counts the labels around it, so the span tree's depth
+// equals the event depth, unless the span cap dropped outer spans (then the
+// depth is ignored).
+function spanNodes(example, tree) {
+  const byKey = new Map();
+  for (const n of tree.nodes) {
+    if (n.kind === "label" && n.outcome === "ok") {
+      byKey.set(`${n.label}\u0000${n.at}\u0000${n.end}\u0000${n.depth}`, n);
+      byKey.set(`${n.label}\u0000${n.at}\u0000${n.end}`, n);
+    }
+  }
+  const out = new Map(); // path string "0.2.1" -> node
+  const walk = (spans, path, depth) => spans.forEach((s, k) => {
+    const p = path.concat([k]);
+    const key = example.truncated ? `${s.name}\u0000${s.start}\u0000${s.end}`
+                                  : `${s.name}\u0000${s.start}\u0000${s.end}\u0000${depth}`;
+    const n = byKey.get(key);
+    if (n) out.set(p.join("."), n);
+    walk(s.children, p, depth + 1);
+  });
+  walk(example.spans, [], 0);
+  return out;
+}
+
+// Flatten spans in document order, with their path.
+function flattenSpans(spans, path = [], depth = 0, out = []) {
+  spans.forEach((s, k) => {
+    const p = path.concat([k]);
+    out.push({ path: p, name: s.name, start: s.start, end: s.end, depth, span: s });
+    flattenSpans(s.children, p, depth + 1, out);
+  });
+  return out;
+}
+
+// The innermost span containing offset o (a zero-width span contains its start).
+function spanAt(flat, o) {
+  let best = null;
+  for (const f of flat) {
+    const inside = f.start === f.end ? false : (o >= f.start && o < f.end);
+    if (inside && (!best || f.depth >= best.depth)) best = f;
+  }
+  return best;
+}
+
+// 3.3 The failure chain: the labels that failed after consuming and carried
+// the final error out, outermost first. Each is the last such child of the
+// one before it.
+function failureChain(example, tree) {
+  if (!example.error) return [];
+  const off = example.error.offset, chain = [];
+  let level = tree.root;
+  for (;;) {
+    let next = null;
+    for (const c of level.children)
+      if (c.kind === "label" && c.outcome === "fail-consumed" && c.end === off) next = c;
+    if (!next) break;
+    chain.push(next); level = next;
+  }
+  return chain;
+}
+
+// 3.4 The alternatives tried at the error offset: label nodes that started
+// at `offset` and either failed or matched nothing. A node inside another
+// such node is listed under it, not on its own. Each gets a `reason` saying
+// whether, and why, it is in parsec's expected list:
+//   reported    its label is in error.expected
+//   via         a label or token inside it is (alt.via names it); typical of a
+//               failure after consuming, where <?> does not apply
+//   loop-end    it only ended a many / option inside a parser that succeeded
+//   replaced    an enclosing label at the same offset is reported instead (alt.by)
+//   superseded  a later parser failed after consuming input at this offset,
+//               and parsec keeps only that error
+//   dropped     none of the above (parsec merged it away)
+function alternativesAt(example, tree, offset) {
+  const expected = new Set(example.error ? example.error.expected : []);
+  const pick = (n) => n.kind === "label" && n.at === offset &&
+    (isFail(n.outcome) || (n.outcome === "ok" && n.end === n.at));
+  const consumedHere = tree.nodes.filter((n) => (n.kind === "label" || n.kind === "token") && n.outcome === "fail-consumed" && n.end === offset);
+  const inside = (n, a) => { for (let p = n.parent; p; p = p.parent) if (p === a) return true; return false; };
+  const findVia = (n) => {
+    for (const c of n.children) {
+      if ((c.kind === "label" || c.kind === "token") && expected.has(c.label) && c.at === offset) return c;
+      const d = findVia(c); if (d) return d;
+    }
+    return null;
+  };
+  const make = (n) => {
+    let reason, via = null, by = null;
+    if (expected.has(n.label)) reason = "reported";
+    else if ((via = findVia(n))) reason = "via";
+    else if (n.parent.kind === "label" && n.parent.outcome === "ok") reason = "loop-end";
+    else if ((by = ancestors(n).reverse().find((a) => a.at === offset && expected.has(a.label)) || null)) reason = "replaced";
+    else if (consumedHere.some((c) => c.close > n.close && !inside(c, n) && !inside(n, c))) reason = "superseded";
+    else reason = "dropped";
+    return { node: n, label: n.label, outcome: n.outcome === "ok" ? "ok-empty" : n.outcome,
+      reason, via, by, reported: reason === "reported" || reason === "via", loopEnd: reason === "loop-end", inner: [] };
+  };
+  const top = [];
+  const visit = (n, owner) => {
+    let here = owner;
+    if (n.kind === "label" && pick(n)) {
+      const alt = make(n);
+      if (owner) owner.inner.push(alt); else top.push(alt);
+      here = alt;
+    }
+    for (const c of n.children) visit(c, here);
+  };
+  visit(tree.root, null);
+  // group the top-level ones by the label they ran inside
+  const groups = [];
+  for (const alt of top) {
+    const parent = alt.node.parent;
+    let g = groups.find((x) => x.parent === parent);
+    if (!g) { g = { parent, alts: [] }; groups.push(g); }
+    g.alts.push(alt);
+  }
+  return { offset, groups, count: top.length };
+}
+
+// 3.5 Why a choice stopped (commit) or went on (rewind). The left side of
+// the `<|>` or the body of the `try` is the run of siblings before the
+// marker that started at or after the marker's `at`.
+function explainMarker(m) {
+  const sibs = m.parent.children;
+  const k = sibs.indexOf(m);
+  const left = [];
+  for (let j = k - 1; j >= 0; j--) {
+    const s = sibs[j];
+    if (s.kind === "rewind" || s.kind === "commit") {
+      if (s.at >= m.at) continue; // an inner marker of the same left side
+      break;
+    }
+    if (s.at < m.at) break;
+    left.unshift(s);
+  }
+  const consumers = left.filter(consumed);
+  const last = consumers[consumers.length - 1] || null;
+  const failed = [...left].reverse().find((s) => isFail(s.outcome)) || null;
+  let next = null;
+  for (let j = k + 1; j < sibs.length; j++) {
+    const s = sibs[j];
+    if (s.kind === "rewind" || s.kind === "commit") continue;
+    next = s; break;
+  }
+  return { marker: m, left, lastConsumer: last, failed, next };
+}
+
+function markers(tree, kind) {
+  return tree.nodes.filter((n) => n.kind === kind);
+}
+
+// Choice runs, for the "probably skipped" hint (3.5, optional): consecutive
+// sibling labels with the same `at`, each but the last failed empty or was
+// rewound. Collected over every example of the run, keyed by the label the
+// choice ran in ("" at top level).
+function choiceRuns(trees) {
+  const runs = new Map();
+  const add = (key, seq) => { if (seq.length < 2) return; if (!runs.has(key)) runs.set(key, []); runs.get(key).push(seq); };
+  const visit = (n) => {
+    const labels = n.children.filter((c) => c.kind === "label");
+    let seq = [];
+    for (const c of labels) {
+      if (seq.length && seq[seq.length - 1].at === c.at && seq[seq.length - 1].outcome !== "ok" &&
+          !(seq[seq.length - 1].outcome === "fail-consumed" && !rewoundAfter(seq[seq.length - 1]))) {
+        seq.push(c);
+      } else { add(n.label, seq.map((x) => x.label)); seq = [c]; }
+    }
+    add(n.label, seq.map((x) => x.label));
+    n.children.forEach(visit);
+  };
+  for (const t of trees) visit(t.root);
+  return runs;
+}
+function rewoundAfter(n) {
+  const sibs = n.parent.children, k = sibs.indexOf(n);
+  return sibs.slice(k + 1).some((s, j) => s.kind === "rewind" && s.at <= n.at && sibs.slice(k + 1, k + 1 + j).every((x) => x.kind === "rewind" || x.kind === "commit"));
+}
+function probablySkipped(runs, marker, culpritLabel) {
+  const seqs = runs.get(marker.label) || [];
+  const out = [];
+  for (const s of seqs) {
+    const p = s.indexOf(culpritLabel);
+    if (p >= 0) for (const l of s.slice(p + 1)) if (!out.includes(l)) out.push(l);
+  }
+  return out;
+}
+
+// ---------- text helpers ----------
+function showChar(c) {
+  const code = c.codePointAt(0);
+  if (c === "\n") return "\\n";
+  if (c === "\t") return "\\t";
+  if (c === "\r") return "\\r";
+  if (c === '"') return '\\"';
+  if (c === "\\") return "\\\\";
+  if (code < 0x20 || code === 0x7f) return "\\" + code;
+  return c;
+}
+// A quoted slice of the input, at most `max` code points, middle elided.
+function quote(cps, from, to, max = 28) {
+  let s = cps.slice(from, to);
+  if (s.length > max) {
+    const h = Math.floor((max - 1) / 2);
+    s = s.slice(0, h).concat(["\u2026"], s.slice(s.length - (max - 1 - h)));
+  }
+  return '"' + s.map((c) => (c === "\u2026" ? c : showChar(c))).join("") + '"';
+}
+function rangeText(from, to) { return from === to ? `at ${from}` : `${from}\u2013${to}`; }
+function listOr(xs) {
+  if (xs.length <= 1) return xs.join("");
+  return xs.slice(0, -1).join(", ") + " or " + xs[xs.length - 1];
+}
+function listAnd(xs) {
+  if (xs.length <= 1) return xs.join("");
+  return xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1];
+}
+
+// ---------- 5. Explanation ----------
+// explain(example, tree, ctx) -> list of sentences. A sentence is
+//   { id, level, parts, from, to, node?, path? }
+// where parts is a list of strings and {label} / {text} / {code} tokens, so
+// a view can style labels, quoted input and code without parsing text.
+// Rule ids (S1..S6, F1..F7) are those of docs/interface.md, section 5.
+function explain(example, tree, ctx = {}) {
+  const cps = Array.from(example.input);
+  const out = [];
+  const say = (rule, level, parts, from, to, extra = {}) => out.push({ rule, level, parts, from, to, ...extra });
+  const L = (s) => ({ label: s });
+  const T = (from, to) => ({ text: quote(cps, from, to), from, to });
+  if (example.status === "ok") {
+    // S1 summary
+    const all = example.consumed === cps.length;
+    const cut = example.value != null && example.value.endsWith("...") && ctx.limit && example.value.length >= ctx.limit;
+    if (all) say("S1", 0, ["The parser succeeded on the whole input (", String(cps.length), " code points) and returned ", { code: example.value }, cut ? " (cut to the run's limit)." : "."], 0, cps.length);
+    else say("S1", 0, ["The parser succeeded but stopped at ", String(example.consumed), ", leaving ", T(example.consumed, cps.length), " unread. If the whole input should match, end the parser with ", { code: "<* eof" }, ". It returned ", { code: example.value }, "."], example.consumed, cps.length);
+    if (example.truncated) say("S6", 0, ["The trace hit its cap, so some spans may be missing (outer ones go first); the result above is complete."], 0, 0);
+    const nodes = spanNodes(example, tree);
+    const walk = (spans, path, level, parent) => spans.forEach((s, k) => {
+      const p = path.concat([k]);
+      const n = nodes.get(p.join("."));
+      const parts = s.start === s.end ? [L(s.name), ` succeeded at ${s.start} without consuming input`]
+                                     : [L(s.name), " matched ", T(s.start, s.end), ` (${rangeText(s.start, s.end)})`];
+      // S3 choice history: siblings tried at the same offset just before it
+      if (n) {
+        const hist = triedBefore(n);
+        if (hist.failed.length) parts.push(", after ", ...joinLabels(hist.failed), " failed without consuming");
+        if (hist.rewound.length) parts.push(hist.failed.length ? " and " : ", after ", ...joinLabels(hist.rewound), hist.rewound.length > 1 ? " were" : " was", " rewound by ", { code: "try" });
+      }
+      // S2 / S4 contents
+      if (s.children.length) {
+        const kids = s.children;
+        if (kids.length === 1 && kids[0].start === s.start && kids[0].end === s.end) {
+          parts.push(": all of it as ", L(kids[0].name), ".");
+        } else {
+          parts.push(": ", ...contents(s, T), ".");
+        }
+      } else if (s.end > s.start) {
+        parts.push(".");
+      } else parts.push(".");
+      if (s.start < s.end || level === 1) say(s.start === s.end ? "S5" : "S2", level, parts, s.start, s.end, { path: p, node: n });
+      walk(s.children, p, level + 1, s);
+    });
+    walk(example.spans, [], 1, null);
+    return out;
+  }
+  // ---- failures ----
+  const e = example.error, off = e.offset;
+  // F1 summary
+  const f1 = ["The parser failed at ", String(off), ` (line ${e.line}, column ${e.column})`];
+  if (e.unexpected.length) f1.push(": unexpected ", ...joinCodes(e.unexpected));
+  if (e.expected.length) f1.push(e.unexpected.length ? "; expected " : ": expected ", ...joinCodes(e.expected, " or "));
+  if (e.messages.length) f1.push(e.unexpected.length || e.expected.length ? "; " : ": ", ...joinCodes(e.messages.map((m) => m), "; "));
+  f1.push(".");
+  say("F1", 0, f1, off, Math.min(off + 1, cps.length));
+  // F2 what matched first: top-level labels that succeeded before the failure
+  const before = tree.root.children.filter((c) => c.kind === "label" && c.outcome === "ok" && c.end > c.at && c.end <= off);
+  if (before.length) {
+    const parts = ["Before that, "];
+    before.forEach((b, j) => { if (j) parts.push(j === before.length - 1 ? " and " : ", "); parts.push(L(b.label), " matched ", T(b.at, b.end)); });
+    parts.push(".");
+    say("F2", 1, parts, before[0].at, before[before.length - 1].end);
+  }
+  // F3 the failure chain
+  const chain = failureChain(example, tree);
+  if (chain.length) {
+    const parts = ["The failure is inside "];
+    chain.forEach((c, j) => { if (j) parts.push(" \u203a "); parts.push(L(c.label), ` (from ${c.at})`); });
+    parts.push(chain.length > 1 ? ": each of these had consumed input, so none could step back and let an alternative run."
+                                : ": it had consumed input, so it could not step back and let an alternative run.");
+    say("F3", 1, parts, chain[0].at, off);
+    const last = chain[chain.length - 1];
+    const okKids = last.children.filter((c) => c.kind === "label" && c.outcome === "ok" && c.end > c.at);
+    if (okKids.length) {
+      const parts2 = ["Inside ", L(last.label), ", "];
+      parts2.push(...compress(okKids.map((c) => c.label)).flatMap((x, j, arr) => [j ? (j === arr.length - 1 ? " and " : ", ") : "", ...x]));
+      parts2.push(" matched ", T(okKids[0].at, okKids[okKids.length - 1].end), " before the failure.");
+      say("F3", 2, parts2, okKids[0].at, okKids[okKids.length - 1].end);
+    }
+  }
+  // F4 what was tried at the offset
+  const alts = alternativesAt(example, tree, off);
+  if (alts.count) {
+    const parts = [`At ${off} it tried `];
+    const flat = [];
+    for (const a of alts.groups.flatMap((g) => g.alts).filter((a) => !a.loopEnd)) {
+      const prev = flat[flat.length - 1];
+      if (prev && prev.label === a.label && prev.outcome === a.outcome && !a.inner.length && !prev.inner.length) prev.k++;
+      else flat.push({ ...a, k: 1 });
+    }
+    flat.forEach((a, j) => {
+      if (j) parts.push(j === flat.length - 1 ? " and " : ", ");
+      parts.push(L(a.label), a.k > 1 ? ` \u00d7${a.k} (` : " (", outcomeWords(a.outcome));
+      if (a.inner.length) parts.push(": it tried ", ...joinLabels(a.inner.map((x) => x.label)));
+      parts.push(")");
+    });
+    parts.push(".");
+    say("F4", 1, parts, off, Math.min(off + 1, cps.length));
+  } else if (example.truncated) {
+    say("F4", 1, [`The trace stops before the parse reached ${off} (it hit its cap), so what was tried there is not recorded. Raise the cap to see it.`], off, Math.min(off + 1, cps.length));
+  } else {
+    say("F4", 1, [`No labelled parser started at ${off}: the error came from unlabelled code there (a token parser, `, { code: "fail" }, " or ", { code: "unexpected" }, "). Add ", { code: "<?>" }, " labels to see more."], off, Math.min(off + 1, cps.length));
+  }
+  // F5 rewinds that let the parse go on near the failure
+  for (const r of markers(tree, "rewind")) {
+    if (r.end !== off) continue;
+    const x = explainMarker(r);
+    const parts = [{ code: "try" }, ` at ${r.at}${r.label ? " inside " : " at the top level"}`];
+    if (r.label) parts.push(L(r.label));
+    parts.push(" rewound ");
+    if (x.failed) parts.push(L(x.failed.label), " (it had failed after consuming input)"); else parts.push("a failure that had consumed input");
+    if (x.next && x.next.kind === "label") parts.push(", so ", L(x.next.label), " could be tried next.");
+    else parts.push(", so the enclosing parser failed without consuming.");
+    say("F5", 1, parts, r.at, Math.max(r.at, r.end), { node: r });
+  }
+  // F6 commits: why no other alternative was tried
+  const seen = new Set();
+  for (const c of markers(tree, "commit")) {
+    if (c.end !== off) continue;
+    const x = explainMarker(c);
+    const parts = [`The choice at ${c.at}${c.label ? " inside " : " at the top level"}`];
+    if (c.label) parts.push(L(c.label));
+    parts.push(" did not try its other alternatives: ");
+    const who = x.failed && x.failed.kind === "label" && x.failed.outcome === "fail-consumed" ? x.failed : null;
+    if (who && who.at > c.at) parts.push("its first alternative consumed ", T(c.at, who.at), " and then ", L(who.label), " failed after consuming input");
+    else if (who) parts.push(L(who.label), " failed after consuming ", who.end > who.at ? T(who.at, who.end) : "input");
+    else parts.push("its first alternative had consumed ", off > c.at ? T(c.at, off) : "input", " before failing");
+    if (x.lastConsumer && x.lastConsumer !== who && x.lastConsumer.end > x.lastConsumer.at) parts.push(" (the last thing it consumed: ", L(x.lastConsumer.label), " ", T(x.lastConsumer.at, x.lastConsumer.end), ")");
+    parts.push(".");
+    if (ctx.runs && who) {
+      const skipped = probablySkipped(ctx.runs, c, who.label).filter((l) => !x.left.some((s) => s.label === l));
+      if (skipped.length) parts.push(" Elsewhere in this run it went on to ", ...joinLabels(skipped), ".");
+    }
+    const key = (who ? who.label : "") + "@" + c.at;
+    if (seen.has(key)) continue; seen.add(key);
+    say("F6", 1, parts, c.at, Math.max(c.at, off), { node: c });
+    // F7 the hint, once per failure: for the innermost commit with a culprit
+    if (who && !seen.has("hint") && seen.add("hint")) say("F7", 2, ["If the next alternative should get a turn when ", L(who.label), " fails, wrap that parser in ", { code: "try" }, "."], who.at, Math.max(who.at, off), { node: c });
+  }
+  if (example.truncated) say("S6", 0, ["The trace hit its cap: events after it are missing, so these sentences may be incomplete. The error itself is complete."], 0, 0);
+  return out;
+}
+
+function outcomeWords(o) {
+  return { "fail-empty": "failed without consuming", "fail-consumed": "failed after consuming input", "ok-empty": "matched nothing", ok: "matched", open: "no outcome recorded" }[o] || o;
+}
+function joinLabels(labels) {
+  const c = compress(labels);
+  return c.flatMap((x, j) => [j ? (j === c.length - 1 ? " and " : ", ") : "", ...x]);
+}
+function joinCodes(xs, last = " and ") {
+  return xs.flatMap((x, j) => [j ? (j === xs.length - 1 ? last : ", ") : "", { code: x }]);
+}
+// consecutive repeats -> "name ×k"
+function compress(labels) {
+  const out = [];
+  for (const l of labels) {
+    const prev = out[out.length - 1];
+    if (prev && prev.name === l) prev.k++; else out.push({ name: l, k: 1 });
+  }
+  return out.map((x) => (x.k > 1 ? [{ label: x.name }, ` \u00d7${x.k}`] : [{ label: x.name }]));
+}
+// S3: siblings at the same offset tried just before an ok node
+function triedBefore(n) {
+  const sibs = n.parent.children, k = sibs.indexOf(n);
+  const failed = [], rewound = [];
+  for (let j = k - 1; j >= 0; j--) {
+    const s = sibs[j];
+    if (s.kind === "rewind" || s.kind === "commit" || s.kind === "token") continue;
+    if (s.at !== n.at) break;
+    if (s.outcome === "fail-empty") failed.unshift(s.label);
+    else if (s.outcome === "fail-consumed") rewound.unshift(s.label);
+    else break;
+  }
+  return { failed, rewound };
+}
+// S4: the contents of a span: its children, and the unlabelled text between them
+function contents(s, T) {
+  const parts = [];
+  let at = s.start;
+  const items = [];
+  const empties = [];
+  for (const c of s.children) {
+    if (c.start > at) items.push({ gap: [at, c.start] });
+    if (c.start === c.end) empties.push(c.name); else items.push({ name: c.name });
+    at = Math.max(at, c.end);
+  }
+  if (s.end > at) items.push({ gap: [at, s.end] });
+  // compress names
+  const merged = [];
+  for (const it of items) {
+    const prev = merged[merged.length - 1];
+    if (it.name && prev && prev.name === it.name) prev.k++; else merged.push({ ...it, k: 1 });
+  }
+  merged.forEach((it, j) => {
+    if (j) parts.push(j === merged.length - 1 ? " then " : ", ");
+    if (it.gap) parts.push("unlabelled ", T(it.gap[0], it.gap[1]));
+    else { parts.push({ label: it.name }); if (it.k > 1) parts.push(` \u00d7${it.k}`); }
+  });
+  if (!merged.length) parts.push("nothing labelled");
+  if (empties.length) {
+    const c = compress(empties);
+    parts.push(" (", ...c.flatMap((x, j) => [j ? ", " : "", ...x]), " matched nothing)");
+  }
+  return parts;
+}
+
+if (typeof module !== "undefined") module.exports = { attemptTree, consumed, ancestors, stepView, spanNodes, flattenSpans, spanAt, failureChain, alternativesAt, explainMarker, markers, choiceRuns, probablySkipped, explain, quote, outcomeWords };
+// ==== derive end
+</script>
+<script id="app">
+// ==== app begin
+// The prototype's view code. Not a reference for the Leptos port beyond the
+// behaviour it shows; the derivations it uses are in <script id="derive">.
+"use strict";
+(function () {
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const h = (tag, attrs = {}, ...kids) => {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v == null || v === false) continue;
+      if (k === "class") el.className = v;
+      else if (k === "text") el.textContent = v;
+      else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+      else if (k === "style") el.setAttribute("style", v);
+      else el.setAttribute(k, v === true ? "" : v);
+    }
+    for (const c of kids.flat()) if (c != null && c !== false) el.append(c instanceof Node ? c : String(c));
+    return el;
+  };
+  const LIMIT = 200; // the run's value limit (the goldens use the default)
+  const TABS = ["match", "debugger", "error", "explain", "tests"];
+
+  // ---------------- state ----------------
+  const S = {
+    fixture: "json", doc: null, source: "", loadError: null,
+    ex: 0, tab: "debugger", step: null,
+    filter: "", showTok: true, collapsed: new Set(), muted: new Set(),
+    selectedPath: null, hover: null, // hover: {from,to,node?,path?}
+    playing: null, tests: [],
+  };
+  let D = null; // per-document derived data
+  let X = null; // per-example derived data
+
+  function deriveDoc() {
+    const trees = S.doc.examples.map((e) => attemptTree(e.attempts));
+    D = { trees, runs: choiceRuns(trees) };
+  }
+  function deriveExample() {
+    const e = S.doc.examples[S.ex], tree = D.trees[S.ex];
+    const sn = spanNodes(e, tree), byNode = new Map();
+    for (const [p, n] of sn) byNode.set(n, p);
+    X = { e, tree, cps: Array.from(e.input), flat: flattenSpans(e.spans), spanNode: sn, nodePath: byNode,
+      sentences: explain(e, tree, { runs: D.runs, limit: LIMIT }), errorStep: errorStep(e) };
+  }
+  // The step where the final error became final: walk back from the end over
+  // failures and markers whose end is the error offset.
+  function errorStep(e) {
+    if (!e.error) return null;
+    let k = null;
+    for (let i = e.attempts.length - 1; i >= 0; i--) {
+      const a = e.attempts[i];
+      if (a.ev === "ok" || a.ev === "enter" || a.end !== e.error.offset) break;
+      k = i;
+    }
+    return k == null ? e.attempts.length - 1 : k;
+  }
+
+  // ---------------- loading ----------------
+  async function load(fixture) {
+    S.fixture = fixture; S.loadError = null;
+    try {
+      const [j, src] = await Promise.all([
+        fetch(`data/${fixture}.json`).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }),
+        fetch(`data/${fixture}.hs`).then((r) => (r.ok ? r.text() : "")).catch(() => ""),
+      ]);
+      setDoc(j, src);
+    } catch (err) {
+      S.doc = null; S.loadError = String(err);
+      renderAll();
+    }
+  }
+  function setDoc(doc, src) {
+    if (!doc || doc.version !== 1 || !Array.isArray(doc.examples)) { S.loadError = "not a trace v1 document"; S.doc = null; renderAll(); return; }
+    S.doc = doc; S.source = src || "";
+    S.tests = doc.examples.map(() => ({ expect: "none", value: "" }));
+    if (S.pendingTests) { applyTests(S.pendingTests); S.pendingTests = null; }
+    if (S.ex >= doc.examples.length) S.ex = 0;
+    S.collapsed.clear();
+    deriveDoc(); selectExample(S.ex, true);
+  }
+  function selectExample(i, keepStep) {
+    stopPlay();
+    S.ex = i; S.selectedPath = null; S.hover = null; S.collapsed.clear();
+    deriveExample();
+    const n = X.e.attempts.length;
+    if (!keepStep || S.step == null || S.step >= n) S.step = n ? (X.e.status === "fail" ? X.errorStep : 0) : null;
+    renderAll();
+  }
+
+  // ---------------- URL hash (stand-in for the permalink) ----------------
+  const b64u = {
+    enc: (s) => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""),
+    dec: (s) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0))),
+  };
+  // The proposed permalink field for the test strings and their expectations
+  // (docs/interface.md, 4.5): [text] | [text,"p"] | [text,"f"] | [text,"s",value]
+  function testsPayload() {
+    if (!S.doc) return [];
+    return S.doc.examples.map((e, i) => {
+      const t = S.tests[i] || { expect: "none" };
+      if (t.expect === "p") return [e.input, "p"];
+      if (t.expect === "f") return [e.input, "f"];
+      if (t.expect === "s") return [e.input, "s", t.value];
+      return [e.input];
+    });
+  }
+  function applyTests(arr) {
+    arr.forEach((x, i) => {
+      if (!S.tests[i]) return;
+      S.tests[i] = x[1] === "p" ? { expect: "p", value: "" } : x[1] === "f" ? { expect: "f", value: "" } : x[1] === "s" ? { expect: "s", value: x[2] || "" } : { expect: "none", value: "" };
+    });
+  }
+  function writeHash() {
+    const q = new URLSearchParams({ g: S.fixture, ex: S.ex, tab: S.tab });
+    if (S.step != null) q.set("step", S.step);
+    if (S.tests.some((t) => t.expect !== "none")) q.set("t", b64u.enc(JSON.stringify(testsPayload())));
+    history.replaceState(null, "", "#" + q.toString());
+  }
+  function readHash() {
+    const q = new URLSearchParams(location.hash.slice(1));
+    if (q.get("g")) S.fixture = q.get("g");
+    if (q.get("ex")) S.ex = +q.get("ex") || 0;
+    if (TABS.includes(q.get("tab"))) S.tab = q.get("tab");
+    if (q.get("step") != null) S.step = +q.get("step");
+    if (q.get("t")) { try { S.pendingTests = JSON.parse(b64u.dec(q.get("t"))); S.tests = []; } catch (_) { /* ignore */ } }
+  }
+
+  // ---------------- small view helpers ----------------
+  const visibleChar = (c) => {
+    if (c === "\n") return "\u21b5";
+    if (c === "\t") return "\u21e5";
+    const code = c.codePointAt(0);
+    if (code < 0x20 || code === 0x7f) return "\\" + code;
+    return null;
+  };
+  const OUT = {
+    enter: ["\u25b8", "enter"], ok: ["\u2713", "ok"], "fail-empty": ["\u2717", "failed, empty"],
+    "fail-consumed": ["\u2717", "failed, consumed"], rewind: ["\u21ba", "rewind"], commit: ["\u2192|", "commit"], open: ["\u2026", "no outcome"],
+  };
+  const tag = (ev, extra = "") => h("span", { class: `tag ${ev}`, title: outcomeWords(ev) }, `${OUT[ev][0]} ${OUT[ev][1]}${extra}`);
+  const bdi = (s, cls = "") => h("bdi", { class: cls }, s);
+  const rangeOf = (n) => ({ from: n.at, to: n.end == null ? n.at : Math.max(n.at, n.end) });
+  function partsToNodes(parts) {
+    return parts.map((p) => {
+      if (typeof p === "string") return p;
+      if (p.label != null) return h("bdi", { class: "lbl" }, p.label);
+      if (p.text != null) return h("span", { class: "txt", "data-from": p.from, "data-to": p.to, dir: "auto" }, p.text);
+      if (p.code != null) return h("code", { class: "code" }, p.code);
+      return "";
+    });
+  }
+  function partsToText(parts) {
+    return parts.map((p) => (typeof p === "string" ? p : p.label != null ? p.label : p.text != null ? p.text : p.code)).join("");
+  }
+  function isCut(v) { return v != null && v.endsWith("...") && Array.from(v).length >= LIMIT; }
+
+  // ---------------- left column ----------------
+  function renderSource() {
+    $("#source").textContent = S.source || (S.loadError ? "" : "(source not available)");
+  }
+  function testResult(i) {
+    const e = S.doc.examples[i], t = S.tests[i];
+    if (!t || t.expect === "none") return { verdict: "none" };
+    if (t.expect === "p") return { verdict: e.status === "ok" ? "pass" : "fail", why: e.status === "ok" ? "" : `failed at ${e.error.offset}` };
+    if (t.expect === "f") return { verdict: e.status === "fail" ? "pass" : "fail", why: e.status === "fail" ? "" : "it parsed" };
+    if (e.status !== "ok") return { verdict: "fail", why: `failed at ${e.error.offset}` };
+    if (e.value === t.value) return { verdict: "pass" };
+    if (isCut(e.value) && t.value.startsWith(e.value.slice(0, -3))) return { verdict: "unknown", why: `the value was cut at the run's limit (${LIMIT}); raise the limit` };
+    return { verdict: "fail", why: "different value", diff: true };
+  }
+  function renderExamples() {
+    const ol = $("#examples"); ol.textContent = "";
+    if (!S.doc) return;
+    S.doc.examples.forEach((e, i) => {
+      const r = testResult(i);
+      const mark = r.verdict === "pass" ? h("span", { class: "testmark pass", title: "test passes" }, "\u2713")
+        : r.verdict === "fail" ? h("span", { class: "testmark fail", title: "test fails: " + r.why }, "\u2717")
+        : r.verdict === "unknown" ? h("span", { class: "testmark", title: r.why }, "?") : h("span", { class: "testmark" });
+      ol.append(h("li", { role: "option", "aria-selected": i === S.ex ? "true" : "false", "data-i": i, onclick: () => { selectExample(i); } },
+        h("span", { class: "num" }, String(i + 1)),
+        e.truncated ? h("span", { class: "p101-badge trunc", title: "trace hit its cap" }, e.status === "ok" ? "ok*" : "fail*")
+          : h("span", { class: `p101-badge ${e.status}` }, e.status === "ok" ? "ok" : "fail"),
+        h("span", { class: "preview", dir: "auto" }, e.input === "" ? h("span", { class: "muted" }, "(empty)") : e.input.replace(/\n/g, "\u21b5")),
+        mark));
+    });
+  }
+  function renderTestString() {
+    const box = $("#teststring"); box.textContent = "";
+    if (!X) return;
+    const starts = new Set(X.flat.filter((f) => f.end > f.start).map((f) => f.start));
+    X.cps.forEach((c, o) => {
+      const sp = spanAt(X.flat, o);
+      const vis = visibleChar(c);
+      const el = h("span", { class: "ch" + (vis ? " ctl" : "") + (starts.has(o) && o > 0 ? " span-edge" : ""), "data-o": o,
+        "data-depth": sp ? sp.depth % 6 : null, title: c === "\uFFFD" ? "U+FFFD: a lone surrogate in the input was replaced" : null }, vis || c);
+      box.append(el);
+      if (c === "\n") box.append("\n");
+    });
+    box.append(h("span", { class: "ch eoi", "data-o": X.cps.length, title: "end of input" }));
+    renderStatus();
+    applyOverlay();
+  }
+  function renderStatus() {
+    const st = $("#ts-status"); st.textContent = "";
+    if (!X) return;
+    const e = X.e;
+    st.append(h("span", {}, `${X.cps.length} code points`));
+    if (e.status === "ok") st.append(h("span", {}, "· consumed ", h("code", {}, String(e.consumed))));
+    else st.append(h("span", {}, "· error at ", h("code", {}, String(e.error.offset))));
+    if (S.tab === "debugger" && S.step != null) {
+      const v = stepView(X.tree, e.attempts, S.step);
+      st.append(h("span", {}, "· cursor ", h("code", {}, String(v.pos))));
+      st.append(h("span", { class: "legend" }, h("span", { class: "sw", style: "background:var(--p101-progress-bg)" }), "inside the open label"));
+      st.append(h("span", { class: "legend" }, h("span", { class: "sw", style: `background:var(--p101-${toneVar(v.subject.tone)}-bg)` }), "this step's range"));
+    } else if (X.flat.length) {
+      st.append(h("span", { class: "legend" }, "· shading = span depth, hover a character"));
+    }
+  }
+  const toneVar = (t) => ({ ok: "ok", "fail-consumed": "fail", "fail-empty": "fail", rewind: "rewind", commit: "commit", enter: "progress" }[t] || "progress");
+
+  // The overlay on the test string: debugger cursor and ranges, error caret,
+  // hover and selection. Only classes change, so it is cheap on every step.
+  function applyOverlay() {
+    if (!X) return;
+    const chars = $$("#teststring .ch");
+    const N = X.cps.length;
+    for (const el of chars) el.classList.remove("cursor", "progress", "t-ok", "t-fail-consumed", "t-rewind", "t-commit", "is-hovered", "is-selected", "err-at");
+    const mark = (from, to, cls) => { for (let o = from; o < Math.min(to, N); o++) chars[o].classList.add(cls); };
+    if (S.tab === "debugger" && S.step != null && X.e.attempts.length) {
+      const v = stepView(X.tree, X.e.attempts, S.step);
+      if (v.progress) mark(v.progress.from, v.progress.to, "progress");
+      const t = v.subject.tone;
+      if (t !== "enter" && t !== "fail-empty") mark(v.subject.from, v.subject.to, "t-" + (t === "ok" ? "ok" : t));
+      chars[Math.min(v.pos, N)].classList.add("cursor");
+    }
+    if (X.e.error && S.tab !== "debugger") chars[Math.min(X.e.error.offset, N)].classList.add("err-at");
+    if (S.selectedPath) { const f = X.flat.find((x) => x.path.join(".") === S.selectedPath); if (f) mark(f.start, f.end, "is-selected"); }
+    if (S.hover) {
+      if (S.hover.to > S.hover.from) mark(S.hover.from, S.hover.to, "is-hovered");
+      else chars[Math.min(S.hover.from, N)].classList.add("is-hovered");
+    }
+  }
+
+  // ---------------- hover / selection sync ----------------
+  function setHover(hv) {
+    S.hover = hv;
+    applyOverlay();
+    // the span tree row and the timeline rows of the hovered thing
+    for (const el of $$(".is-hovered:not(.ch)")) el.classList.remove("is-hovered");
+    if (!hv) return;
+    let node = hv.node || null, path = hv.path || null;
+    if (path && !node) node = X.spanNode.get(path) || null;
+    if (node && !path) path = X.nodePath.get(node) || null;
+    if (path) for (const el of $$(`.srow[data-path="${path}"]`)) el.classList.add("is-hovered");
+    if (node) for (const el of $$(`.row[data-node="${node.id}"]`)) el.classList.add("is-hovered");
+    if (node) for (const el of $$(`.explain li[data-node="${node.id}"]`)) el.classList.add("is-hovered");
+  }
+  function hoverFromEvent(ev) {
+    const t = ev.target.closest("[data-hover-from]");
+    if (!t) { if (S.hover) setHover(null); return; }
+    const node = t.dataset.node != null ? X.tree.nodes[+t.dataset.node] : null;
+    setHover({ from: +t.dataset.hoverFrom, to: +t.dataset.hoverTo, node, path: t.dataset.path || null });
+  }
+  function bindHover(container) {
+    container.addEventListener("mouseover", hoverFromEvent);
+    container.addEventListener("focusin", hoverFromEvent);
+    container.addEventListener("mouseleave", () => setHover(null));
+  }
+  function gotoNode(n, which = "enter") {
+    const i = which === "close" ? (n.close ?? n.enter) : (n.enter ?? n.close);
+    if (i == null) return;
+    // unfold the labels around it so the row is visible
+    for (const a of ancestors(n)) S.collapsed.delete(a.id);
+    if (S.muted.has(n.label)) S.muted.delete(n.label);
+    S.filter = ""; $("#filter").value = "";
+    S.step = i; setTab("debugger");
+  }
+
+  // ---------------- tabs ----------------
+  function setTab(t) {
+    S.tab = t;
+    for (const b of $$(".p101-tab")) b.setAttribute("aria-selected", b.dataset.tab === t ? "true" : "false"), b.tabIndex = b.dataset.tab === t ? 0 : -1;
+    for (const p of $$(".tabpanel")) p.hidden = p.id !== "panel-" + t;
+    if (t === "debugger") { renderTimeline(); updateStep(true); }
+    if (t !== "debugger") stopPlay();
+    renderStatus(); applyOverlay(); writeHash();
+  }
+
+  // ---------------- Match ----------------
+  function renderMatch() {
+    const p = $("#panel-match"); p.textContent = "";
+    if (!X) return emptyState(p);
+    const e = X.e;
+    p.append(h("div", { class: "pad small" }, e.status === "ok"
+      ? [h("strong", {}, "Returned "), h("code", { dir: "ltr" }, e.value), isCut(e.value) ? h("span", { class: "muted" }, " (cut at the limit)") : "",
+        e.consumed < X.cps.length ? h("div", { class: "muted" }, `Stopped at ${e.consumed}; ${X.cps.length - e.consumed} code points left unread.`) : ""]
+      : [h("strong", {}, "No match. "), "The parser failed at ", h("code", {}, String(e.error.offset)), ". ",
+        h("button", { class: "linkish", type: "button", onclick: () => setTab("error") }, "See the error")]));
+    if (e.truncated) p.append(h("div", { class: "trunc-banner" }, "The trace hit its cap, so outer spans may be missing; their children appear at the top level."));
+    if (!e.spans.length) { p.append(h("div", { class: "empty" }, e.status === "ok" ? "No labelled parser matched any input. Add <?> labels to see spans." : "Spans come only from a successful parse.")); return; }
+    const mk = (spans, path) => h("ul", { role: path.length ? "group" : "tree", class: path.length ? "" : "spantree", "aria-label": path.length ? null : "Spans" },
+      spans.map((s, k) => {
+        const pth = path.concat([k]).join(".");
+        const d = path.length;
+        return h("li", { role: "treeitem", "aria-level": d + 1, "aria-expanded": s.children.length ? "true" : null },
+          h("div", { class: "srow" + (S.selectedPath === pth ? " is-selected" : ""), "data-path": pth, "data-hover-from": s.start, "data-hover-to": s.end, tabindex: 0,
+            onclick: () => { S.selectedPath = S.selectedPath === pth ? null : pth; renderMatch(); applyOverlay(); },
+            ondblclick: () => { const n = X.spanNode.get(pth); if (n) gotoNode(n, "close"); } },
+            h("span", { class: "sw", style: `background:var(--p101-span-${d % 6})` }), bdi(s.name, "label"),
+            h("span", { class: "range" }, s.start === s.end ? `at ${s.start}` : `${s.start}\u2013${s.end}`),
+            h("span", { class: "excerpt", dir: "auto" }, s.start === s.end ? "(empty)" : quote(X.cps, s.start, s.end, 40))),
+          s.children.length ? mk(s.children, path.concat([k])) : null);
+      }));
+    p.append(mk(e.spans, []));
+    p.append(h("p", { class: "pad small muted" }, "Click a span to select it, double-click to open its step in the debugger."));
+  }
+
+  // ---------------- Debugger ----------------
+  // Visible rows: one per event, except that a collapsed label is one row
+  // (its close event, drawn where its enter was) and hidden labels drop out.
+  function visibleRows() {
+    const ev = X.e.attempts, rows = [];
+    const q = S.filter.trim().toLowerCase();
+    let keep = null;
+    if (q) {
+      keep = new Set();
+      for (const n of X.tree.nodes) if (n.label.toLowerCase().includes(q)) { keep.add(n); for (const a of ancestors(n)) if (!keep.has(a)) keep.add(a), a.__ctx = true; }
+      for (const n of X.tree.nodes) if (n.label.toLowerCase().includes(q)) n.__ctx = false;
+    }
+    for (let i = 0; i < ev.length; i++) {
+      const n = X.tree.ofEvent[i];
+      if (!S.showTok && n.kind === "token") continue;
+      if (S.muted.has(n.label) && n.kind === "label") { if (n.close != null && n.close > i) i = n.close; continue; }
+      if (ancestors(n).some((a) => S.muted.has(a.label))) continue;
+      if (keep && !keep.has(n)) continue;
+      const ctx = keep ? !!n.__ctx : false;
+      if (n.kind === "label" && ev[i].ev === "enter" && S.collapsed.has(n.id)) {
+        const rep = n.close != null ? n.close : i;
+        rows.push({ i: rep, at: i, node: n, collapsed: true, ctx });
+        if (n.close != null) i = n.close;
+        else break; // open to the end of the log
+        continue;
+      }
+      rows.push({ i, at: i, node: n, collapsed: false, ctx });
+    }
+    return rows;
+  }
+  let ROWS = [];
+  function rowIndexOf(step) {
+    // the row showing this event, or the last row before it
+    let best = -1;
+    for (let r = 0; r < ROWS.length; r++) { if (ROWS[r].i === step || (ROWS[r].collapsed && step >= ROWS[r].at && step <= ROWS[r].i)) return r; if (ROWS[r].i < step) best = r; }
+    return best;
+  }
+  function renderTimeline() {
+    const ol = $("#timeline"); ol.textContent = "";
+    if (!X) return;
+    ROWS = visibleRows();
+    const ev = X.e.attempts;
+    $("#scrub").max = Math.max(0, ev.length - 1);
+    if (!ev.length) { ol.append(h("li", { class: "empty" }, "No events were recorded.")); return; }
+    for (const r of ROWS) {
+      const a = ev[r.i], n = r.node, first = ev[r.at];
+      const isEnter = first.ev === "enter";
+      const hasKids = n.kind === "label" && n.children.length > 0 && n.enter != null;
+      const outcome = r.collapsed ? (n.outcome || "open") : a.ev;
+      const range = rangeOf(n);
+      const showRange = a.ev === "enter" && !r.collapsed ? `at ${a.at}` : (a.end != null ? (a.end === a.at ? `at ${a.at}` : `${a.at}\u2013${a.end}`) : `at ${a.at}`);
+      let summary = "";
+      if (r.collapsed) summary = `${(n.close ?? ev.length) - n.enter - 1} events folded`;
+      else if (a.ev === "ok" && a.end > a.at) summary = quote(X.cps, a.at, a.end, 24);
+      else if (a.ev === "ok") summary = "matched nothing";
+      else if (a.ev === "fail-consumed") summary = a.end > a.at ? "after " + quote(X.cps, a.at, a.end, 20) : "after consuming input";
+      else if (a.ev === "rewind") summary = n.label ? `try inside ${n.label} went back to ${a.at}` : `try went back to ${a.at}`;
+      else if (a.ev === "commit") summary = "no other alternative tried";
+      else if (a.ev === "fail-empty" && a.end > a.at) summary = `error at ${a.end}`;
+      else if (a.ev === "enter" && n.outcome === "open") summary = "no outcome recorded (the log hit its cap)";
+      const d = r.collapsed || isEnter ? first.depth : a.depth;
+      const twisty = hasKids && (isEnter || r.collapsed) ? h("button", { class: "twisty", type: "button", tabindex: -1, "aria-label": r.collapsed ? "expand" : "collapse",
+        onclick: (evt) => { evt.stopPropagation(); toggleFold(n); } }, r.collapsed ? "\u25b6" : "\u25bc") : h("span", { class: "twisty" });
+      const li = h("li", {
+        class: "row" + (r.ctx ? " ctx" : ""), role: "treeitem", "aria-level": d + 1, "aria-expanded": hasKids && (isEnter || r.collapsed) ? String(!r.collapsed) : null,
+        "data-step": r.i, "data-node": n.id, "data-hover-from": range.from, "data-hover-to": range.to, "aria-label": `step ${r.i + 1}: ${outcomeWords(outcome)} ${n.label} ${showRange}`,
+        onclick: () => { S.step = r.i; updateStep(false); },
+      },
+      h("span", { class: "stepno" }, String(r.i + 1)),
+      h("span", { class: "indent", style: `--d:${d}` }),
+      h("span", { class: "body" }, twisty, tag(outcome === "open" ? "open" : outcome), bdi(n.label || "(top level)", "label" + (n.kind === "token" ? " tok" : "")),
+        h("span", { class: "range" }, showRange), h("span", { class: "summary", dir: "auto" }, summary)),
+      n.kind === "label" ? h("button", { class: "mute", type: "button", title: `Hide ${n.label} and what ran inside it`, onclick: (evt) => { evt.stopPropagation(); S.muted.add(n.label); renderTimeline(); updateStep(false); renderMuted(); } }, "hide") : h("span"));
+      ol.append(li);
+    }
+    if (X.e.truncated) {
+      const open = X.tree.nodes.filter((n) => n.outcome === "open").length;
+      ol.append(h("li", { class: "trunc-banner", role: "note" }, h("strong", {}, `The log stops at its cap (${ev.length} events). `),
+        `Nothing after this point was recorded: ${open} label${open === 1 ? " is" : "s are"} still open and show no outcome. `,
+        "The result and the error are complete. Raise the trace cap in the run options to see the rest."));
+    }
+    renderMuted();
+  }
+  function renderMuted() {
+    const box = $("#muted"); box.textContent = "";
+    for (const l of S.muted) box.append(h("span", { class: "chip" }, "hidden: ", bdi(l), h("button", { type: "button", "aria-label": `show ${l} again`, onclick: () => { S.muted.delete(l); renderTimeline(); updateStep(false); } }, "\u00d7")));
+  }
+  function toggleFold(n) {
+    if (S.collapsed.has(n.id)) S.collapsed.delete(n.id); else S.collapsed.add(n.id);
+    renderTimeline(); updateStep(false);
+  }
+  function updateStep(scroll) {
+    if (!X) return;
+    const ev = X.e.attempts;
+    const total = ev.length;
+    $("#pos").textContent = total ? `${S.step + 1} / ${total}` : "0 / 0";
+    $("#scrub").value = S.step ?? 0;
+    for (const el of $$("#timeline .row.current")) el.classList.remove("current"), el.removeAttribute("aria-selected");
+    const r = rowIndexOf(S.step);
+    const row = r >= 0 ? $(`#timeline .row[data-step="${ROWS[r].i}"]`) : null;
+    if (row) { row.classList.add("current"); row.setAttribute("aria-selected", "true"); if (scroll !== false) row.scrollIntoView({ block: "nearest" }); }
+    $("#b-err").disabled = X.errorStep == null;
+    for (const id of ["#b-first", "#b-prev"]) $(id).disabled = !total || S.step <= 0;
+    for (const id of ["#b-next", "#b-last"]) $(id).disabled = !total || S.step >= total - 1;
+    renderStepCard();
+    renderStatus(); applyOverlay(); writeHash();
+  }
+  function renderStepCard() {
+    const c = $("#stepcard"); c.textContent = "";
+    if (!X || S.step == null) { c.append(h("span", { class: "muted" }, "No events.")); return; }
+    if (S.playing) c.setAttribute("aria-live", "off"); else c.setAttribute("aria-live", "polite");
+    const a = X.e.attempts[S.step], n = X.tree.ofEvent[S.step], v = stepView(X.tree, X.e.attempts, S.step);
+    const what = [];
+    const L = bdi(a.label || "(top level)", "lbl");
+    switch (a.ev) {
+      case "enter": what.push("Trying ", L, ` at ${a.at}.`); break;
+      case "ok": what.push(L, a.end > a.at ? [" matched ", h("code", { dir: "auto" }, quote(X.cps, a.at, a.end)), ` (${a.at}\u2013${a.end}).`] : ` succeeded at ${a.at} without consuming input.`); break;
+      case "fail-empty": what.push(L, ` failed at ${a.at} without consuming input`, a.end > a.at ? ` (the error is reported at ${a.end})` : "", ". The enclosing choice may try another alternative."); break;
+      case "fail-consumed": what.push(L, " failed after consuming input", a.end > a.at ? [" ", h("code", { dir: "auto" }, quote(X.cps, a.at, a.end))] : "", ". No alternative can run unless a ", h("code", {}, "try"), " rewinds it."); break;
+      case "rewind": what.push(h("code", {}, "try"), ` went back to ${a.at}`, n.label ? [" inside ", L] : "", `: the failure at ${a.end} now counts as empty, so the next alternative may run.`); break;
+      case "commit": what.push("The choice", n.label ? [" inside ", L] : "", ` started at ${a.at} will not try its other alternatives: its first one failed after consuming input (error at ${a.end}).`); break;
+    }
+    if (n.kind === "token") what.unshift("Token ");
+    c.append(h("div", {}, tag(a.ev), " ", ...what));
+    const crumbs = h("div", { class: "crumbs" }, "Open: ");
+    if (!v.open.length) crumbs.append("nothing (top level)");
+    v.open.forEach((o, j) => { if (j) crumbs.append(" \u203a "); crumbs.append(h("button", { type: "button", title: `go to where ${o.label} started`, onclick: () => { S.step = o.enter; updateStep(); } }, bdi(o.label))); });
+    crumbs.append(`  \u00b7 cursor at ${v.pos}`);
+    if (X.e.truncated && S.step === X.e.attempts.length - 1) crumbs.append(h("strong", {}, "  \u00b7 last recorded event (cap reached)"));
+    c.append(crumbs);
+    // screen reader text
+    c.setAttribute("aria-label", `Step ${S.step + 1} of ${X.e.attempts.length}. ` + c.textContent);
+  }
+  // stepping over the visible rows
+  function go(rowIdx) {
+    if (!ROWS.length) return;
+    rowIdx = Math.max(0, Math.min(ROWS.length - 1, rowIdx));
+    S.step = ROWS[rowIdx].i; updateStep();
+  }
+  const cur = () => rowIndexOf(S.step);
+  function next() {
+    const r = cur();
+    if (r >= 0 && ROWS[r].i === S.step) return go(r + 1);
+    const k = ROWS.findIndex((x) => x.i > S.step); if (k >= 0) go(k);
+  }
+  function prev() { const r = cur(); const exact = r >= 0 && ROWS[r].i === S.step; go(exact ? r - 1 : r); }
+  function stepTo(i) { // the first visible row at or after event i
+    const k = ROWS.findIndex((x) => x.i >= i || (x.collapsed && x.at >= i));
+    go(k >= 0 ? k : ROWS.length - 1);
+  }
+  function stepOver() {
+    const a = X.e.attempts[S.step], n = X.tree.ofEvent[S.step];
+    if (a.ev === "enter" && n.close != null) return stepTo(n.close);
+    next();
+  }
+  function stepBackOver() {
+    const a = X.e.attempts[S.step], n = X.tree.ofEvent[S.step];
+    if (a.ev !== "enter" && n.kind === "label" && n.enter != null && n.close === S.step) { const k = ROWS.findIndex((x) => x.i === n.enter); if (k >= 0) return go(k); }
+    prev();
+  }
+  function stepOut() {
+    const n = X.tree.ofEvent[S.step];
+    const p = n.parent;
+    if (!p || p.kind === "root") return go(ROWS.length - 1);
+    stepTo(p.close != null ? p.close : X.e.attempts.length - 1);
+  }
+  const BACKTRACK = new Set(["fail-consumed", "rewind", "commit"]);
+  function nextBacktrack(dir) {
+    const ev = X.e.attempts;
+    for (let i = S.step + dir; i >= 0 && i < ev.length; i += dir) if (BACKTRACK.has(ev[i].ev) && ROWS.some((r) => r.i === i)) { S.step = i; return updateStep(); }
+    announce(dir > 0 ? "No backtrack after this step." : "No backtrack before this step.");
+  }
+  function announce(msg) { const c = $("#stepcard"); c.append(h("div", { class: "crumbs" }, msg)); }
+  function play() {
+    if (S.playing) return stopPlay();
+    if (S.step >= X.e.attempts.length - 1) go(0);
+    $("#b-play").setAttribute("aria-pressed", "true"); $("#b-play").textContent = "\u275a\u275a Pause"; $("#b-play").setAttribute("aria-label", "Pause");
+    const tick = () => {
+      const before = S.step; next();
+      if (S.step === before) return stopPlay();
+      S.playing = setTimeout(tick, +$("#speed").value);
+    };
+    S.playing = setTimeout(tick, +$("#speed").value);
+    renderStepCard();
+  }
+  function stopPlay() {
+    if (S.playing) clearTimeout(S.playing);
+    S.playing = null;
+    const b = $("#b-play"); if (b) { b.setAttribute("aria-pressed", "false"); b.textContent = "\u25b6 Play"; b.setAttribute("aria-label", "Play"); }
+  }
+  function bindDebugger() {
+    $("#b-first").onclick = () => go(0);
+    $("#b-last").onclick = () => go(ROWS.length - 1);
+    $("#b-prev").onclick = prev;
+    $("#b-next").onclick = next;
+    $("#b-play").onclick = play;
+    $("#b-over").onclick = stepOver;
+    $("#b-out").onclick = stepOut;
+    $("#b-back").onclick = () => nextBacktrack(1);
+    $("#b-err").onclick = () => { if (X.errorStep != null) stepTo(X.errorStep); };
+    $("#scrub").oninput = (e) => { stopPlay(); stepTo(+e.target.value); };
+    $("#filter").oninput = (e) => { S.filter = e.target.value; renderTimeline(); updateStep(); };
+    $("#filter").onkeydown = (e) => { if (e.key === "Escape") { e.target.value = ""; S.filter = ""; renderTimeline(); updateStep(); $("#dbg").focus(); } if (e.key === "Enter") $("#dbg").focus(); e.stopPropagation(); };
+    $("#showtok").onchange = (e) => { S.showTok = e.target.checked; renderTimeline(); updateStep(); };
+    $("#collapse-all").onclick = () => { for (const n of X.tree.nodes) if (n.kind === "label" && n.children.length && n.enter != null && n.depth >= 1) S.collapsed.add(n.id); renderTimeline(); updateStep(); };
+    $("#expand-all").onclick = () => { S.collapsed.clear(); renderTimeline(); updateStep(); };
+    $("#dbg").addEventListener("keydown", (e) => {
+      if (e.target.closest("input, select")) return;
+      const k = e.key;
+      const map = {
+        ArrowRight: () => (e.shiftKey ? stepOver() : next()), ArrowDown: next, j: next,
+        ArrowLeft: () => (e.shiftKey ? stepBackOver() : prev()), ArrowUp: () => (e.shiftKey ? stepOut() : prev()), k: prev,
+        Home: () => go(0), End: () => go(ROWS.length - 1), " ": play,
+        b: () => nextBacktrack(1), B: () => nextBacktrack(-1), e: () => $("#b-err").click(),
+        Enter: () => { const n = X.tree.ofEvent[S.step]; if (n.kind === "label" && n.children.length) toggleFold(n); },
+        "/": () => $("#filter").focus(),
+        Escape: () => { S.filter = ""; $("#filter").value = ""; S.muted.clear(); renderTimeline(); updateStep(); },
+      };
+      if (map[k]) { e.preventDefault(); if (k !== " ") stopPlay(); map[k](); }
+    });
+  }
+
+  // ---------------- Error ----------------
+  function renderError() {
+    const p = $("#panel-error"); p.textContent = "";
+    if (!X) return emptyState(p);
+    const e = X.e;
+    if (!e.error) {
+      p.append(h("div", { class: "empty" }, h("strong", {}, "No error. "), "The parser succeeded on this test string.",
+        e.consumed < X.cps.length ? h("div", {}, `It stopped at ${e.consumed} and left the rest unread; end the parser with `, h("code", {}, "<* eof"), " if the whole input should match.") : ""));
+      return;
+    }
+    const er = e.error, off = er.offset;
+    p.append(h("div", { class: "errhead" }, h("h3", {}, `Failed at offset ${off}`), h("span", { class: "muted" }, `line ${er.line}, column ${er.column}`),
+      h("button", { class: "btn small", type: "button", onclick: () => { if (X.errorStep != null) { S.step = X.errorStep; setTab("debugger"); } } }, "Show in the debugger")));
+    // the line with the caret
+    let ls = 0; for (let o = 0; o < off && o < X.cps.length; o++) if (X.cps[o] === "\n") ls = o + 1;
+    let le = ls; while (le < X.cps.length && X.cps[le] !== "\n") le++;
+    const line = h("div", { class: "err-line", dir: "auto", "aria-label": `line ${er.line} with the error position marked` }, h("span", { class: "lineno", dir: "ltr" }, String(er.line)));
+    for (let o = ls; o < le; o++) {
+      const c = X.cps[o], vis = visibleChar(c);
+      line.append(h("span", { class: "ch " + (o === off ? "caret" : o < off ? "before" : "after"), title: o === off ? `offset ${off}` : null }, vis || c));
+    }
+    if (off >= le) line.append(h("span", { class: "eoi-label" }, off >= X.cps.length ? "end of input" : "end of line"));
+    p.append(line);
+    // parsec renders tokens with Haskell `show`, so non-ASCII arrives as
+    // '\128578'; show the character, keep the raw text in the tooltip
+    const unshow = (x) => /^(['"]).*\1$/su.test(x) ? x.replace(/\\(\d+)(\\&)?/g, (m, d) => String.fromCodePoint(+d)) : x;
+    const chips = (xs, cls) => xs.length ? xs.map((x) => { const u = unshow(x); return h("span", { class: "tok " + cls, dir: "auto", title: u !== x ? "parsec wrote " + x : null }, u); }) : [h("span", { class: "muted small" }, "none")];
+    p.append(h("dl", { class: "kv" },
+      h("dt", {}, "Unexpected"), h("dd", {}, chips(er.unexpected, "unexp")),
+      h("dt", {}, "Expected"), h("dd", {}, chips(er.expected, "")),
+      er.messages.length ? [h("dt", {}, "Messages"), h("dd", {}, chips(er.messages, ""))] : null));
+    p.append(h("div", { class: "section-title" }, "Parsec's message"), h("pre", { class: "rendered", dir: "auto" }, er.rendered));
+    // failure chain
+    const chain = failureChain(e, X.tree);
+    p.append(h("div", { class: "section-title" }, "Where it failed"));
+    if (chain.length) {
+      const c = h("div", { class: "chain" });
+      chain.forEach((n, j) => { if (j) c.append(h("span", { class: "sepr" }, "\u203a")); c.append(h("button", { class: "btn small", type: "button", "data-node": n.id, "data-hover-from": n.at, "data-hover-to": off, onclick: () => gotoNode(n, "close") }, bdi(n.label), h("span", { class: "range" }, ` ${n.at}\u2013${off}`))); });
+      p.append(c, h("p", { class: "small muted" }, chain.length > 1 ? "Each of these labels had consumed input when the error happened, so none of them could step back." : "This label had consumed input when the error happened, so it could not step back."));
+    } else p.append(h("p", { class: "small muted" }, "No label had consumed input when the error happened: every alternative failed empty at this offset."));
+    // alternatives
+    const alts = alternativesAt(e, X.tree, off);
+    p.append(h("div", { class: "section-title" }, `Tried at offset ${off}`));
+    if (!alts.count) p.append(h("p", { class: "small muted" }, e.truncated ? "The trace stops before the parse got here (it hit its cap). Raise the cap to see what was tried." : "No labelled parser started here. Add <?> labels to see the alternatives."));
+    else {
+      const t = h("table", { class: "alts" }, h("thead", {}, h("tr", {}, h("th", {}, "Alternative"), h("th", {}, "Outcome"), h("th", {}, "In parsec's message?"))));
+      const tb = h("tbody");
+      const row = (a, depth) => {
+        const verdict = {
+          reported: ["yes"],
+          via: ["yes, as ", bdi(a.via ? a.via.label : ""), " inside it (a failure after consuming keeps the inner expectation)"],
+          "loop-end": ["no: it only ended a loop or option inside a parser that succeeded"],
+          replaced: ["no: replaced by the label ", bdi(a.by ? a.by.label : ""), " around it"],
+          superseded: ["no: a later parser failed after consuming input here, and parsec keeps only that error"],
+          dropped: ["no: parsec merged it away"],
+        }[a.reason];
+        tb.append(h("tr", { class: "alt" + (a.reported ? "" : " dim"), tabindex: 0, "data-node": a.node.id, "data-hover-from": a.node.at, "data-hover-to": Math.max(a.node.at, a.node.end ?? a.node.at), onclick: () => gotoNode(a.node, "close") },
+          h("td", { style: `padding-left:${6 + depth * 16}px` }, bdi(a.label)), h("td", {}, tag(a.outcome === "ok-empty" ? "ok" : a.outcome, a.outcome === "ok-empty" ? " (nothing)" : "")), h("td", { class: "small" }, ...verdict)));
+        for (const x of a.inner) row(x, depth + 1);
+      };
+      for (const g of alts.groups) {
+        tb.append(h("tr", { class: "group" }, h("td", { colspan: 3 }, g.parent.kind === "root" ? "at the top level" : ["inside ", bdi(g.parent.label), ` (started at ${g.parent.at}, `, outcomeWords(g.parent.outcome), ")"])));
+        for (const a of g.alts) row(a, 0);
+      }
+      t.append(tb); p.append(t);
+    }
+    // why: rewinds and commits at the error
+    const why = X.sentences.filter((s) => s.rule === "F5" || s.rule === "F6" || s.rule === "F7");
+    p.append(h("div", { class: "section-title" }, "Why other alternatives did or did not run"));
+    if (!why.length) p.append(h("p", { class: "small muted" }, "No try or choice changed course at this offset."));
+    let box = null;
+    for (const s of why) {
+      if (s.rule === "F7") { if (box) box.append(h("div", { class: "hint" }, "Fix? ", ...partsToNodes(s.parts))); continue; }
+      box = h("div", { class: "why" + (s.rule === "F5" ? " rewind" : ""), tabindex: 0, "data-node": s.node ? s.node.id : null, "data-hover-from": s.from, "data-hover-to": s.to },
+        tag(s.rule === "F5" ? "rewind" : "commit"), " ", ...partsToNodes(s.parts),
+        s.node ? h("div", {}, h("button", { class: "linkish small", type: "button", onclick: () => gotoNode(s.node) }, "show this step")) : null);
+      p.append(box);
+    }
+  }
+
+  // ---------------- Explanation ----------------
+  function renderExplain() {
+    const p = $("#panel-explain"); p.textContent = "";
+    if (!X) return emptyState(p);
+    const ul = h("ul", { class: "explain", "aria-label": "Explanation" });
+    for (const s of X.sentences) {
+      const mutedHit = s.level >= 2 && s.parts.some((x) => x && x.label != null && S.muted.has(x.label));
+      if (mutedHit) continue;
+      ul.append(h("li", { class: "lvl" + s.level, style: `--lvl:${s.level}`, tabindex: 0, "data-hover-from": s.from, "data-hover-to": s.to,
+        "data-node": s.node ? s.node.id : null, "data-path": s.path ? s.path.join(".") : null,
+        onclick: () => { if (s.path) { S.selectedPath = s.path.join("."); applyOverlay(); } else if (s.node) gotoNode(s.node); } },
+        ...partsToNodes(s.parts), h("span", { class: "rule", "aria-hidden": "true" }, s.rule)));
+    }
+    p.append(ul, h("p", { class: "pad small muted" }, "Generated from the trace. Hover a sentence to see its range in the test string; click to select it or open its step. The rule codes refer to docs/interface.md, section 5."));
+  }
+
+  // ---------------- Unit tests ----------------
+  function renderTests() {
+    const p = $("#panel-tests"); p.textContent = "";
+    if (!S.doc) return emptyState(p);
+    const set = S.tests.filter((t) => t.expect !== "none").length;
+    const pass = S.doc.examples.filter((_, i) => testResult(i).verdict === "pass").length;
+    const failN = S.doc.examples.filter((_, i) => testResult(i).verdict === "fail").length;
+    $("#tests-count").textContent = set ? `${pass}/${set}` : "";
+    $("#tests-count").title = set ? `${pass} of ${set} tests pass` : "";
+    p.append(h("div", { class: "summaryline" },
+      h("strong", {}, set ? `${pass} of ${set} pass` : "No tests yet"), failN ? h("span", { class: "verdict fail" }, `${failN} failing`) : null,
+      h("span", { class: "grow" }),
+      h("button", { class: "btn small", type: "button", title: "Expect what each test string does now", onclick: () => { snapshot(); renderTests(); renderExamples(); writeHash(); } }, "Fill from current results"),
+      h("button", { class: "btn small", type: "button", onclick: () => { S.tests = S.tests.map(() => ({ expect: "none", value: "" })); renderTests(); renderExamples(); writeHash(); } }, "Clear")));
+    const tb = h("tbody");
+    S.doc.examples.forEach((e, i) => {
+      const t = S.tests[i], r = testResult(i);
+      const sel = h("select", { "aria-label": `expectation for test string ${i + 1}`, onchange: (ev) => { t.expect = ev.target.value; if (t.expect === "s" && !t.value && e.status === "ok") t.value = e.value; renderTests(); renderExamples(); writeHash(); } },
+        [["none", "no expectation"], ["p", "should parse"], ["f", "should fail"], ["s", "should produce"]].map(([v, l]) => h("option", { value: v, selected: t.expect === v }, l)));
+      const val = t.expect === "s" ? h("input", { type: "text", value: t.value, "aria-label": "expected show value", spellcheck: "false",
+        onchange: (ev) => { t.value = ev.target.value; renderTests(); renderExamples(); writeHash(); } }) : null;
+      const actual = e.status === "ok" ? [h("span", { class: "p101-badge ok" }, "ok"), " ", h("code", { class: "small" }, e.value.length > 60 ? e.value.slice(0, 59) + "\u2026" : e.value)]
+        : [h("span", { class: "p101-badge fail" }, "fail"), ` at ${e.error.offset}`];
+      const verdict = r.verdict === "none" ? h("span", { class: "muted small" }, "\u2014")
+        : h("span", { class: "verdict " + r.verdict }, r.verdict === "pass" ? "\u2713 pass" : r.verdict === "fail" ? "\u2717 fail" : "? unknown");
+      const why = r.why ? h("div", { class: "small muted" }, r.why) : null;
+      const diff = r.diff ? diffView(t.value, e.value) : null;
+      tb.append(h("tr", { "aria-selected": i === S.ex ? "true" : "false" },
+        h("td", { class: "muted small" }, String(i + 1)),
+        h("td", {}, h("button", { class: "linkish mono", type: "button", dir: "auto", onclick: () => selectExample(i) }, e.input === "" ? "(empty)" : (e.input.length > 30 ? e.input.slice(0, 29) + "\u2026" : e.input).replace(/\n/g, "\u21b5"))),
+        h("td", {}, sel, val), h("td", {}, actual), h("td", {}, verdict, why, diff)));
+    });
+    p.append(h("table", { class: "tests" }, h("thead", {}, h("tr", {}, h("th", {}, "#"), h("th", {}, "Test string"), h("th", {}, "Expectation"), h("th", {}, "Result"), h("th", {}, "Verdict"))), tb));
+    p.append(h("div", { class: "pad" }, h("div", { class: "section-title" }, "In the permalink (proposed field)"),
+      h("div", { class: "permalink" }, JSON.stringify(testsPayload())),
+      h("p", { class: "small muted" }, "One entry per test string: [text] has no expectation, \"p\" should parse, \"f\" should fail, \"s\" should produce the value that follows. The real app compresses the whole state into the URL fragment; this prototype stores it uncompressed in the hash.")));
+  }
+  function snapshot() {
+    S.tests = S.doc.examples.map((e) => e.status === "fail" ? { expect: "f", value: "" } : isCut(e.value) ? { expect: "p", value: "" } : { expect: "s", value: e.value });
+  }
+  function diffView(want, got) {
+    const a = Array.from(want), b = Array.from(got);
+    let k = 0; while (k < a.length && k < b.length && a[k] === b[k]) k++;
+    const show = (xs) => [xs.slice(Math.max(0, k - 12), k).join(""), h("mark", {}, xs.slice(k, k + 12).join("") || "\u2205"), xs.length > k + 12 ? "\u2026" : ""];
+    return h("div", { class: "diff" }, `first difference at character ${k}`, "\nexpected \u2026", ...show(a), "\nactual   \u2026", ...show(b));
+  }
+
+  // ---------------- all ----------------
+  function emptyState(p) {
+    p.append(h("div", { class: "empty" }, S.loadError
+      ? [h("strong", {}, "Could not load the trace. "), `(${S.loadError}) `, location.protocol === "file:" ? "Browsers block fetch() from file:// pages: run " : "Check that the data folder is served: ",
+        h("code", {}, "python3 -m http.server -d ui/design/phase4"), " and open http://localhost:8000/, or use Open trace\u2026 to pick a golden JSON file."]
+      : "Loading\u2026"));
+  }
+  function renderAll() {
+    $("#fixture").value = S.fixture;
+    renderSource(); renderExamples();
+    if (!S.doc) { $("#teststring").textContent = ""; $("#ts-status").textContent = ""; for (const id of ["#panel-match", "#panel-error", "#panel-explain", "#panel-tests"]) { $(id).textContent = ""; emptyState($(id)); } $("#timeline").textContent = ""; setTab(S.tab); return; }
+    renderTestString(); renderMatch(); renderError(); renderExplain(); renderTests();
+    setTab(S.tab);
+  }
+
+  function init() {
+    readHash();
+    const tb = $(".p101-tabs");
+    tb.addEventListener("click", (e) => { const b = e.target.closest(".p101-tab"); if (b) setTab(b.dataset.tab); });
+    tb.addEventListener("keydown", (e) => {
+      const k = TABS.indexOf(S.tab);
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") { const t = TABS[(k + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length]; setTab(t); $(`#tab-${t}`).focus(); e.preventDefault(); }
+    });
+    $("#fixture").onchange = (e) => { S.ex = 0; S.step = null; S.tests = []; load(e.target.value); };
+    $("#openfile").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { S.ex = 0; S.step = null; S.tests = []; S.fixture = f.name.replace(/\.json$/, ""); setDoc(JSON.parse(await f.text()), ""); } catch (err) { S.loadError = String(err); renderAll(); } };
+    $("#theme").onclick = () => { const r = document.documentElement; r.dataset.theme = r.dataset.theme === "dark" ? "light" : "dark"; };
+    if (matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.dataset.theme = "dark";
+    $("#examples").addEventListener("keydown", (e) => {
+      if (!S.doc) return;
+      if (e.key === "ArrowDown") { selectExample(Math.min(S.ex + 1, S.doc.examples.length - 1)); e.preventDefault(); }
+      if (e.key === "ArrowUp") { selectExample(Math.max(S.ex - 1, 0)); e.preventDefault(); }
+    });
+    // the test string: hover shows the innermost span; click selects it and,
+    // in the debugger, jumps to the first step that starts there
+    const ts = $("#teststring");
+    ts.addEventListener("mouseover", (e) => {
+      const c = e.target.closest(".ch"); if (!c || !X) return;
+      const o = +c.dataset.o, f = spanAt(X.flat, o);
+      if (f) setHover({ from: f.start, to: f.end, path: f.path.join(".") }); else setHover({ from: o, to: o });
+    });
+    ts.addEventListener("mouseleave", () => setHover(null));
+    ts.addEventListener("click", (e) => {
+      const c = e.target.closest(".ch"); if (!c || !X) return;
+      const o = +c.dataset.o;
+      if (S.tab === "debugger") {
+        const ev = X.e.attempts;
+        let i = ev.findIndex((a) => a.ev === "enter" && a.at === o);
+        if (i < 0) i = ev.findIndex((a) => a.at >= o);
+        if (i >= 0) stepTo(i);
+        return;
+      }
+      const f = spanAt(X.flat, o);
+      S.selectedPath = f ? f.path.join(".") : null;
+      renderMatch(); applyOverlay();
+    });
+    for (const id of ["#panel-match", "#panel-error", "#panel-explain", "#timeline"]) bindHover($(id));
+    bindDebugger();
+    load(S.fixture);
+  }
+  init();
+})();
+// ==== app end
+</script>
+</body>
+</html>
