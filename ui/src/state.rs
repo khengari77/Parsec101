@@ -61,6 +61,8 @@ pub enum RunResult {
     Crashed(String),
     /// The runtime can't start.
     Broken(String),
+    /// The user cancelled the run.
+    Cancelled,
 }
 
 /// Where the current run stands.
@@ -137,6 +139,19 @@ pub struct AppState {
     pub run: RwSignal<RunState>,
     /// The last good trace. Written only by the runtime (runtime.rs) and the fixture loader.
     pub last_trace: RwSignal<Option<TraceDoc>>,
+    /// `last_trace` is for an older state of the editors (an edit is
+    /// waiting for its run, or its run is in flight): draw it dimmed.
+    /// Written only by the runtime.
+    pub stale: RwSignal<bool>,
+    /// The error on screen (never `Trace`): set when a run fails, kept while
+    /// the next run is in flight, cleared when a run produces a trace. Unlike
+    /// `run.phase` it doesn't blink out during the next compile, so editor
+    /// markers can read it. Errors from a state the user already left are
+    /// never set. Written only by the runtime.
+    pub problem: RwSignal<Option<RunResult>>,
+    /// Run the current state now, with no pause, even if it already ran
+    /// (Ctrl+Enter): `state.run_now.notify()`.
+    pub run_now: Trigger,
     /// The selected span.
     pub selected_span: RwSignal<Option<SpanPath>>,
     /// The span under the pointer.
@@ -163,6 +178,9 @@ impl AppState {
             options: RwSignal::new(Options::default()),
             run: RwSignal::new(RunState::default()),
             last_trace: RwSignal::new(None),
+            stale: RwSignal::new(false),
+            problem: RwSignal::new(None),
+            run_now: Trigger::new(),
             selected_span: RwSignal::new(None),
             hovered_span: RwSignal::new(None),
             hovered_range: RwSignal::new(None),

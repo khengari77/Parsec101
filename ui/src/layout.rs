@@ -28,6 +28,7 @@ pub fn Layout() -> impl IntoView {
                     <ModeSwitch />
                 </RailSection>
                 <panels::gallery::GalleryPanel />
+                <panels::settings::SettingsPanel />
             </nav>
             <main class="p101-main">
                 <panels::source::SourcePanel />
