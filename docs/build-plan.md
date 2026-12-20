@@ -142,7 +142,7 @@ MicroHs’s existing browser build shows the approach is viable. Its [web Makefi
 **Worker protocol**
 
 - Main thread to worker: `{ runId, source, examples, options }`. Worker to main thread: `{ runId, json }` or `{ runId, error }`.
-- Edit timing is in `docs/edit-timing.md` (decided after Phase 0): test-string edits run after a 200 ms pause, code edits after 300 ms when the module parses and 1.5 s when it doesn't. One run at a time: a newer state waits for the busy worker instead of killing it, because a replacement worker costs more than the run it would cut short.
+- Edit timing is in `docs/edit-timing.md` (decided after Phase 0): test-string edits run after a 200 ms pause, code edits after 300 ms when the module parses and 1.5 s when it doesn't. One run at a time: a newer state waits for the busy worker instead of killing it, because a replacement worker costs more than the run it would cut short (provisional until issue #18 decides on the spare worker).
 - The worker sends `{ type: 'compiled', runId, ok }` as soon as compiling ends, so the UI can show whether the module type-checks before the results arrive.
 - A wall-clock timeout per run, adjustable by the user. On timeout, terminate the worker and report `"phase": "timeout"`.
 - Keep one spare worker initialised, so a kill does not cost a cold start.
