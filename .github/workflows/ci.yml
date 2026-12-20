@@ -250,8 +250,8 @@ jobs:
         run: |
           source ci/budgets.env
           if [ -x crates/parse-check/build-wasm.sh ]; then
-            crates/parse-check/build-wasm.sh
-            ci/check-size.sh target/wasm32-unknown-unknown/release/parse_check.wasm "$PARSE_CHECK_WASM_BROTLI_MAX"
+            wasm=$(crates/parse-check/build-wasm.sh | tail -n 1)
+            ci/check-size.sh "$wasm" "$PARSE_CHECK_WASM_BROTLI_MAX"
           else
             cargo build --workspace --lib --release --locked --target wasm32-unknown-unknown
           fi

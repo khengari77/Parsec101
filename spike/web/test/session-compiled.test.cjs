@@ -26,7 +26,11 @@ function fakeModule(session, log) {
         if (line === 'import Harness' && /BROKEN/.test(files['UserParser.hs'])) {
           session.onLine('"UserParser.hs": line 3, col 1: error: parse error');
         } else if (line === 'Harness.main') {
-          session.onLine('@@BEGIN@@{"ok":true}@@END@@');
+          // The real harness wraps its JSON in markers that carry the nonce
+          // the session wrote for this run.
+          const entry = Object.entries(files).find(([p]) => p.endsWith('ex/nonce'));
+          const nonce = entry ? entry[1] : '';
+          session.onLine('@@BEGIN' + nonce + '@@{"ok":true}@@END' + nonce + '@@');
         }
       }, 1);
     },
