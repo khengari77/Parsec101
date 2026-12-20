@@ -1453,7 +1453,10 @@ if (typeof module !== "undefined") module.exports = { attemptTree, consumed, anc
     }
     if (off >= le) line.append(h("span", { class: "eoi-label" }, off >= X.cps.length ? "end of input" : "end of line"));
     p.append(line);
-    const chips = (xs, cls) => xs.length ? xs.map((x) => h("span", { class: "tok " + cls, dir: "auto" }, x)) : [h("span", { class: "muted small" }, "none")];
+    // parsec renders tokens with Haskell `show`, so non-ASCII arrives as
+    // '\128578'; show the character, keep the raw text in the tooltip
+    const unshow = (x) => /^(['"]).*\1$/su.test(x) ? x.replace(/\\(\d+)(\\&)?/g, (m, d) => String.fromCodePoint(+d)) : x;
+    const chips = (xs, cls) => xs.length ? xs.map((x) => { const u = unshow(x); return h("span", { class: "tok " + cls, dir: "auto", title: u !== x ? "parsec wrote " + x : null }, u); }) : [h("span", { class: "muted small" }, "none")];
     p.append(h("dl", { class: "kv" },
       h("dt", {}, "Unexpected"), h("dd", {}, chips(er.unexpected, "unexp")),
       h("dt", {}, "Expected"), h("dd", {}, chips(er.expected, "")),
