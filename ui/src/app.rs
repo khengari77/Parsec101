@@ -1,0 +1,27 @@
+//! The app: makes the state, starts the runtime or loads a fixture, and
+//! renders the layout. Owned by the integrator; the bootstrap keeps it minimal.
+
+use crate::state::AppState;
+use crate::{fixture, layout, runtime};
+use leptos::prelude::*;
+
+/// The JSON grammar, the page's first content until the gallery has its own.
+const DEFAULT_SOURCE: &str = include_str!("../../spike/grammars/json/UserParser.hs");
+const DEFAULT_EXAMPLES: &str = include_str!("../../spike/grammars/json/examples.json");
+
+/// The root component.
+#[component]
+pub fn App() -> impl IntoView {
+    let state = AppState::new();
+    provide_context(state);
+    if let Some(name) = fixture::query_param("fixture") {
+        // Offline: a golden trace, no worker.
+        provide_context(runtime::RawAnswer(RwSignal::new(None)));
+        leptos::task::spawn_local(fixture::load(state, name));
+    } else {
+        state.source.set(DEFAULT_SOURCE.to_owned());
+        state.set_example_texts(serde_json::from_str(DEFAULT_EXAMPLES).unwrap_or_default());
+        runtime::start(state);
+    }
+    view! { <layout::Layout /> }
+}

@@ -1,0 +1,269 @@
+//! CodeMirror 6, from `ui/js/codemirror.js` (bundled into
+//! `ui/js/dist/p101-codemirror.js` by `ui/js/build.mjs`; wasm-bindgen ships
+//! it with the app, nothing comes from a CDN).
+//!
+//! Two levels:
+//!
+//! - [`Editor`]: one CodeMirror view in an element. Get and set the text, a
+//!   change callback, marks, diagnostics, a caret marker, read-only.
+//! - [`CodeEditor`]: a Leptos component that keeps an editor in sync with
+//!   signals. Most panels want this.
+//!
+//! Offsets are UTF-16 code units, see [`super::marks`].
+
+use super::marks::{EditorDiagnostic, Mark};
+use leptos::html::Div;
+use leptos::prelude::*;
+use serde::Serialize;
+use std::cell::RefCell;
+use std::rc::Rc;
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen(module = "/js/dist/p101-codemirror.js")]
+extern "C" {
+    /// The JavaScript editor class (`P101Editor` in codemirror.js).
+    type P101Editor;
+
+    #[wasm_bindgen(constructor)]
+    fn new(parent: &web_sys::Element, options: &str, on_change: &js_sys::Function) -> P101Editor;
+    #[wasm_bindgen(method, js_name = getText)]
+    fn get_text(this: &P101Editor) -> String;
+    #[wasm_bindgen(method, js_name = setText)]
+    fn set_text(this: &P101Editor, text: &str);
+    #[wasm_bindgen(method, js_name = setReadOnly)]
+    fn set_read_only(this: &P101Editor, on: bool);
+    #[wasm_bindgen(method, js_name = setMarks)]
+    fn set_marks(this: &P101Editor, marks: &str);
+    #[wasm_bindgen(method, js_name = setDiagnostics)]
+    fn set_diagnostics(this: &P101Editor, diags: &str);
+    #[wasm_bindgen(method, js_name = setCaret)]
+    fn set_caret(this: &P101Editor, pos: f64, class: &str);
+    #[wasm_bindgen(method)]
+    fn select(this: &P101Editor, from: f64, to: f64);
+    #[wasm_bindgen(method)]
+    fn focus(this: &P101Editor);
+    #[wasm_bindgen(method)]
+    fn destroy(this: &P101Editor);
+}
+
+/// The editor's language.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    /// Plain text (test strings).
+    #[default]
+    Plain,
+    /// Haskell highlighting (`@codemirror/legacy-modes`).
+    Haskell,
+}
+
+/// How to make an editor.
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorOptions {
+    /// The first text.
+    pub doc: String,
+    /// The language.
+    pub language: Language,
+    /// Starts read-only.
+    pub read_only: bool,
+    /// Shows line numbers and the lint gutter (on by default in JS; `false` hides them).
+    pub line_numbers: bool,
+    /// Shown while the editor is empty.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub placeholder: String,
+    /// The editable area's `aria-label`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub label: String,
+}
+
+#[allow(clippy::cast_precision_loss, reason = "editor offsets stay far below 2^53")]
+fn num(n: usize) -> f64 {
+    n as f64
+}
+
+/// One CodeMirror view. Dropping it destroys the view.
+pub struct Editor {
+    js: P101Editor,
+    _on_change: Closure<dyn FnMut(String)>,
+}
+
+impl Editor {
+    /// Makes an editor inside `parent`. `on_change` gets the whole text after
+    /// every change the user makes, not after [`Editor::set_text`].
+    pub fn new(parent: &web_sys::Element, options: &EditorOptions, on_change: impl FnMut(String) + 'static) -> Self {
+        let on_change = Closure::<dyn FnMut(String)>::new(on_change);
+        let json = serde_json::to_string(options).unwrap_or_default();
+        let js = P101Editor::new(parent, &json, on_change.as_ref().unchecked_ref());
+        Self { js, _on_change: on_change }
+    }
+
+    /// The whole text.
+    #[must_use]
+    pub fn text(&self) -> String {
+        self.js.get_text()
+    }
+
+    /// Replaces the whole text (a no-op when it is the same). Doesn't call `on_change`.
+    pub fn set_text(&self, text: &str) {
+        self.js.set_text(text);
+    }
+
+    /// Makes the editor read-only or editable.
+    pub fn set_read_only(&self, on: bool) {
+        self.js.set_read_only(on);
+    }
+
+    /// Replaces the marks.
+    pub fn set_marks(&self, marks: &[Mark]) {
+        self.js.set_marks(&serde_json::to_string(marks).unwrap_or_default());
+    }
+
+    /// Replaces the diagnostics.
+    pub fn set_diagnostics(&self, diags: &[EditorDiagnostic]) {
+        self.js.set_diagnostics(&serde_json::to_string(diags).unwrap_or_default());
+    }
+
+    /// Shows a caret marker (`<span class="p101-caret">`) at a UTF-16
+    /// offset, or removes it.
+    pub fn set_caret(&self, pos: Option<usize>) {
+        self.js.set_caret(pos.map_or(-1.0, num), "p101-caret");
+    }
+
+    /// Selects `[from, to)`, UTF-16, and scrolls to it.
+    pub fn select(&self, from: usize, to: usize) {
+        self.js.select(num(from), num(to));
+    }
+
+    /// Focuses the editor.
+    pub fn focus(&self) {
+        self.js.focus();
+    }
+}
+
+impl Drop for Editor {
+    fn drop(&mut self) {
+        self.js.destroy();
+    }
+}
+
+/// A CodeMirror editor bound to signals.
+///
+/// - `text`: two-way. The user's edits set it; setting it elsewhere replaces
+///   the editor's text.
+/// - `marks`, `diagnostics`, `caret`, `selection`, `read_only`: one-way,
+///   reapplied whenever they change. All offsets UTF-16.
+///
+/// ```ignore
+/// <CodeEditor text=state.source language=Language::Haskell label="Parser source" />
+/// ```
+#[component]
+pub fn CodeEditor(
+    /// The text, two-way.
+    text: RwSignal<String>,
+    /// The language.
+    #[prop(optional)]
+    language: Language,
+    /// Read-only.
+    #[prop(into, optional)]
+    read_only: MaybeProp<bool>,
+    /// Hides the line numbers and the lint gutter.
+    #[prop(optional)]
+    no_gutter: bool,
+    /// Marks (UTF-16).
+    #[prop(into, optional)]
+    marks: MaybeProp<Vec<Mark>>,
+    /// Diagnostics.
+    #[prop(into, optional)]
+    diagnostics: MaybeProp<Vec<EditorDiagnostic>>,
+    /// A caret marker at a UTF-16 offset.
+    #[prop(into, optional)]
+    caret: MaybeProp<usize>,
+    /// A selection to apply, `[from, to)` in UTF-16.
+    #[prop(into, optional)]
+    selection: MaybeProp<(usize, usize)>,
+    /// Shown while empty.
+    #[prop(into, optional)]
+    placeholder: String,
+    /// The `aria-label`.
+    #[prop(into, optional)]
+    label: String,
+    /// Classes for the wrapper `<div>`.
+    #[prop(into, optional)]
+    class: String,
+) -> impl IntoView {
+    let node = NodeRef::<Div>::new();
+    let editor: Rc<RefCell<Option<Editor>>> = Rc::default();
+    // Set once the editor exists, so the effects below run again then.
+    let ready = RwSignal::new(false);
+
+    {
+        let editor = editor.clone();
+        Effect::new(move |_| {
+            let Some(el) = node.get() else { return };
+            if editor.borrow().is_some() {
+                return;
+            }
+            let options = EditorOptions {
+                doc: text.get_untracked(),
+                language,
+                read_only: read_only.get_untracked().unwrap_or(false),
+                line_numbers: !no_gutter,
+                placeholder: placeholder.clone(),
+                label: label.clone(),
+            };
+            *editor.borrow_mut() = Some(Editor::new(&el, &options, move |t| text.set(t)));
+            ready.set(true);
+        });
+    }
+
+    let with_editor = move |f: &dyn Fn(&Editor)| {
+        if let Some(ed) = editor.borrow().as_ref() {
+            f(ed);
+        }
+    };
+    let w = with_editor.clone();
+    Effect::new(move |_| {
+        let t = text.get();
+        if ready.get() {
+            w(&|ed| ed.set_text(&t));
+        }
+    });
+    let w = with_editor.clone();
+    Effect::new(move |_| {
+        let on = read_only.get().unwrap_or(false);
+        if ready.get() {
+            w(&|ed| ed.set_read_only(on));
+        }
+    });
+    let w = with_editor.clone();
+    Effect::new(move |_| {
+        let m = marks.get().unwrap_or_default();
+        if ready.get() {
+            w(&|ed| ed.set_marks(&m));
+        }
+    });
+    let w = with_editor.clone();
+    Effect::new(move |_| {
+        let d = diagnostics.get().unwrap_or_default();
+        if ready.get() {
+            w(&|ed| ed.set_diagnostics(&d));
+        }
+    });
+    let w = with_editor.clone();
+    Effect::new(move |_| {
+        let c = caret.get();
+        if ready.get() {
+            w(&|ed| ed.set_caret(c));
+        }
+    });
+    let w = with_editor;
+    Effect::new(move |_| {
+        let s = selection.get();
+        if let (true, Some((from, to))) = (ready.get(), s) {
+            w(&|ed| ed.select(from, to));
+        }
+    });
+
+    view! { <div class=format!("p101-editor {class}") node_ref=node></div> }
+}

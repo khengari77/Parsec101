@@ -1,0 +1,27 @@
+# trunk 0.22.2 (ci/install-tools.sh pins it). Commands: ui/README.md.
+
+[build]
+target = "index.html"
+dist = "dist"
+
+[tools]
+# Must equal the wasm-bindgen crate version (=0.2.130, Cargo.lock).
+wasm_bindgen = "0.2.130"
+
+[watch]
+watch = ["index.html", "src", "js/codemirror.js", "js/build.mjs", "style", "scripts", "../crates", "../runtime/worker", "../spike/hs/Harness.hs"]
+ignore = ["dist", "js/dist", "js/node_modules"]
+
+# Bundles CodeMirror (ui/js/dist/p101-codemirror.js), which wasm-bindgen
+# imports. Writes only when the bundle changes.
+[[hooks]]
+stage = "pre_build"
+command = "node"
+command_arguments = ["js/build.mjs"]
+
+# Puts the worker, the MicroHs build ($P101_BUILD_DIR), the harness, the
+# fixtures and ui/style/ into the site.
+[[hooks]]
+stage = "post_build"
+command = "bash"
+command_arguments = ["scripts/stage-build.sh"]
