@@ -8,8 +8,8 @@ The phase names below are a working breakdown of the build plan's roadmap; the p
 | --- | --- | --- |
 | 0. Feasibility spike | MicroHs + parsec running in a browser worker, timed | Latency budget below is met, or a fallback is chosen |
 | 1. parsec-traced engine | The fork, the harness and the JSON trace v1, native only | parsec's tests pass on the fork; trace invariants hold; golden files for a grammar corpus |
-| 2. Browser runtime | Driver, worker protocol, timeouts, heap cap, spare worker | Headless (Node and Playwright) runs give JSON identical to native GHC on the corpus |
-| 3. UI MVP | Leptos shell, CodeMirror source and test-string editors, span highlights, ok/fail badges | Paste-and-run works end to end in Chrome and Firefox |
+| 2. Browser runtime | Driver, worker protocol (with the early `compiled` message), timeouts, heap cap, spare worker | Headless (Node and Playwright) runs give JSON identical to native GHC on the corpus |
+| 3. UI MVP | Leptos shell, CodeMirror source and test-string editors, edit timing (parse check and run scheduler), span highlights, ok/fail badges | Paste-and-run works end to end in Chrome and Firefox |
 | 4. Trace and error views | Match tab, Trace timeline with scrubber, Error tab with commit/rewind markers, unit-test row | Views agree with the trace on the corpus; emoji and Arabic highlight correctly |
 | 5. Release | Permalinks, CSP, FFI/`unsafePerformIO` rejection, service worker, GitHub Pages, perf budget in CI | Public deploy, offline after first visit, CI records size and latency |
 
@@ -45,7 +45,16 @@ Measured on a mid-range laptop in Chrome, for the medium (JSON) grammar with fiv
 | Cold start to first result, broadband | ≤ 3 s | ≤ 8 s | > 8 s |
 | Download, brotli | ≤ 4 MB | ≤ 8 MB | > 8 MB |
 
-Why these numbers: with the planned 300 ms debounce, a 500 ms median lands results under about one second after the user stops typing, which still feels live. In the fallback zone MicroHs stays, but runs move to an explicit Run button or a longer debounce. In the no-go zone, evaluate GHC in the browser before any UI work. The cold-start and size limits are loose because a service worker caches everything after the first visit.
+Why these numbers: with the planned 300 ms debounce, a 500 ms median lands results under about one second after the user stops typing, which still feels live. In the fallback zone MicroHs stays, but runs move to an explicit Run button or a longer debounce. (Phase 0 landed here; the edit timing chosen is in `docs/edit-timing.md`.) In the no-go zone, evaluate GHC in the browser before any UI work. The cold-start and size limits are loose because a service worker caches everything after the first visit.
+
+## Edit timing (after Phase 0)
+
+Phase 0 put code edits at 1.2 to 1.6 s, so runs can't follow every keystroke. `docs/edit-timing.md` sets when an edit starts a run: 200 ms after a test-string edit, 300 ms after a code edit that parses, 1.5 s after one that doesn't, one run at a time, and the last results kept on screen, dimmed, while a new run is in flight. Two crates implement it ahead of the UI and are tested with QuickCheck:
+
+- `crates/parse-check`: tree-sitter-haskell in Rust, under 1 ms per keystroke in wasm, 230 KB brotli.
+- `crates/edit-timing`: the run scheduler, a pure state machine with time passed in.
+
+Remaining work is issue #14 (wire into the Phase 2 worker and the Phase 3 UI). Making code edits themselves faster is issue #15 (MicroHs's type-checking state after a reload).
 
 ## Open decisions
 

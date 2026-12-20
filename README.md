@@ -6,5 +6,6 @@ Status: planning. Nothing is built yet.
 
 - [Build plan](docs/build-plan.md): goals, architecture, trace contract, interface, risks.
 - [Roadmap](docs/roadmap.md): phases, exit gates, the Phase 0 spike and its latency budget, and open decisions.
+- [Edit timing](docs/edit-timing.md): when an edit starts a run, and what stays on screen meanwhile. Code in `crates/` (`cargo test --release`).
 
 Licence: not chosen yet (see the open decisions in the roadmap).

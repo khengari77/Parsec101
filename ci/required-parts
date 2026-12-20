@@ -9,4 +9,6 @@
 # A pull request that adds a part adds its line here in the same change.
 haskell
 microhs
+rust
 nodetests
+rust

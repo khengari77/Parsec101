@@ -42,6 +42,10 @@
         w.addEventListener('message', (e) => {
           const m = e.data;
           if (m.type === 'ready') { h.bootMs = performance.now() - t0; resolve(h); }
+          else if (m.type === 'compiled') {
+            const p = h.pending.get(m.runId);
+            if (p && p.onCompiled) p.onCompiled(m.ok);
+          }
           else if (m.type === 'result') {
             const p = h.pending.get(m.runId);
             if (p) { h.pending.delete(m.runId); p.resolve(m); }
@@ -79,13 +83,15 @@
 
     // Resolves with the worker's result, or with { phase: 'timeout' } or
     // { phase: 'crash', reason }, after which the worker has been replaced.
-    run(req) {
-      const result = this.queue.then(() => this.runNow(req));
+    // onCompiled(ok) is called when the worker has finished compiling, before
+    // the result, if this run recompiles the module.
+    run(req, onCompiled) {
+      const result = this.queue.then(() => this.runNow(req, onCompiled));
       this.queue = result.catch(() => { /* the caller sees the rejection */ });
       return result;
     }
 
-    async runNow({ source, harness, examples }) {
+    async runNow({ source, harness, examples }, onCompiled) {
       const h = this.active;
       const t0 = performance.now();
       // A worker that never boots and never reports dying is given up on
@@ -106,7 +112,7 @@
       const t1 = performance.now();
       const result = await new Promise((resolve) => {
         const timer = setTimeout(() => { h.pending.delete(runId); resolve({ phase: 'timeout' }); }, this.timeoutMs);
-        h.pending.set(runId, { resolve: (m) => { clearTimeout(timer); resolve(m); } });
+        h.pending.set(runId, { resolve: (m) => { clearTimeout(timer); resolve(m); }, onCompiled });
         h.worker.postMessage({ type: 'run', runId, source, harness, examples });
       });
       result.wallMs = performance.now() - t1;

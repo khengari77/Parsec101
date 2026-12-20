@@ -1,0 +1,21 @@
+[package]
+name = "parse-check"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Cheap syntax check of a Haskell module with tree-sitter-haskell, used to time runs"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+# Exports a tiny C ABI (`p101_check`) so the wasm build can be timed from Node.
+# The Leptos app calls the Rust API directly and does not need it.
+ffi = []
+
+[dependencies]
+tree-sitter = "0.27"
+tree-sitter-haskell = "0.24.1"
+
+[dev-dependencies]
+quickcheck = "1.1"

@@ -2,3 +2,6 @@
 dist-mcabal/
 *.o
 *.hi
+
+# Rust build output
+target/
