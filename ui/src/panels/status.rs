@@ -1,59 +1,271 @@
-//! The status bar, and the raw answer for debugging. Owned by agent
-//! C; the bootstrap's version.
+//! The status bar, and the raw answer for debugging. Owned by agent C.
+//!
+//! One line, as in the prototype: the state, what the run found, the
+//! selected test string's counts, the time (measured on this side: the
+//! worker client drops the worker's timings), then the cap. A Cancel button
+//! shows while a run is in flight.
 
 use crate::layout::RailSection;
-use crate::runtime::RawAnswer;
-use crate::state::{RunPhase, RunResult, use_app_state};
+use crate::runtime::{RawAnswer, RunClock, RunControl};
+use crate::state::{AppState, RunPhase, RunResult, RunState, use_app_state};
 use leptos::prelude::*;
+use trace_contract::{Example, Span, Status, TraceDoc};
+use worker_client::protocol::Diagnostic;
 
-fn describe(phase: &RunPhase) -> String {
-    match phase {
-        RunPhase::Idle => "idle".into(),
-        RunPhase::Booting { .. } => "booting the runtime".into(),
-        RunPhase::Compiling => "compiling".into(),
-        RunPhase::Running => "running".into(),
-        RunPhase::Done(RunResult::Trace(doc)) => {
-            let ok = doc.examples.iter().filter(|e| e.status == trace_contract::Status::Ok).count();
-            format!("{ok} of {} examples parse", doc.examples.len())
-        }
-        RunPhase::Done(RunResult::Compile(d)) => format!("{} compile errors", d.len()),
-        RunPhase::Done(RunResult::Rejected(_)) => "refused".into(),
-        RunPhase::Done(RunResult::Runtime(m)) => format!("the parser threw: {m}"),
-        RunPhase::Done(RunResult::TimedOut) => "timed out".into(),
-        RunPhase::Done(RunResult::Crashed(m)) => format!("the worker crashed: {m}"),
-        RunPhase::Done(RunResult::Broken(m)) => format!("broken: {m}"),
+/// The engine's event cap when the options leave it out.
+const DEFAULT_CAP: u64 = 2000;
+
+/// What the bar says.
+struct Line {
+    /// `data-status`: ok, fail, warn or running.
+    status: &'static str,
+    /// The bold word by the dot.
+    word: String,
+    /// The main text (`data-testid="run-status"`).
+    text: String,
+    /// The selected test string's counts, after a trace.
+    detail: Option<String>,
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+fn count_spans(spans: &[Span]) -> usize {
+    spans.iter().map(|s| 1 + count_spans(&s.children)).sum()
+}
+
+/// The first line of a compiler message, which can run over several.
+fn first_line(message: &str) -> &str {
+    message.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("")
+}
+
+fn at(d: &Diagnostic) -> String {
+    match (d.line, d.column) {
+        (Some(l), Some(c)) => format!("line {l}, column {c}"),
+        (Some(l), None) => format!("line {l}"),
+        _ => String::new(),
     }
 }
 
-/// `data-status` for the bar: ok, fail, warn or running.
-fn status_of(phase: &RunPhase) -> &'static str {
-    match phase {
-        RunPhase::Idle => "ok",
-        RunPhase::Booting { .. } | RunPhase::Compiling | RunPhase::Running => "running",
-        RunPhase::Done(RunResult::Trace(doc)) if doc.examples.iter().any(|e| e.truncated) => "warn",
-        RunPhase::Done(RunResult::Trace(_)) => "ok",
-        RunPhase::Done(RunResult::TimedOut) => "warn",
-        RunPhase::Done(_) => "fail",
+fn diagnostics_text(ds: &[Diagnostic], what: &str) -> String {
+    let Some(first) = ds.iter().find(|d| d.line.is_some()).or(ds.first()) else {
+        return format!("{what}, with no message");
+    };
+    let place = at(first);
+    let place = if place.is_empty() { String::new() } else { format!(", {place}") };
+    format!("{}{place}: {}", plural(ds.len(), what, &format!("{what}s")), first_line(&first.message))
+}
+
+fn example_detail(i: usize, e: &Example) -> String {
+    let len = e.input.chars().count();
+    let attempts = plural(e.attempts.len(), "attempt", "attempts");
+    match (&e.status, &e.error) {
+        (Status::Fail, Some(err)) => format!(
+            "#{} · line {}, column {} · consumed {}/{len} · {attempts}",
+            i + 1,
+            err.line,
+            err.column,
+            e.consumed
+        ),
+        _ => format!(
+            "#{} · {} · {attempts} · consumed {}/{len}",
+            i + 1,
+            plural(count_spans(&e.spans), "span", "spans"),
+            e.consumed
+        ),
     }
+}
+
+fn trace_line(state: AppState, doc: &TraceDoc) -> Line {
+    let total = doc.examples.len();
+    let ok = doc.examples.iter().filter(|e| e.status == Status::Ok).count();
+    let text = format!("{ok} of {total} examples parse");
+    let selected = state.selected_example.get();
+    let index = state.examples.with(|ex| ex.iter().position(|e| e.id == selected)).unwrap_or(0);
+    let example = doc.examples.get(index);
+    if let Some(t) = doc.examples.iter().position(|e| e.truncated) {
+        let cap = state.options.with(|o| o.cap).unwrap_or(DEFAULT_CAP);
+        return Line {
+            status: "warn",
+            word: "truncated".into(),
+            text,
+            detail: Some(format!("#{}: event cap {cap} reached · spans may be incomplete", t + 1)),
+        };
+    }
+    let fails = example.is_some_and(|e| e.status == Status::Fail);
+    Line {
+        status: if fails { "fail" } else { "ok" },
+        word: if fails { "fail" } else { "ok" }.into(),
+        text,
+        detail: example.map(|e| example_detail(index, e)),
+    }
+}
+
+fn line(state: AppState, run: &RunState) -> Line {
+    let l = |status, word: &str, text: String| Line { status, word: word.into(), text, detail: None };
+    match &run.phase {
+        RunPhase::Idle => l("ok", "ready", "edit the grammar or a test string to run".into()),
+        RunPhase::Booting { progress } => l(
+            "running",
+            "starting",
+            match progress {
+                Some(p) => format!("starting the Haskell runtime… {p}%"),
+                None => "starting the Haskell runtime…".into(),
+            },
+        ),
+        RunPhase::Compiling => l("running", "running", "compiling UserParser.hs…".into()),
+        RunPhase::Running => {
+            let n = state.examples.with(Vec::len);
+            l("running", "running", format!("running {}…", plural(n, "test string", "test strings")))
+        }
+        RunPhase::Done(RunResult::Trace(doc)) => trace_line(state, doc),
+        RunPhase::Done(RunResult::Compile(ds)) => {
+            l("fail", "compile error", format!("UserParser.hs: {}", diagnostics_text(ds, "error")))
+        }
+        RunPhase::Done(RunResult::Rejected(ds)) => {
+            l("fail", "not allowed", format!("the playground refused the module: {}", diagnostics_text(ds, "problem")))
+        }
+        RunPhase::Done(RunResult::Runtime(m)) => {
+            l("fail", "runtime error", format!("the parser threw an exception: {}", first_line(m)))
+        }
+        RunPhase::Done(RunResult::TimedOut) => l(
+            "warn",
+            "timed out",
+            "the run took too long and was stopped; the parser may loop (many over a parser that can match nothing?)"
+                .into(),
+        ),
+        RunPhase::Done(RunResult::Crashed(m)) => {
+            l("fail", "crashed", format!("the runtime crashed: {m}; a fresh one starts for the next run"))
+        }
+        RunPhase::Done(RunResult::Broken(m)) => {
+            l("fail", "broken", format!("the Haskell runtime can't start: {m}; reload the page to try again"))
+        }
+        RunPhase::Done(RunResult::Cancelled) => {
+            l("warn", "cancelled", "run cancelled; edit, or press Ctrl+Enter to run again".into())
+        }
+    }
+}
+
+fn seconds(ms: f64) -> String {
+    format!("{:.1} s", ms / 1000.0)
+}
+
+/// The finished run's time, split into compile and run when it compiled.
+fn timing(run: &RunState) -> Option<String> {
+    let get = |k: &str| run.timings.get(k).and_then(serde_json::Value::as_f64);
+    let total = get("total")?;
+    Some(match get("compile") {
+        Some(c) => format!(
+            "{} · compile {} + run {}",
+            seconds(total),
+            seconds(c),
+            seconds(get("run").unwrap_or(0.0))
+        ),
+        None => seconds(total),
+    })
+}
+
+fn in_flight(phase: &RunPhase) -> bool {
+    matches!(phase, RunPhase::Booting { .. } | RunPhase::Compiling | RunPhase::Running)
 }
 
 /// The status bar at the foot of the page.
 #[component]
 pub fn StatusPanel() -> impl IntoView {
     let state = use_app_state();
+    let clock = use_context::<RunClock>();
+    let control = use_context::<RunControl>();
+    let line = Memo::new(move |_| {
+        state.run.with(|r| {
+            let l = line(state, r);
+            (l.status, l.word, l.text, l.detail)
+        })
+    });
+    let running = Memo::new(move |_| state.run.with(|r| in_flight(&r.phase)));
+    let time = move || {
+        if running.get() { clock.and_then(|c| c.elapsed.get()).map(seconds) } else { state.run.with(timing) }
+    };
+    let ok_fail = move || {
+        state.run.with(|r| match &r.phase {
+            RunPhase::Done(RunResult::Trace(doc)) => {
+                let ok = doc.examples.iter().filter(|e| e.status == Status::Ok).count();
+                Some((ok, doc.examples.len() - ok))
+            }
+            _ => None,
+        })
+    };
     view! {
         <footer
             class="p101-statusbar"
             data-panel="status"
-            data-status=move || state.run.with(|r| status_of(&r.phase))
+            data-status=move || line.with(|l| l.0)
+            data-stale=move || state.stale.get().then_some("")
             role="status"
         >
-            <span class="p101-statusbar-state">
-                <span class="p101-dot"></span>
-                <span data-testid="run-status">{move || state.run.with(|r| describe(&r.phase))}</span>
+            <span class="p101-statusbar-state" data-testid="run-word">
+                <span class="p101-dot" data-status=move || line.with(|l| l.0)></span>
+                {move || line.with(|l| l.1.clone())}
             </span>
+            <span data-testid="run-status" title=move || line.with(|l| l.2.clone())>
+                {move || line.with(|l| l.2.clone())}
+            </span>
+            {move || {
+                line.with(|l| l.3.clone())
+                    .map(|d| {
+                        view! {
+                            <span class="p101-statusbar-sep">"·"</span>
+                            <span data-testid="run-detail">{d}</span>
+                        }
+                    })
+            }}
+            {move || {
+                time()
+                    .map(|t| {
+                        view! {
+                            <span class="p101-statusbar-sep">"·"</span>
+                            <span data-testid="run-time">{t}</span>
+                        }
+                    })
+            }}
+            <Show when=move || state.stale.get() && !running.get()>
+                <span class="p101-statusbar-sep">"·"</span>
+                <span title="The editors changed since this result; it reruns when you pause">"out of date"</span>
+            </Show>
+            {move || {
+                (running.get() && control.is_some())
+                    .then(|| {
+                        view! {
+                            <button
+                                class="p101-btn p101-btn--ghost p101-btn--sm"
+                                data-testid="run-cancel"
+                                on:click=move |_| {
+                                    if let Some(c) = control {
+                                        c.cancel.notify();
+                                    }
+                                }
+                            >
+                                "Cancel"
+                            </button>
+                        }
+                    })
+            }}
             <span class="p101-statusbar-end">
-                <span>{move || state.options.with(|o| o.cap.map(|c| format!("cap {c}")))}</span>
+                {move || {
+                    ok_fail()
+                        .map(|(ok, fail)| {
+                            view! {
+                                <span>
+                                    <span class="p101-badge" data-status="ok">{format!("{ok} ok")}</span>
+                                    " "
+                                    <span class="p101-badge" data-status=(fail > 0).then_some("fail")>
+                                        {format!("{fail} fail")}
+                                    </span>
+                                </span>
+                            }
+                        })
+                }}
+                <span>{move || format!("cap {}", state.options.with(|o| o.cap).unwrap_or(DEFAULT_CAP))}</span>
                 <span>"MicroHs · wasm worker"</span>
             </span>
         </footer>

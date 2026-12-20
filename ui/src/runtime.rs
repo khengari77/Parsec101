@@ -1,17 +1,35 @@
 //! Runs the parser: wraps `worker_client::web::Client` and is the only
-//! writer of `run` and `last_trace` (ui/CONTRACT.md, "Data flow"). Owned by
-//! agent C.
+//! writer of `run`, `last_trace`, `stale` and `problem` (ui/CONTRACT.md,
+//! "Data flow"). Owned by agent C.
 //!
-//! The bootstrap's version: one client, a fixed 300 ms debounce instead of
-//! `edit-timing`'s waits, and the raw answer kept for the status panel.
+//! When to run is `edit-timing`'s [`Scheduler`]: test-string and option
+//! edits run after a short pause (the worker skips the compile), code edits
+//! after a longer one; one run at a time; the last good trace stays on
+//! screen, marked stale, until a newer one replaces it; an error from a state
+//! the user has already left is never shown.
+//!
+//! One rule is added on top: a run that has been in the harness for longer
+//! than [`SUPERSEDE_AFTER_MS`] while a newer state waits is cancelled, so a
+//! looping parser doesn't make the fix wait for the timeout. A compile is
+//! never cancelled this way (it can't loop, and a cancel mid-compile costs
+//! a second import).
+//!
+//! Everything runs on the page's one thread. The client's callbacks only
+//! queue a microtask, so nothing here is re-entered while it holds the
+//! runtime's `RefCell`.
 
 use crate::state::{AppState, Options, RunPhase, RunResult, RunState};
+use edit_timing::{
+    Edit, Millis, Outcome as Ended, RunKind, Scheduler, Snapshot, StartRun, SyntaxHint, Timing,
+};
 use leptos::prelude::*;
-use std::cell::Cell;
+use std::cell::RefCell;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::time::Duration;
 use trace_contract::TraceDoc;
-use worker_client::protocol::{Engine, Outcome, RunOptions};
+use wasm_bindgen::JsCast;
+use worker_client::protocol::{CrashKind, Engine, Outcome, RunOptions};
 use worker_client::supervisor::{Answer, Config, Request, Status};
 use worker_client::web::Client;
 
@@ -19,14 +37,58 @@ use worker_client::web::Client;
 #[derive(Clone, Copy)]
 pub struct RawAnswer(pub RwSignal<Option<String>>);
 
+/// Live figures for the status bar while a run is in flight. Kept out of
+/// `AppState::run` so the 10 Hz tick doesn't wake every panel.
+#[derive(Clone, Copy)]
+pub struct RunClock {
+    /// Milliseconds since the worker took the run (boot excluded), while
+    /// one is in flight.
+    pub elapsed: RwSignal<Option<f64>>,
+}
+
+/// What the status bar may ask of the runtime. Absent in fixture mode.
+#[derive(Clone, Copy)]
+pub struct RunControl {
+    /// Cancel the run in flight: `control.cancel.notify()`.
+    pub cancel: Trigger,
+}
+
+/// How long a run may take in a booted worker, compile included (the boot
+/// isn't counted: the supervisor starts the clock when it sends the run).
+///
+/// A warm compile and run of the gallery grammars is 1.2 to 2 s, the first
+/// compile after a boot a little more, and MicroHs gets about 14 ms slower
+/// per compile until the worker is recycled after 20. On a busy laptop
+/// that can double, so a legitimate run stays under about 5 s: the worker
+/// client's 5 s default would kill some of those. 12 s leaves room for a
+/// slow machine while a looping parser still ends in seconds, and the user
+/// rarely waits for it at all: editing cancels a long run after
+/// [`SUPERSEDE_AFTER_MS`], and the status bar has a Cancel button.
+const RUN_TIMEOUT_MS: u64 = 12_000;
+
+/// How long a cancelled run may take to stop before its worker is
+/// terminated. A cancel waits for a compile in progress, so this must cover
+/// a slow one; terminating costs a boot and a cold compile.
+const CANCEL_GRACE_MS: u64 = 4_000;
+
+/// A run that has spent this long in the harness (after its compile) while
+/// the editors hold a newer state is cancelled. The harness runs the gallery
+/// grammars in 0.3 to 0.7 s, so 1.5 s means a slow or looping parser.
+const SUPERSEDE_AFTER_MS: f64 = 1_500.0;
+
+/// A first boot (fetching the 3 MB wasm, loading base and parsec) takes
+/// about this long. The boot progress is an estimate against it, because
+/// the worker reports nothing until it is ready.
+const BOOT_EXPECTED_MS: f64 = 2_500.0;
+
+/// The status bar's clock ticks this often while a run is in flight.
+const TICK_MS: u64 = 100;
+
 /// `path` resolved against the page's URL.
 fn url(path: &str) -> String {
     let base = web_sys::window().and_then(|w| w.location().href().ok()).unwrap_or_default();
     web_sys::Url::new_with_base(path, &base).map(|u| u.href()).unwrap_or_else(|_| path.to_owned())
 }
-
-/// How long a run, compile included, may take.
-const RUN_TIMEOUT_MS: u64 = 30_000;
 
 /// The engine the site serves: `build/` holds the MicroHs web build and the
 /// harness (as `.txt`, a type every static host serves).
@@ -43,84 +105,486 @@ fn run_options(o: &Options) -> RunOptions {
     RunOptions { limit: o.limit, cap: o.cap, tokens: o.tokens.then_some(true), ..RunOptions::default() }
 }
 
+/// `performance.now()`, in milliseconds (`Date.now()` if there is none).
+fn clock() -> f64 {
+    let global = js_sys::global();
+    let now = js_sys::Reflect::get(&global, &"performance".into()).ok().and_then(|perf| {
+        let f = js_sys::Reflect::get(&perf, &"now".into()).ok()?.dyn_into::<js_sys::Function>().ok()?;
+        f.call0(&perf).ok()?.as_f64()
+    });
+    now.unwrap_or_else(js_sys::Date::now)
+}
+
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a positive time in milliseconds, far below 2^53"
+)]
+fn millis(t: f64) -> Millis {
+    t.max(0.0) as Millis
+}
+
+/// The editors' state as the scheduler's keys. The options count as part of
+/// the test strings: changing one reruns without a compile.
+fn snapshot(state: AppState) -> Snapshot {
+    let source = state.source.with_untracked(|s| {
+        let mut h = DefaultHasher::new();
+        s.hash(&mut h);
+        h.finish()
+    });
+    let examples = state.examples.with_untracked(|ex| {
+        let mut h = DefaultHasher::new();
+        for e in ex {
+            e.text.hash(&mut h);
+        }
+        state.options.with_untracked(|o| (o.limit, o.cap, o.tokens)).hash(&mut h);
+        h.finish()
+    });
+    Snapshot { source, examples }
+}
+
+fn request(state: AppState) -> Request {
+    Request {
+        source: state.source.get_untracked(),
+        examples: state.examples.with_untracked(|ex| ex.iter().map(|e| e.text.clone()).collect()),
+        options: state.options.with_untracked(run_options),
+    }
+}
+
+/// The run in flight.
+struct Flight {
+    /// The scheduler's id.
+    sid: edit_timing::RunId,
+    /// The worker client's id.
+    cid: Option<worker_client::protocol::RunId>,
+    snapshot: Snapshot,
+    kind: RunKind,
+    /// When it was handed to the client.
+    requested: f64,
+    /// When the worker took it (the client had stopped booting).
+    sent: Option<f64>,
+    /// When the worker said the module compiled.
+    compiled: Option<f64>,
+    /// A cancel was sent for it.
+    cancelling: bool,
+}
+
+/// A run that ended, kept while the scheduler shows it.
+struct Finished {
+    sid: edit_timing::RunId,
+    cid: Option<worker_client::protocol::RunId>,
+    result: RunResult,
+    timings: serde_json::Map<String, serde_json::Value>,
+}
+
+/// What `state.run` shows, cheap to compare, so the signal is written only
+/// when it changes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    Idle,
+    Booting(Option<u8>),
+    Compiling(edit_timing::RunId),
+    Running(edit_timing::RunId),
+    Results(edit_timing::RunId),
+    Problem(edit_timing::RunId),
+}
+
+struct Runtime {
+    state: AppState,
+    raw: RawAnswer,
+    clock: RunClock,
+    client: Client,
+    sched: Scheduler,
+    flight: Option<Flight>,
+    /// The newest trace, and the newest error since it.
+    results: Option<Finished>,
+    problem: Option<Finished>,
+    timer: Option<TimeoutHandle>,
+    ticker: Option<IntervalHandle>,
+    /// When the client was first seen booting, for the progress estimate.
+    boot_seen: Option<f64>,
+    // What the signals hold, to write them only on a change.
+    shown: Option<Shown>,
+    trace_id: Option<edit_timing::RunId>,
+    problem_id: Option<edit_timing::RunId>,
+    stale: bool,
+}
+
+type Rt = Rc<RefCell<Runtime>>;
+
 /// Boots the worker and runs the parser whenever the source, the examples
-/// or the options change. Call once, inside `App`.
+/// or the options change, or `state.run_now` is notified. Call once,
+/// inside `App`.
 pub fn start(state: AppState) {
     let raw = RawAnswer(RwSignal::new(None));
     provide_context(raw);
-    // The default heap (32M cells, about 448 MiB of wasm memory). The run
-    // timeout counts the compile too, and the default 5 s is short for a
-    // first compile on a busy machine; the integrator should settle this.
+    let clock = RunClock { elapsed: RwSignal::new(None) };
+    provide_context(clock);
+    let control = RunControl { cancel: Trigger::new() };
+    provide_context(control);
+
+    // The default heap (32M cells, about 448 MiB of wasm memory).
     let mut config = Config::new(engine());
     config.run_timeout = RUN_TIMEOUT_MS;
+    config.cancel_grace = CANCEL_GRACE_MS;
     let client = Client::new(&url("worker/worker.js"), config);
-    let generation = Rc::new(Cell::new(0u64));
+    let sched = Scheduler::new(Timing::default(), snapshot(state), SyntaxHint::Unknown);
+    let rt: Rt = Rc::new(RefCell::new(Runtime {
+        state,
+        raw,
+        clock,
+        client,
+        sched,
+        flight: None,
+        results: None,
+        problem: None,
+        timer: None,
+        ticker: None,
+        boot_seen: None,
+        shown: None,
+        trace_id: None,
+        problem_id: None,
+        stale: false,
+    }));
+
+    // Edits. The effect only says that something changed; `sync` compares
+    // keys, so a signal set to the same text starts nothing.
+    let edits = rt.clone();
     Effect::new(move |_| {
-        let req = Request {
-            source: state.source.get(),
-            examples: state.examples.with(|ex| ex.iter().map(|e| e.text.clone()).collect()),
-            options: state.options.with(run_options),
-        };
-        let g = generation.get() + 1;
-        generation.set(g);
-        let generation = generation.clone();
-        let client = client.clone();
-        set_timeout(
-            move || {
-                if generation.get() == g {
-                    run(&client, state, raw, req);
-                }
-            },
-            Duration::from_millis(300),
-        );
+        state.source.track();
+        state.examples.track();
+        state.options.track();
+        step(&edits);
     });
+    let run_now = rt.clone();
+    Effect::new(move |first: Option<()>| {
+        state.run_now.track();
+        if first.is_some() {
+            sync(&run_now);
+            run_now.borrow_mut().sched.run_now();
+            step(&run_now);
+        }
+    });
+    let cancelling = rt.clone();
+    Effect::new(move |first: Option<()>| {
+        control.cancel.track();
+        if first.is_some() {
+            cancel(&cancelling);
+        }
+    });
+    step(&rt);
 }
 
-fn run(client: &Client, state: AppState, raw: RawAnswer, req: Request) {
-    let phase = if client.status() == Status::Booting {
-        RunPhase::Booting { progress: None }
-    } else {
-        RunPhase::Compiling
+/// Tells the scheduler about any editor that changed since it last heard.
+fn sync(rt: &Rt) {
+    let mut r = rt.borrow_mut();
+    let now = millis(clock());
+    let current = r.sched.current();
+    let next = snapshot(r.state);
+    if next.source != current.source {
+        r.sched.edit(now, Edit::Source { key: next.source, syntax: SyntaxHint::Unknown });
+    }
+    if next.examples != current.examples {
+        r.sched.edit(now, Edit::Examples { key: next.examples });
+    }
+}
+
+/// The Cancel button: stops the run in flight, or the one waiting for a boot.
+fn cancel(rt: &Rt) {
+    let (client, cid) = {
+        let mut r = rt.borrow_mut();
+        let Some(f) = r.flight.as_mut() else { return };
+        let Some(cid) = f.cid else { return };
+        f.cancelling = true;
+        (r.client.clone(), cid)
     };
-    state.run.set(RunState { phase, ..RunState::default() });
-    let id = client.run(
-        req,
-        Box::new(move |ok| {
-            if ok {
-                state.run.update(|r| r.phase = RunPhase::Running);
+    client.cancel(cid);
+}
+
+/// Does whatever is due: starts a run, cancels a superseded one, updates
+/// the signals and sets the timers. Called after every event.
+fn step(rt: &Rt) {
+    sync(rt);
+    let now = clock();
+    let start = {
+        let mut r = rt.borrow_mut();
+        if r.flight.is_none() { r.sched.poll(millis(now)) } else { None }
+    };
+    if let Some(start) = start {
+        launch(rt, start, now);
+    }
+    supersede(rt, now);
+    render(rt, now);
+    arm(rt, now);
+}
+
+fn launch(rt: &Rt, start: StartRun, now: f64) {
+    let (client, req) = {
+        let mut r = rt.borrow_mut();
+        r.flight = Some(Flight {
+            sid: start.id,
+            cid: None,
+            snapshot: start.snapshot,
+            kind: start.kind,
+            requested: now,
+            sent: None,
+            compiled: None,
+            cancelling: false,
+        });
+        (r.client.clone(), request(r.state))
+    };
+    let sid = start.id;
+    let weak = Rc::downgrade(rt);
+    let on_compiled = Box::new(move |ok: bool| {
+        let weak = weak.clone();
+        queue_microtask(move || {
+            if let Some(rt) = weak.upgrade() {
+                compiled(&rt, sid, ok);
             }
-        }),
-        Box::new(move |answer| {
-            raw.0.set(serde_json::to_string_pretty(&answer).ok());
-            let result = match answer {
-                Answer::Done { outcome: Outcome::Run { json } } => {
-                    match serde_json::from_str::<TraceDoc>(&json) {
-                        Ok(doc) => {
-                            state.last_trace.set(Some(doc.clone()));
-                            RunResult::Trace(doc)
-                        }
-                        Err(e) => RunResult::Runtime(format!("the trace didn't decode: {e}")),
+        });
+    });
+    let weak = Rc::downgrade(rt);
+    let on_done = Box::new(move |answer: Answer| {
+        queue_microtask(move || {
+            if let Some(rt) = weak.upgrade() {
+                done(&rt, sid, answer);
+            }
+        });
+    });
+    let cid = client.run(req, on_compiled, on_done);
+    if let Some(f) = rt.borrow_mut().flight.as_mut().filter(|f| f.sid == sid) {
+        f.cid = Some(cid);
+    }
+}
+
+fn compiled(rt: &Rt, sid: edit_timing::RunId, ok: bool) {
+    {
+        let mut r = rt.borrow_mut();
+        let now = clock();
+        if let Some(f) = r.flight.as_mut().filter(|f| f.sid == sid) {
+            f.sent.get_or_insert(now);
+            f.compiled = Some(now);
+        }
+        r.sched.compiled(sid, ok);
+    }
+    step(rt);
+}
+
+/// How an answer ends the run, for the scheduler and for the panels.
+fn classify(answer: Answer) -> (Ended, RunResult) {
+    match answer {
+        Answer::Done { outcome: Outcome::Run { json } } => match serde_json::from_str::<TraceDoc>(&json) {
+            Ok(doc) => (Ended::Ran, RunResult::Trace(doc)),
+            Err(e) => (Ended::RuntimeError, RunResult::Runtime(format!("the trace didn't decode: {e}"))),
+        },
+        Answer::Done { outcome: Outcome::Compile { diagnostics, .. } } => {
+            (Ended::CompileError, RunResult::Compile(diagnostics))
+        }
+        Answer::Done { outcome: Outcome::RuntimeError { message, .. } } => {
+            (Ended::RuntimeError, RunResult::Runtime(message))
+        }
+        Answer::Done { outcome: Outcome::Rejected { diagnostics } } => {
+            (Ended::CompileError, RunResult::Rejected(diagnostics))
+        }
+        // A cancel, the user's or ours for a newer state. After one the
+        // worker imports the module again, which is what `Timeout` tells the
+        // scheduler. A superseded run is for a state the user has left, so
+        // the scheduler never shows it.
+        Answer::Done { outcome: Outcome::Cancelled } | Answer::Cancelled | Answer::Superseded => {
+            (Ended::Timeout, RunResult::Cancelled)
+        }
+        Answer::TimedOut => (Ended::Timeout, RunResult::TimedOut),
+        Answer::Crashed { kind, reason } => (Ended::Crash, RunResult::Crashed(crash_message(kind, &reason))),
+        Answer::Broken { reason } => (Ended::Crash, RunResult::Broken(reason)),
+    }
+}
+
+fn crash_message(kind: CrashKind, reason: &str) -> String {
+    let why = match kind {
+        CrashKind::Oom => "it ran out of memory",
+        CrashKind::Stack => "its stack overflowed (deep recursion, such as foldr over a long input)",
+        CrashKind::Trap | CrashKind::Exit => "the runtime stopped",
+        CrashKind::Load => "the runtime failed to load",
+        CrashKind::Protocol | CrashKind::Internal => "the worker failed",
+    };
+    format!("{why} ({reason})")
+}
+
+#[allow(clippy::cast_possible_truncation, reason = "milliseconds, rounded")]
+fn ms(t: f64) -> serde_json::Value {
+    serde_json::Value::from(t.round() as i64)
+}
+
+fn done(rt: &Rt, sid: edit_timing::RunId, answer: Answer) {
+    let raw_json = serde_json::to_string_pretty(&answer).ok();
+    {
+        let mut r = rt.borrow_mut();
+        let Some(f) = r.flight.take_if(|f| f.sid == sid) else { return };
+        r.raw.0.set(raw_json);
+        let now = clock();
+        // Measured here: the worker client drops the worker's own timings.
+        let sent = f.sent.unwrap_or(f.requested);
+        let mut timings = serde_json::Map::new();
+        if sent - f.requested >= 1.0 {
+            timings.insert("boot".into(), ms(sent - f.requested));
+        }
+        if let Some(c) = f.compiled {
+            timings.insert("compile".into(), ms(c - sent));
+            timings.insert("run".into(), ms(now - c));
+        } else {
+            timings.insert("run".into(), ms(now - sent));
+        }
+        timings.insert("total".into(), ms(now - sent));
+        let (ended, result) = classify(answer);
+        r.sched.finished(sid, ended);
+        let fin = Finished { sid, cid: f.cid, result, timings };
+        if ended == Ended::Ran {
+            r.results = Some(fin);
+            r.problem = None;
+        } else {
+            r.problem = Some(fin);
+        }
+    }
+    step(rt);
+}
+
+/// Cancels the run in flight if it has spent [`SUPERSEDE_AFTER_MS`] in the
+/// harness while the editors hold a newer state that is due to run. A run
+/// still waiting for a boot is cancelled at once: that costs nothing.
+fn supersede(rt: &Rt, now: f64) {
+    let (client, cid) = {
+        let mut r = rt.borrow_mut();
+        let booting = r.client.status() == Status::Booting;
+        let current = r.sched.current();
+        let due = r.sched.due_at().is_some_and(|t| t <= millis(now));
+        let Some(f) = r.flight.as_mut() else { return };
+        let Some(cid) = f.cid else { return };
+        if f.cancelling || f.snapshot == current || !due {
+            return;
+        }
+        let harness_since = match f.kind {
+            RunKind::Compile => f.compiled,
+            RunKind::ExamplesOnly => f.sent,
+        };
+        let long = harness_since.is_some_and(|t| now - t > SUPERSEDE_AFTER_MS);
+        if !(booting || long) {
+            return;
+        }
+        f.cancelling = true;
+        (r.client.clone(), cid)
+    };
+    client.cancel(cid);
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0 to 95")]
+fn boot_progress(elapsed: f64) -> u8 {
+    (95.0 * (1.0 - (-elapsed / BOOT_EXPECTED_MS).exp())).round() as u8
+}
+
+/// Writes the signals from the scheduler's view, each only when it changes.
+fn render(rt: &Rt, now: f64) {
+    let mut r = rt.borrow_mut();
+    let status = r.client.status();
+    if status == Status::Booting {
+        r.boot_seen.get_or_insert(now);
+    } else {
+        r.boot_seen = None;
+        if let Some(f) = r.flight.as_mut() {
+            f.sent.get_or_insert(now);
+        }
+    }
+    let view = r.sched.view();
+    let problem_id = view.problem.map(|p| p.id).filter(|id| r.problem.as_ref().is_some_and(|f| f.sid == *id));
+    let trace_id = view.results.map(|s| s.id).filter(|id| r.results.as_ref().is_some_and(|f| f.sid == *id));
+    let shown = match (&r.flight, problem_id, trace_id) {
+        (Some(_), ..) if status == Status::Booting => {
+            Shown::Booting(Some(boot_progress(now - r.boot_seen.unwrap_or(now))))
+        }
+        (Some(f), ..) if f.kind == RunKind::Compile && f.compiled.is_none() => Shown::Compiling(f.sid),
+        (Some(f), ..) => Shown::Running(f.sid),
+        (None, Some(id), _) => Shown::Problem(id),
+        (None, None, Some(id)) => Shown::Results(id),
+        (None, None, None) => Shown::Idle,
+    };
+    let state = r.state;
+    let elapsed = r.flight.as_ref().and_then(|f| f.sent).map(|t| now - t);
+    if r.clock.elapsed.get_untracked() != elapsed {
+        r.clock.elapsed.set(elapsed);
+    }
+    if trace_id.is_some() && trace_id != r.trace_id {
+        r.trace_id = trace_id;
+        if let Some(Finished { result: RunResult::Trace(doc), .. }) = &r.results {
+            state.last_trace.set(Some(doc.clone()));
+        }
+    }
+    let stale = view.results.is_some_and(|s| s.stale);
+    if stale != r.stale {
+        r.stale = stale;
+        state.stale.set(stale);
+    }
+    if problem_id != r.problem_id {
+        r.problem_id = problem_id;
+        state.problem.set(problem_id.and_then(|_| r.problem.as_ref().map(|f| f.result.clone())));
+    }
+    if r.shown == Some(shown) {
+        return;
+    }
+    r.shown = Some(shown);
+    let cid = r.flight.as_ref().and_then(|f| f.cid);
+    let in_flight = |phase| RunState { phase, id: cid, ..RunState::default() };
+    let finished = |f: &Option<Finished>| {
+        f.as_ref().map(|f| RunState {
+            phase: RunPhase::Done(f.result.clone()),
+            id: f.cid,
+            timings: f.timings.clone(),
+        })
+    };
+    let run = match shown {
+        Shown::Idle => Some(RunState::default()),
+        Shown::Booting(progress) => Some(in_flight(RunPhase::Booting { progress })),
+        Shown::Compiling(_) => Some(in_flight(RunPhase::Compiling)),
+        Shown::Running(_) => Some(in_flight(RunPhase::Running)),
+        Shown::Results(_) => finished(&r.results),
+        Shown::Problem(_) => finished(&r.problem),
+    };
+    if let Some(run) = run {
+        state.run.set(run);
+    }
+}
+
+/// Sets the scheduler's timer, and the tick while a run is in flight.
+fn arm(rt: &Rt, now: f64) {
+    let mut r = rt.borrow_mut();
+    if let Some(t) = r.timer.take() {
+        t.clear();
+    }
+    if r.flight.is_some() {
+        if r.ticker.is_none() {
+            let weak = Rc::downgrade(rt);
+            r.ticker = set_interval_with_handle(
+                move || {
+                    if let Some(rt) = weak.upgrade() {
+                        step(&rt);
                     }
+                },
+                Duration::from_millis(TICK_MS),
+            )
+            .ok();
+        }
+    } else if let Some(t) = r.ticker.take() {
+        t.clear();
+    }
+    if let Some(at) = r.sched.next_wakeup() {
+        let delay = at.saturating_sub(millis(now)).max(1);
+        let weak = Rc::downgrade(rt);
+        r.timer = set_timeout_with_handle(
+            move || {
+                if let Some(rt) = weak.upgrade() {
+                    step(&rt);
                 }
-                Answer::Done { outcome: Outcome::Compile { diagnostics, .. } } => {
-                    RunResult::Compile(diagnostics)
-                }
-                Answer::Done { outcome: Outcome::RuntimeError { message, .. } } => {
-                    RunResult::Runtime(message)
-                }
-                Answer::Done { outcome: Outcome::Rejected { diagnostics } } => {
-                    RunResult::Rejected(diagnostics)
-                }
-                // A newer run replaced this one; its answer follows.
-                Answer::Done { outcome: Outcome::Cancelled } | Answer::Cancelled | Answer::Superseded => {
-                    return;
-                }
-                Answer::TimedOut => RunResult::TimedOut,
-                Answer::Crashed { kind, reason } => RunResult::Crashed(format!("{kind:?}: {reason}")),
-                Answer::Broken { reason } => RunResult::Broken(reason),
-            };
-            state.run.update(|r| r.phase = RunPhase::Done(result));
-        }),
-    );
-    state.run.update(|r| r.id = Some(id));
+            },
+            Duration::from_millis(delay),
+        )
+        .ok();
+    }
 }
