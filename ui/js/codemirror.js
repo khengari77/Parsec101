@@ -13,10 +13,11 @@
 // Data crosses the boundary as JSON strings, so the Rust side needs no
 // serde-wasm-bindgen.
 
-import { EditorState, Compartment, StateEffect, StateField, RangeSetBuilder } from '@codemirror/state';
+import { EditorState, Compartment, StateEffect, StateField, RangeSetBuilder, Prec } from '@codemirror/state';
 import {
   EditorView, Decoration, WidgetType, keymap, lineNumbers, highlightActiveLine,
   highlightActiveLineGutter, drawSelection, highlightSpecialChars, placeholder as placeholderExt,
+  hoverTooltip,
 } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import {
@@ -67,7 +68,68 @@ const p101Theme = EditorView.theme({
   '.cm-selectionMatch': { backgroundColor: 'color-mix(in srgb, var(--p101-accent-soft) 70%, transparent)' },
   '.cm-placeholder': { color: 'var(--p101-text-faint)' },
   '.cm-tooltip': { backgroundColor: 'var(--p101-surface)', color: 'var(--p101-text)', border: 'var(--p101-hairline)' },
+  '.cm-tooltip.cm-tooltip-hover, .cm-tooltip.cm-tooltip-lint': {
+    borderRadius: 'var(--p101-radius-md)', boxShadow: 'var(--p101-shadow-2)', fontSize: 'var(--p101-text-sm)',
+  },
+  '.cm-diagnostic': { fontFamily: 'var(--p101-font-ui)', whiteSpace: 'pre-wrap' },
+  '.cm-diagnostic-error': { borderLeftColor: 'var(--p101-fail-line)' },
+  '.cm-lintRange-error': { backgroundImage: 'none', textDecoration: 'underline wavy var(--p101-fail-line)', textDecorationSkipInk: 'none', textUnderlineOffset: '3px' },
+  '.cm-lint-marker': { width: '8px', height: '8px', margin: '0 auto' },
+  '.cm-lint-marker-error': { content: 'none', borderRadius: '50%', backgroundColor: 'var(--p101-fail-line)' },
+  '.cm-lint-marker-warning': { content: 'none', borderRadius: '50%', backgroundColor: 'var(--p101-warn-line)' },
+  '.cm-gutter-lint': { width: '14px' },
+  '.cm-gutter-lint .cm-gutterElement': { display: 'flex', alignItems: 'center', padding: '0 3px' },
+  '.p101-tooltip-card': { display: 'grid', gap: 'var(--p101-space-1)', padding: 'var(--p101-space-2) var(--p101-space-3)', maxWidth: '320px' },
 });
+
+// The test string editor: the larger type and padding of `.p101-teststring`
+// (DESIGN.md, "Test string").
+const p101TestStringTheme = EditorView.theme({
+  '&': { fontSize: 'var(--p101-text-lg)', height: '100%' },
+  '.cm-content': { padding: 'var(--p101-space-4) var(--p101-space-5)' },
+  '.cm-line': { padding: '0' },
+  '.cm-scroller': { lineHeight: 'var(--p101-leading-code)' },
+});
+
+/** A hover card for the span mark under the pointer: the innermost mark with a `data-label`. */
+const spanTooltip = (field) => hoverTooltip((view, pos, side) => {
+  let best = null;
+  view.state.field(field).between(Math.max(0, pos - 1), pos + 1, (from, to, deco) => {
+    const a = deco.spec.attributes;
+    if (!a || !a['data-label']) return;
+    if ((side < 0 && pos <= from) || (side > 0 && pos >= to) || pos < from || pos > to) return;
+    if (!best || to - from <= best.to - best.from) best = { from, to, a };
+  });
+  if (!best) return null;
+  return {
+    pos: best.from,
+    end: best.to,
+    above: false,
+    create() {
+      const dom = document.createElement('div');
+      dom.className = 'p101-tooltip-card';
+      const sig = dom.appendChild(document.createElement('span'));
+      sig.className = 'p101-sig';
+      const name = sig.appendChild(document.createElement('bdi'));
+      name.className = 'p101-sig-name';
+      name.textContent = best.a['data-label'];
+      sig.append(' ');
+      const op = sig.appendChild(document.createElement('span'));
+      op.className = 'p101-sig-op';
+      op.textContent = '::';
+      sig.append(' ');
+      const ty = sig.appendChild(document.createElement('span'));
+      ty.className = 'p101-sig-type';
+      ty.textContent = best.a['data-range'] || '';
+      if (best.a['data-meta']) {
+        const meta = dom.appendChild(document.createElement('div'));
+        meta.className = 'p101-tooltip-meta';
+        meta.textContent = best.a['data-meta'];
+      }
+      return { dom };
+    },
+  };
+}, { hoverTime: 120 });
 
 /** The UTF-16 offset of code point `cp` in `text` (clamped to its end). */
 export function cpToUtf16(text, cp) {
@@ -165,6 +227,8 @@ export class P101Editor {
     this.onChange = onChange;
     this.quiet = false;
     this.marks = [];
+    this.onMark = null;
+    this.hoveredSpan = null;
     this.readOnly = new Compartment();
     const exts = [
       highlightSpecialChars(),
@@ -182,6 +246,13 @@ export class P101Editor {
       EditorView.perLineTextDirection.of(true),
       marksField,
       caretField,
+      // Ctrl/Cmd+Enter is the page's "run now": don't insert a line for it.
+      Prec.highest(keymap.of([{ key: 'Mod-Enter', run: () => true }])),
+      EditorView.domEventHandlers({
+        mousemove: (ev) => this.markEvent('hover', ev),
+        mouseleave: () => this.markEvent('leave', null),
+        click: (ev) => this.markEvent('click', ev),
+      }),
       this.readOnly.of(readOnlyExts(!!o.readOnly)),
       EditorView.updateListener.of((u) => {
         if (u.docChanged && !this.quiet && this.onChange) this.onChange(u.state.doc.toString());
@@ -192,6 +263,7 @@ export class P101Editor {
     if (o.language === 'haskell') exts.push(StreamLanguage.define(haskell));
     if (o.placeholder) exts.push(placeholderExt(o.placeholder));
     if (o.label) exts.push(EditorView.contentAttributes.of({ 'aria-label': o.label }));
+    if (o.variant === 'teststring') exts.push(p101TestStringTheme, spanTooltip(marksField));
     this.view = new EditorView({ state: EditorState.create({ doc: o.doc || '', extensions: exts }), parent });
   }
 
@@ -263,8 +335,44 @@ export class P101Editor {
 
   focus() { this.view.focus(); }
 
+  /** Selects the 1-based line and column (in code points), puts the cursor there and focuses. */
+  selectLineColumn(line, column) {
+    const pos = posOfLineColumn(this.view.state.doc, line, column);
+    this.view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
+    this.view.focus();
+  }
+
+  /**
+   * `handler(kind, span)` hears about the marks with a `data-span`
+   * attribute under the pointer: kind "hover" (span is the innermost
+   * mark's `data-span`, or "" off every mark), "leave", or "click" (on a
+   * mark, or "" off them; not after a drag that selected text).
+   */
+  setMarkHandler(handler) { this.onMark = handler; }
+
+  markEvent(kind, ev) {
+    if (!this.onMark) return false;
+    let span = '';
+    if (ev) {
+      const el = ev.target instanceof Element ? ev.target.closest('[data-span]') : null;
+      if (el && this.view.contentDOM.contains(el)) span = el.getAttribute('data-span') || '';
+    }
+    if (kind === 'hover') {
+      if (span === this.hoveredSpan) return false;
+      this.hoveredSpan = span;
+    } else if (kind === 'leave') {
+      if (this.hoveredSpan === null) return false;
+      this.hoveredSpan = null;
+    } else if (kind === 'click' && !this.view.state.selection.main.empty) {
+      return false;
+    }
+    this.onMark(kind, span);
+    return false;
+  }
+
   destroy() {
     this.onChange = null;
+    this.onMark = null;
     this.view.destroy();
   }
 }

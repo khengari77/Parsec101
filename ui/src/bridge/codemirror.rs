@@ -42,8 +42,36 @@ extern "C" {
     fn select(this: &P101Editor, from: f64, to: f64);
     #[wasm_bindgen(method)]
     fn focus(this: &P101Editor);
+    #[wasm_bindgen(method, js_name = selectLineColumn)]
+    fn select_line_column(this: &P101Editor, line: u32, column: u32);
+    #[wasm_bindgen(method, js_name = setMarkHandler)]
+    fn set_mark_handler(this: &P101Editor, handler: &js_sys::Function);
     #[wasm_bindgen(method)]
     fn destroy(this: &P101Editor);
+}
+
+/// The editor's look.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Variant {
+    /// Code: `text-md`, no extra padding.
+    #[default]
+    Code,
+    /// The test string: `text-lg`, the test string's padding, and a hover
+    /// card for marks that carry `data-label` (and `data-range`,
+    /// `data-meta`).
+    TestString,
+}
+
+/// What the pointer did over the marks (see [`Editor::on_mark`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkEvent {
+    /// It moved onto another mark (or off every mark).
+    Hover,
+    /// It left the editor.
+    Leave,
+    /// It clicked (without selecting text).
+    Click,
 }
 
 /// The editor's language.
@@ -75,6 +103,8 @@ pub struct EditorOptions {
     /// The editable area's `aria-label`.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub label: String,
+    /// The look.
+    pub variant: Variant,
 }
 
 #[allow(clippy::cast_precision_loss, reason = "editor offsets stay far below 2^53")]
@@ -86,6 +116,7 @@ fn num(n: usize) -> f64 {
 pub struct Editor {
     js: P101Editor,
     _on_change: Closure<dyn FnMut(String)>,
+    on_mark: Option<Closure<dyn FnMut(String, String)>>,
 }
 
 impl Editor {
@@ -99,7 +130,29 @@ impl Editor {
         let on_change = Closure::<dyn FnMut(String)>::new(on_change);
         let json = serde_json::to_string(options).unwrap_or_default();
         let js = P101Editor::new(parent, &json, on_change.as_ref().unchecked_ref());
-        Self { js, _on_change: on_change }
+        Self { js, _on_change: on_change, on_mark: None }
+    }
+
+    /// Calls `handler(event, span)` as the pointer moves over, leaves or
+    /// clicks the marks that carry a `data-span` attribute. `span` is the
+    /// innermost such mark's `data-span`, or empty off every mark.
+    pub fn on_mark(&mut self, mut handler: impl FnMut(MarkEvent, String) + 'static) {
+        let closure = Closure::<dyn FnMut(String, String)>::new(move |kind: String, span: String| {
+            let event = match kind.as_str() {
+                "hover" => MarkEvent::Hover,
+                "leave" => MarkEvent::Leave,
+                _ => MarkEvent::Click,
+            };
+            handler(event, span);
+        });
+        self.js.set_mark_handler(closure.as_ref().unchecked_ref());
+        self.on_mark = Some(closure);
+    }
+
+    /// Puts the cursor at a 1-based line and column (in code points), scrolls
+    /// to it and focuses the editor.
+    pub fn select_line_column(&self, line: u32, column: u32) {
+        self.js.select_line_column(line, column);
     }
 
     /// The whole text.
@@ -195,6 +248,19 @@ pub fn CodeEditor(
     /// Classes for the wrapper `<div>`.
     #[prop(into, optional)]
     class: String,
+    /// The look.
+    #[prop(optional)]
+    variant: Variant,
+    /// Hears about the pointer over marks with a `data-span` attribute.
+    #[prop(into, optional)]
+    on_mark: Option<Callback<(MarkEvent, String)>>,
+    /// Jump to `(line, column, n)`: line and column from 1, column in code
+    /// points. Change `n` to jump to the same place again.
+    #[prop(into, optional)]
+    goto: MaybeProp<(u32, u32, u32)>,
+    /// Focus the editor whenever this changes (after the first value).
+    #[prop(into, optional)]
+    focus: MaybeProp<u32>,
 ) -> impl IntoView {
     let node = NodeRef::<Div>::new();
     let editor: Rc<RefCell<Option<Editor>>> = Rc::default();
@@ -215,8 +281,13 @@ pub fn CodeEditor(
                 line_numbers: !no_gutter,
                 placeholder: placeholder.clone(),
                 label: label.clone(),
+                variant,
             };
-            *editor.borrow_mut() = Some(Editor::new(&el, &options, move |t| text.set(t)));
+            let mut ed = Editor::new(&el, &options, move |t| text.set(t));
+            if let Some(cb) = on_mark {
+                ed.on_mark(move |event, span| cb.run((event, span)));
+            }
+            *editor.borrow_mut() = Some(ed);
             ready.set(true);
         });
     }
@@ -261,12 +332,27 @@ pub fn CodeEditor(
             w(&|ed| ed.set_caret(c));
         }
     });
-    let w = with_editor;
+    let w = with_editor.clone();
     Effect::new(move |_| {
         let s = selection.get();
         if let (true, Some((from, to))) = (ready.get(), s) {
             w(&|ed| ed.select(from, to));
         }
+    });
+    let w = with_editor.clone();
+    Effect::new(move |_| {
+        let g = goto.get();
+        if let (true, Some((line, column, _))) = (ready.get(), g) {
+            w(&|ed| ed.select_line_column(line, column));
+        }
+    });
+    let w = with_editor;
+    Effect::new(move |prev: Option<Option<u32>>| {
+        let f = focus.get();
+        if ready.get() && prev.is_some_and(|p| p != f) {
+            w(&|ed| ed.focus());
+        }
+        f
     });
 
     view! { <div class=format!("p101-editor {class}") node_ref=node></div> }

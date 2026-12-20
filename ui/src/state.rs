@@ -105,6 +105,8 @@ pub enum Mode {
     Match,
     /// Step through the attempts.
     Debugger,
+    /// Each test string's expectation and verdict, as a table.
+    UnitTests,
 }
 
 /// The colour theme.

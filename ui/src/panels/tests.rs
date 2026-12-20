@@ -10,7 +10,11 @@ use leptos::prelude::*;
 
 /// The examples and the selected one's editor.
 #[component]
-pub fn TestsPanel() -> impl IntoView {
+pub fn TestsPanel(
+    /// Take the space the grammar leaves (the splitter fixed its height).
+    #[prop(into, optional)]
+    grow: Signal<bool>,
+) -> impl IntoView {
     let state = use_app_state();
     let selected_index = Memo::new(move |_| {
         let id = state.selected_example.get();
@@ -60,7 +64,12 @@ pub fn TestsPanel() -> impl IntoView {
     };
     let tabs = move || state.examples.get().into_iter().enumerate().collect::<Vec<_>>();
     view! {
-        <section class="p101-panel" data-panel="tests" aria-label="Test strings" style="flex: 0 0 auto">
+        <section
+            class="p101-panel"
+            data-panel="tests"
+            aria-label="Test strings"
+            style=move || if grow.get() { "flex: 1 1 0" } else { "flex: 0 0 auto" }
+        >
             <header class="p101-panel-header">
                 <h2 class="p101-panel-title">"Test string"</h2>
                 <div class="p101-panel-meta">
@@ -90,6 +99,18 @@ pub fn TestsPanel() -> impl IntoView {
             <div class="p101-teststring p101-teststring--editor">
                 <CodeEditor text=text marks=marks no_gutter=true label="Test string" />
             </div>
+        </section>
+    }
+}
+
+/// Every test string's expectation and verdict.
+#[component]
+pub fn UnitTestsPanel() -> impl IntoView {
+    view! {
+        <section class="p101-panel" data-panel="unit-tests" aria-label="Unit tests">
+            <header class="p101-panel-header">
+                <h2 class="p101-panel-title">"Unit tests"</h2>
+            </header>
         </section>
     }
 }

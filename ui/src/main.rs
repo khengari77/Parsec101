@@ -12,7 +12,7 @@ mod app;
 mod bridge;
 #[cfg(target_arch = "wasm32")]
 mod content;
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#[allow(dead_code)] // TODO(B): narrow once the tests panel uses it all
 mod derive;
 #[cfg(target_arch = "wasm32")]
 mod fixture;
@@ -27,6 +27,8 @@ mod runtime;
 #[cfg(target_arch = "wasm32")]
 #[allow(dead_code, reason = "the contract's whole state; panels use it as they land")]
 mod state;
+#[allow(dead_code)] // TODO(B): narrow once the tests panel uses it all
+mod verdict;
 
 #[cfg(target_arch = "wasm32")]
 fn main() {

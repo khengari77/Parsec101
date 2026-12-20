@@ -1306,3 +1306,134 @@ textarea {
   color: var(--p101-text-muted);
   font-size: var(--p101-text-lg);
 }
+
+/* ======================================================= agent B shell additions */
+/* Folded left rail, splitters, the rail foot, the test-string bar, diagnostics list, table. */
+
+.p101-left-rail {
+  display: flex;
+  flex-direction: column;
+}
+
+.p101-rail-foot {
+  margin-top: auto;
+  padding: var(--p101-space-2) var(--p101-space-3) 0;
+}
+
+.p101-rail-foot .p101-btn {
+  color: var(--p101-text-muted);
+}
+
+/* The folded left rail (and the narrow screen): icons only. */
+.p101-app.is-left-collapsed .p101-left-rail .p101-rail-label {
+  display: none;
+}
+
+.p101-app.is-left-collapsed .p101-left-rail .p101-rail-header,
+.p101-app.is-left-collapsed .p101-left-rail .p101-rail-section:not([data-panel="mode"]) {
+  display: none;
+}
+
+.p101-app.is-left-collapsed .p101-left-rail .p101-segment,
+.p101-app.is-left-collapsed .p101-rail-foot .p101-btn {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+.p101-app.is-left-collapsed .p101-rail-foot {
+  padding-inline: var(--p101-space-2);
+  text-align: center;
+}
+
+@media (max-width: 959px) {
+  .p101-left-rail .p101-rail-header,
+  .p101-left-rail .p101-rail-section:not([data-panel="mode"]),
+  .p101-rail-foot {
+    display: none;
+  }
+
+  .p101-left-rail .p101-segment {
+    justify-content: center;
+    padding-inline: 0;
+  }
+}
+
+/* Splitters: a thin handle that shows the accent on hover, focus and drag. */
+.p101-splitter {
+  position: relative;
+  z-index: 2;
+  background: transparent;
+  touch-action: none;
+  outline: none;
+}
+
+.p101-splitter[hidden] {
+  display: none;
+}
+
+.p101-splitter::after {
+  content: "";
+  position: absolute;
+  border-radius: var(--p101-radius-pill, 999px);
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+
+.p101-splitter:hover::after,
+.p101-splitter:focus-visible::after,
+.p101-splitter.is-dragging::after {
+  background: var(--p101-accent);
+}
+
+.p101-splitter--left,
+.p101-splitter--right {
+  width: 7px;
+  cursor: col-resize;
+}
+
+.p101-splitter--left::after,
+.p101-splitter--right::after {
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 3px;
+}
+
+.p101-splitter--left {
+  grid-area: left;
+  justify-self: end;
+  margin-right: -4px;
+}
+
+.p101-splitter--right {
+  grid-area: right;
+  justify-self: start;
+  margin-left: -4px;
+}
+
+/* The grammar / test string split sits in the main column's gap. */
+.p101-splitter--split {
+  flex: none;
+  height: var(--p101-space-4);
+  margin: calc(-1 * var(--p101-space-4)) 0;
+  cursor: row-resize;
+}
+
+.p101-splitter--split::after {
+  left: 40%;
+  right: 40%;
+  top: calc(50% - 1.5px);
+  height: 3px;
+}
+
+@media (max-width: 1279px) {
+  .p101-splitter--right {
+    display: none;
+  }
+}
+
+@media (max-width: 959px) {
+  .p101-splitter--left {
+    display: none;
+  }
+}
