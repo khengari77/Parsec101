@@ -11,9 +11,12 @@ emoji = oneOf "😀😁🎉" <?> "وجه 😀"
 arabic :: Parsec String () String
 arabic = many1 (oneOf "ابتثجحخدذرزسشصضطظعغفقكلمنهوي") <?> "كلمة"
 
--- A label with a lone surrogate, which the JSON writes as U+FFFD.
+-- A label with a lone surrogate, which the JSON writes as U+FFFD. The
+-- surrogate is made at run time: MicroHs turns "\xD800" in a string
+-- literal into three characters (U+DCED U+DCA0 U+DC80), where GHC keeps
+-- one.
 bang :: Parsec String () Char
-bang = char '!' <?> "bang \xD800"
+bang = char '!' <?> ("bang " ++ [toEnum 0xD800])
 
 parser :: Parsec String () [Either Char String]
 parser = many ((Left <$> (emoji <|> bang) <|> Right <$> arabic) <* spaces) <* (eof <?> "النهاية")
