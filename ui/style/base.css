@@ -1306,3 +1306,358 @@ textarea {
   color: var(--p101-text-muted);
   font-size: var(--p101-text-lg);
 }
+
+/* ======================================================= agent B shell additions */
+/* Folded left rail, splitters, the rail foot, the test-string bar, diagnostics list, table. */
+
+.p101-left-rail {
+  display: flex;
+  flex-direction: column;
+}
+
+.p101-rail-foot {
+  margin-top: auto;
+  padding: var(--p101-space-2) var(--p101-space-3) 0;
+}
+
+.p101-rail-foot .p101-btn {
+  color: var(--p101-text-muted);
+}
+
+/* The folded left rail (and the narrow screen): icons only. */
+.p101-app.is-left-collapsed .p101-left-rail .p101-rail-label {
+  display: none;
+}
+
+.p101-app.is-left-collapsed .p101-left-rail .p101-rail-header,
+.p101-app.is-left-collapsed .p101-left-rail .p101-rail-section:not([data-panel="mode"]) {
+  display: none;
+}
+
+.p101-app.is-left-collapsed .p101-left-rail .p101-segment,
+.p101-app.is-left-collapsed .p101-rail-foot .p101-btn {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+.p101-app.is-left-collapsed .p101-rail-foot {
+  padding-inline: var(--p101-space-2);
+  text-align: center;
+}
+
+@media (max-width: 959px) {
+  .p101-left-rail .p101-rail-header,
+  .p101-left-rail .p101-rail-section:not([data-panel="mode"]),
+  .p101-rail-foot {
+    display: none;
+  }
+
+  .p101-left-rail .p101-segment {
+    justify-content: center;
+    padding-inline: 0;
+  }
+}
+
+/* Splitters: a thin handle that shows the accent on hover, focus and drag. */
+.p101-splitter {
+  position: relative;
+  z-index: 2;
+  background: transparent;
+  touch-action: none;
+  outline: none;
+}
+
+.p101-splitter[hidden] {
+  display: none;
+}
+
+.p101-splitter::after {
+  content: "";
+  position: absolute;
+  border-radius: var(--p101-radius-pill, 999px);
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+
+.p101-splitter:hover::after,
+.p101-splitter:focus-visible::after,
+.p101-splitter.is-dragging::after {
+  background: var(--p101-accent);
+}
+
+.p101-splitter--left,
+.p101-splitter--right {
+  width: 7px;
+  cursor: col-resize;
+}
+
+.p101-splitter--left::after,
+.p101-splitter--right::after {
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 3px;
+}
+
+.p101-splitter--left {
+  grid-area: left;
+  justify-self: end;
+  margin-right: -4px;
+}
+
+.p101-splitter--right {
+  grid-area: right;
+  justify-self: start;
+  margin-left: -4px;
+}
+
+/* The grammar / test string split sits in the main column's gap. */
+.p101-splitter--split {
+  flex: none;
+  height: var(--p101-space-4);
+  margin: calc(-1 * var(--p101-space-4)) 0;
+  cursor: row-resize;
+}
+
+.p101-splitter--split::after {
+  left: 40%;
+  right: 40%;
+  top: calc(50% - 1.5px);
+  height: 3px;
+}
+
+@media (max-width: 1279px) {
+  .p101-splitter--right {
+    display: none;
+  }
+}
+
+@media (max-width: 959px) {
+  .p101-splitter--left {
+    display: none;
+  }
+}
+
+/* The grammar's problems, under its editor. */
+.p101-source-body {
+  flex: 1 1 auto;
+}
+
+.p101-diag-list {
+  flex: none;
+  max-height: 40%;
+  overflow: auto;
+  padding: var(--p101-space-2) var(--p101-space-3);
+  border-top: var(--p101-hairline);
+  background: var(--p101-surface);
+}
+
+.p101-diag-list .p101-diag-message {
+  font-family: var(--p101-font-mono);
+}
+
+.p101-diag-place {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-family: var(--p101-font-ui);
+  font-weight: var(--p101-weight-bold);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+/* Results for an older state of the editors (state.stale): dimmed until the next trace. */
+.p101-right-rail[data-stale] .p101-rail-body,
+.p101-teststring[data-stale] .p101-span,
+[data-stale] .p101-tab .p101-dot,
+[data-stale] .p101-verdict {
+  opacity: 0.55;
+  transition: opacity 120ms ease;
+}
+
+/* Test-string tabs: a snippet, a verdict mark and a remove button. */
+.p101-tab-snippet {
+  max-width: 12ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--p101-text-faint);
+  font-family: var(--p101-font-mono);
+  font-size: var(--p101-text-sm);
+}
+
+.p101-tab-snippet:empty {
+  display: none;
+}
+
+.p101-tab-close {
+  display: inline-flex;
+  margin-inline-end: calc(-1 * var(--p101-space-2));
+  padding: 1px;
+  border-radius: var(--p101-radius-sm);
+  color: var(--p101-text-faint);
+  opacity: 0;
+}
+
+.p101-tab:hover .p101-tab-close,
+.p101-tab[aria-selected="true"] .p101-tab-close {
+  opacity: 1;
+}
+
+.p101-tab-close:hover {
+  background: var(--p101-surface-3);
+  color: var(--p101-text);
+}
+
+.p101-tab-close .p101-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.p101-tests-count[data-status] {
+  align-self: center;
+  margin-inline-end: var(--p101-space-1);
+  background: var(--p101-status-bg);
+  color: var(--p101-status-fg);
+  font-weight: var(--p101-weight-bold);
+}
+
+.p101-tabs .p101-header-spacer {
+  flex: 1;
+}
+
+/* A verdict: ✓ ✗ ? in its status colour; with words in the bar and the table. */
+.p101-verdict[data-status] {
+  color: var(--p101-status-fg);
+  font-weight: var(--p101-weight-bold);
+}
+
+.p101-verdict--words {
+  font-size: var(--p101-text-sm);
+}
+
+/* The bar above the test string: the result chip, the expectation, the verdict. */
+.p101-testbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--p101-space-3);
+  padding: var(--p101-space-2) var(--p101-space-4);
+  border-bottom: var(--p101-hairline);
+  background: var(--p101-surface);
+}
+
+.p101-expect {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--p101-space-2);
+  min-width: 0;
+}
+
+.p101-select--auto {
+  width: auto;
+}
+
+.p101-expect-value {
+  width: min(28ch, 40vw);
+}
+
+/* Inside the test string editor the CodeMirror view fills the box. */
+.p101-teststring--editor > * {
+  min-height: inherit;
+}
+
+/* The unit tests table. */
+.p101-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--p101-text-sm);
+}
+
+.p101-table th {
+  padding: var(--p101-space-2) var(--p101-space-3);
+  border-bottom: var(--p101-hairline);
+  color: var(--p101-text-muted);
+  font-weight: var(--p101-weight-bold);
+  text-align: start;
+}
+
+.p101-table td {
+  padding: var(--p101-space-1) var(--p101-space-3);
+  border-bottom: var(--p101-hairline);
+  vertical-align: middle;
+}
+
+.p101-table tr[aria-selected="true"] td {
+  background: var(--p101-surface-2);
+}
+
+.p101-table-text {
+  max-width: 30ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--p101-font-mono);
+}
+
+.p101-diff {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0 var(--p101-space-2);
+  margin: var(--p101-space-1) 0 0;
+  font-family: var(--p101-font-mono);
+  font-size: var(--p101-text-xs);
+}
+
+.p101-diff dt {
+  color: var(--p101-text-faint);
+}
+
+.p101-diff dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.p101-diff mark {
+  background: var(--p101-fail-soft);
+  color: var(--p101-fail);
+}
+
+/* The tab strip scrolls; the add button and the pass count stay in view. */
+.p101-tabs-bar {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.p101-tabs-bar > .p101-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  scrollbar-width: thin;
+}
+
+.p101-tabs-end {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--p101-space-2);
+  padding: 0 var(--p101-space-3) 0 var(--p101-space-1);
+  background: var(--p101-surface-2);
+  border-bottom: var(--p101-hairline);
+}
+
+.p101-tabs-end .p101-tab-add {
+  margin: 0;
+}
+
+.p101-tabs .p101-tab {
+  flex: 0 0 auto;
+}
+
+.p101-table .p101-verdict--words {
+  white-space: nowrap;
+}
