@@ -55,6 +55,23 @@ fn summary(message: &str) -> String {
     }
 }
 
+/// An exception's first line, without MicroHs's `error: "file",line:col: `
+/// prefix (a place in a library, not in the user's module).
+fn exception_summary(message: &str) -> &str {
+    let line = first_line(message);
+    let rest = line.strip_prefix("error: ").unwrap_or(line);
+    if rest.starts_with('"')
+        && let Some(end) = rest[1..].find('"')
+        && let Some(colon) = rest[end + 2..].find(": ")
+    {
+        let place = &rest[end + 2..end + 2 + colon];
+        if place.starts_with(',') && place[1..].chars().all(|c| c.is_ascii_digit() || c == ':') {
+            return &rest[end + 2 + colon + 2..];
+        }
+    }
+    rest
+}
+
 fn at(d: &Diagnostic) -> String {
     match (d.line, d.column) {
         (Some(l), Some(c)) => format!("line {l}, column {c}"),
@@ -142,12 +159,12 @@ fn line(state: AppState, run: &RunState) -> Line {
             l("fail", "not allowed", format!("the playground refused the module: {}", diagnostics_text(ds, "problem")))
         }
         RunPhase::Done(RunResult::Runtime(m)) => {
-            l("fail", "runtime error", format!("the parser threw an exception: {}", first_line(m)))
+            l("fail", "runtime error", format!("the parser threw an exception: {}", exception_summary(m)))
         }
         RunPhase::Done(RunResult::TimedOut) => l(
             "warn",
             "timed out",
-            "the run took too long and was stopped; the parser may loop (many over a parser that can match nothing?)"
+            "the run took too long and was stopped; the parser may loop forever (left recursion, or a definition that only refers to itself)"
                 .into(),
         ),
         RunPhase::Done(RunResult::Crashed(m)) => {
