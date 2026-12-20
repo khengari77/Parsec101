@@ -4,10 +4,15 @@
 #   worker/     runtime/worker/*.js, the Web Worker
 #   build/      mhs-embed.js and mhs-embed.wasm from $P101_BUILD_DIR (the
 #               MicroHs web build, made by spike/scripts/build-web.sh), and
-#               spike/hs/Harness.hs
-#   fixtures/   parsec-traced/golden (traces, golden-only grammars) and
-#               spike/grammars, for ?fixture=<name>
-#   style/      ui/style/*.css, when it exists
+#               spike/hs/Harness.hs as Harness.hs.txt
+#   fixtures/   for ?fixture=<name>: golden/<name>.json from parsec-traced/golden,
+#               and grammars/<name>/ from spike/grammars and
+#               parsec-traced/golden/grammars, with UserParser.hs, cap and
+#               tokens renamed to *.txt
+#   style/      ui/style/, when it exists
+# Files are copied, never linked, and every name ends in an extension a
+# static host serves: ci/check-static-bundle.sh refuses symlinks and other
+# file types (.hs, no extension).
 # Without $P101_BUILD_DIR the site still builds and ?fixture= works; only
 # real runs fail (the worker can't load the build).
 set -euo pipefail
@@ -19,14 +24,24 @@ build="${P101_BUILD_DIR:-$HOME/p101-throwaway/build/parsec}"
 
 mkdir -p "$site/worker" "$site/build" "$site/fixtures"
 cp "$root"/runtime/worker/*.js "$site/worker/"
-cp "$root/spike/hs/Harness.hs" "$site/build/Harness.hs"
+cp "$root/spike/hs/Harness.hs" "$site/build/Harness.hs.txt"
 if [ -f "$build/mhs-embed.js" ] && [ -f "$build/mhs-embed.wasm" ]; then
   cp "$build/mhs-embed.js" "$build/mhs-embed.wasm" "$site/build/"
 else
   echo "stage-build: no MicroHs build in ${build} (set P101_BUILD_DIR); real runs will fail, ?fixture= works" >&2
 fi
-cp -r "$root/parsec-traced/golden" "$site/fixtures/golden"
-cp -r "$root/spike/grammars" "$site/fixtures/grammars"
+mkdir -p "$site/fixtures/golden"
+cp "$root"/parsec-traced/golden/*.json "$site/fixtures/golden/"
+for g in "$root"/spike/grammars/*/ "$root"/parsec-traced/golden/grammars/*/; do
+  out="$site/fixtures/grammars/$(basename "$g")"
+  mkdir -p "$out"
+  for f in "$g"*; do
+    case "$(basename "$f")" in
+      *.json) cp "$f" "$out/" ;;
+      *) cp "$f" "$out/$(basename "$f").txt" ;;
+    esac
+  done
+done
 if [ -d "$ui/style" ]; then
   mkdir -p "$site/style"
   cp -r "$ui/style/." "$site/style/"

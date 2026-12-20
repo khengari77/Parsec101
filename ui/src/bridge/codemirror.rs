@@ -91,7 +91,11 @@ pub struct Editor {
 impl Editor {
     /// Makes an editor inside `parent`. `on_change` gets the whole text after
     /// every change the user makes, not after [`Editor::set_text`].
-    pub fn new(parent: &web_sys::Element, options: &EditorOptions, on_change: impl FnMut(String) + 'static) -> Self {
+    pub fn new(
+        parent: &web_sys::Element,
+        options: &EditorOptions,
+        on_change: impl FnMut(String) + 'static,
+    ) -> Self {
         let on_change = Closure::<dyn FnMut(String)>::new(on_change);
         let json = serde_json::to_string(options).unwrap_or_default();
         let js = P101Editor::new(parent, &json, on_change.as_ref().unchecked_ref());

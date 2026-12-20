@@ -26,10 +26,10 @@ pub fn TestsPanel() -> impl IntoView {
     });
     Effect::new(move |_| {
         let t = text.get();
-        if let Some(i) = selected_index.get_untracked() {
-            if state.examples.with_untracked(|ex| ex[i].text != t) {
-                state.examples.update(|ex| ex[i].text = t);
-            }
+        if let Some(i) = selected_index.get_untracked()
+            && state.examples.with_untracked(|ex| ex[i].text != t)
+        {
+            state.examples.update(|ex| ex[i].text = t);
         }
     });
     let marks = Signal::derive(move || {

@@ -25,12 +25,13 @@ fn url(path: &str) -> String {
     web_sys::Url::new_with_base(path, &base).map(|u| u.href()).unwrap_or_else(|_| path.to_owned())
 }
 
-/// The engine the site serves: `build/` holds the MicroHs web build and the harness.
+/// The engine the site serves: `build/` holds the MicroHs web build and the
+/// harness (as `.txt`, a type every static host serves).
 fn engine() -> Engine {
     Engine {
         id: "parsec-traced".into(),
         build_url: url("build/"),
-        harness_url: url("build/Harness.hs"),
+        harness_url: url("build/Harness.hs.txt"),
         harness_version: 1,
     }
 }
@@ -69,8 +70,11 @@ pub fn start(state: AppState) {
 }
 
 fn run(client: &Client, state: AppState, raw: RawAnswer, req: Request) {
-    let phase =
-        if client.status() == Status::Booting { RunPhase::Booting { progress: None } } else { RunPhase::Compiling };
+    let phase = if client.status() == Status::Booting {
+        RunPhase::Booting { progress: None }
+    } else {
+        RunPhase::Compiling
+    };
     state.run.set(RunState { phase, ..RunState::default() });
     let id = client.run(
         req,
@@ -82,18 +86,28 @@ fn run(client: &Client, state: AppState, raw: RawAnswer, req: Request) {
         Box::new(move |answer| {
             raw.0.set(serde_json::to_string_pretty(&answer).ok());
             let result = match answer {
-                Answer::Done { outcome: Outcome::Run { json } } => match serde_json::from_str::<TraceDoc>(&json) {
-                    Ok(doc) => {
-                        state.last_trace.set(Some(doc.clone()));
-                        RunResult::Trace(doc)
+                Answer::Done { outcome: Outcome::Run { json } } => {
+                    match serde_json::from_str::<TraceDoc>(&json) {
+                        Ok(doc) => {
+                            state.last_trace.set(Some(doc.clone()));
+                            RunResult::Trace(doc)
+                        }
+                        Err(e) => RunResult::Runtime(format!("the trace didn't decode: {e}")),
                     }
-                    Err(e) => RunResult::Runtime(format!("the trace didn't decode: {e}")),
-                },
-                Answer::Done { outcome: Outcome::Compile { diagnostics, .. } } => RunResult::Compile(diagnostics),
-                Answer::Done { outcome: Outcome::RuntimeError { message, .. } } => RunResult::Runtime(message),
-                Answer::Done { outcome: Outcome::Rejected { diagnostics } } => RunResult::Rejected(diagnostics),
+                }
+                Answer::Done { outcome: Outcome::Compile { diagnostics, .. } } => {
+                    RunResult::Compile(diagnostics)
+                }
+                Answer::Done { outcome: Outcome::RuntimeError { message, .. } } => {
+                    RunResult::Runtime(message)
+                }
+                Answer::Done { outcome: Outcome::Rejected { diagnostics } } => {
+                    RunResult::Rejected(diagnostics)
+                }
                 // A newer run replaced this one; its answer follows.
-                Answer::Done { outcome: Outcome::Cancelled } | Answer::Cancelled | Answer::Superseded => return,
+                Answer::Done { outcome: Outcome::Cancelled } | Answer::Cancelled | Answer::Superseded => {
+                    return;
+                }
                 Answer::TimedOut => RunResult::TimedOut,
                 Answer::Crashed { kind, reason } => RunResult::Crashed(format!("{kind:?}: {reason}")),
                 Answer::Broken { reason } => RunResult::Broken(reason),

@@ -5,7 +5,6 @@
 //! - `codemirror` (wasm32 only): CodeMirror 6 through `ui/js/codemirror.js`,
 //!   as an [`codemirror::Editor`] and a Leptos `<CodeEditor>` component.
 
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub mod marks;
 
 #[cfg(target_arch = "wasm32")]

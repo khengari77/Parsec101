@@ -8,7 +8,8 @@
 
 #[cfg(target_arch = "wasm32")]
 mod app;
-pub mod bridge;
+#[allow(dead_code, reason = "the bridge's whole API; panels use it as they land")]
+mod bridge;
 #[cfg(target_arch = "wasm32")]
 mod content;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -24,6 +25,7 @@ mod permalink;
 #[cfg(target_arch = "wasm32")]
 mod runtime;
 #[cfg(target_arch = "wasm32")]
+#[allow(dead_code, reason = "the contract's whole state; panels use it as they land")]
 mod state;
 
 #[cfg(target_arch = "wasm32")]

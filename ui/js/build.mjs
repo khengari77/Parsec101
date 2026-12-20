@@ -3,14 +3,28 @@
 // file only when its content changes, so cargo and trunk's watcher don't
 // rebuild for nothing. Trunk runs this before every build (Trunk.toml).
 // Usage: node ui/js/build.mjs [--dev]   (--dev: not minified)
-import { build } from 'esbuild';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, access } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const out = join(here, 'dist', 'p101-codemirror.js');
 const dev = process.argv.includes('--dev');
+
+// Without node_modules (CI's app job, a fresh clone) keep the committed bundle.
+let build;
+try {
+  ({ build } = await import('esbuild'));
+} catch {
+  try {
+    await access(out);
+    console.log('build.mjs: esbuild is not installed (npm ci --prefix ui/js); using the committed bundle');
+    process.exit(0);
+  } catch {
+    console.error('build.mjs: esbuild is not installed and there is no bundle: run npm ci --prefix ui/js');
+    process.exit(1);
+  }
+}
 
 const result = await build({
   entryPoints: [join(here, 'codemirror.js')],
