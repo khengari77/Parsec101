@@ -24,6 +24,8 @@ mod panels;
 mod permalink;
 #[cfg(target_arch = "wasm32")]
 mod runtime;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod shell;
 #[cfg(target_arch = "wasm32")]
 #[allow(dead_code, reason = "the contract's whole state; panels use it as they land")]
 mod state;

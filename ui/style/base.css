@@ -1437,3 +1437,35 @@ textarea {
     display: none;
   }
 }
+
+/* The grammar's problems, under its editor. */
+.p101-source-body {
+  flex: 1 1 auto;
+}
+
+.p101-diag-list {
+  flex: none;
+  max-height: 40%;
+  overflow: auto;
+  padding: var(--p101-space-2) var(--p101-space-3);
+  border-top: var(--p101-hairline);
+  background: var(--p101-surface);
+}
+
+.p101-diag-list .p101-diag-message {
+  font-family: var(--p101-font-mono);
+}
+
+.p101-diag-place {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-family: var(--p101-font-ui);
+  font-weight: var(--p101-weight-bold);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}

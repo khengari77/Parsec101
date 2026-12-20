@@ -112,14 +112,31 @@ pub fn evaluate(want: Want<'_>, example: &Example, limit: Option<u64>) -> Verdic
                 return Verdict::Pass;
             }
             let limit = limit.unwrap_or(DEFAULT_LIMIT);
-            if let Some(head) = actual.strip_suffix("...")
-                && u64::try_from(actual.chars().count()).unwrap_or(u64::MAX) >= limit
-                && expected.starts_with(head)
-            {
+            if is_cut(actual, Some(limit)) && expected.starts_with(&actual[..actual.len() - 3]) {
                 return Verdict::Unknown { limit };
             }
             Verdict::Fail(Reason::Different(diff(expected, actual)))
         }
+    }
+}
+
+/// Whether `value` was cut at `limit` (`None`: the engine default): it
+/// ends in `...` and is at least `limit` code points long.
+#[must_use]
+pub fn is_cut(value: &str, limit: Option<u64>) -> bool {
+    let limit = limit.unwrap_or(DEFAULT_LIMIT);
+    value.ends_with("...") && u64::try_from(value.chars().count()).unwrap_or(u64::MAX) >= limit
+}
+
+/// The expectation that "Fill from current results" writes (4.3): a failure
+/// expects to fail, a success expects its value, or only to parse when the
+/// value was cut.
+#[must_use]
+pub fn fill(example: &Example, limit: Option<u64>) -> Want<'_> {
+    match (example.status, example.value.as_deref()) {
+        (Status::Fail, _) => Want::Fails,
+        (Status::Ok, Some(v)) if !is_cut(v, limit) => Want::Shows(v),
+        (Status::Ok, _) => Want::Parses,
     }
 }
 
@@ -199,6 +216,14 @@ mod tests {
         assert!(matches!(evaluate(Want::Shows(&long), &ok(&cut), Some(50)), Verdict::Fail(_)));
         // A different head: a real difference.
         assert!(matches!(evaluate(Want::Shows("bbbbbbbbbbbbbb"), &ok(&cut), Some(10)), Verdict::Fail(_)));
+    }
+
+    #[test]
+    fn fill_takes_the_results() {
+        assert_eq!(fill(&fail(1), None), Want::Fails);
+        assert_eq!(fill(&ok("JNull"), None), Want::Shows("JNull"));
+        let cut = format!("{}...", "a".repeat(7));
+        assert_eq!(fill(&ok(&cut), Some(10)), Want::Parses);
     }
 
     #[test]
