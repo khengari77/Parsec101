@@ -1,0 +1,184 @@
+/*
+ * Parsec101 design tokens.
+ *
+ * Custom properties only: no selectors that style elements live here (see base.css).
+ * Every colour is written once as light-dark(LIGHT, DARK). Which half applies follows
+ * the element's color-scheme:
+ *   - default: the user's OS setting (prefers-color-scheme), via color-scheme: light dark;
+ *   - <html data-theme="light"> or <html data-theme="dark"> forces one theme.
+ * Text colours meet WCAG AA (4.5:1) on every surface token, and the status colours
+ * meet it on their own *-soft backgrounds; the contrast table is in ui/design/DESIGN.md.
+ *
+ * Names are stable: components reference them, so add tokens rather than rename them.
+ */
+
+:root {
+  color-scheme: light dark;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+:root {
+  /* ---------------------------------------------------------------- surfaces */
+  --p101-bg: light-dark(#f7f5f2, #141118); /* page behind the panels */
+  --p101-surface: light-dark(#ffffff, #1c1822); /* panels, editors */
+  --p101-surface-2: light-dark(#f1eee9, #221d2a); /* rails, panel headers, tab strip */
+  --p101-surface-3: light-dark(#e8e4dd, #2c2636); /* hover and pressed fill */
+  --p101-overlay: light-dark(rgb(31 26 38 / 0.32), rgb(0 0 0 / 0.55)); /* scrim behind drawers */
+
+  /* ----------------------------------------------------------------- borders */
+  --p101-border: light-dark(#ddd7ce, #342d3f); /* hairlines between regions */
+  --p101-border-strong: light-dark(#9a9286, #736980); /* inputs, focusable outlines (3:1) */
+
+  /* -------------------------------------------------------------------- text */
+  --p101-text: light-dark(#1f1a26, #ece7f2); /* body text, code */
+  --p101-text-muted: light-dark(#5c5566, #aaa2b6); /* secondary labels, gutters */
+  --p101-text-faint: light-dark(#676070, #958da1); /* hints, placeholders, comments */
+  --p101-text-on-accent: light-dark(#ffffff, #1b1324); /* text on --p101-accent fills */
+
+  /* ------------------------------------------------------------------ accent */
+  /* Haskell plum: the brand colour; links, focus, the active tab, the λ mark. */
+  --p101-accent: light-dark(#6a3fa3, #b896f2);
+  --p101-accent-hover: light-dark(#57318a, #cbb0f7);
+  --p101-accent-soft: light-dark(#efe7fa, #2e2440); /* selected rows, active mode fill */
+  --p101-focus-ring: light-dark(#6a3fa3, #cbb0f7); /* keyboard focus outline */
+
+  /* ------------------------------------------------------------------ status */
+  /* fg: text and icons; soft: badge and banner fill; line: banner edge, gutter mark. */
+  --p101-ok: light-dark(#1d7444, #6fd39a);
+  --p101-ok-soft: light-dark(#ddf3e5, #17321f);
+  --p101-ok-line: light-dark(#3f9b66, #3f9b66);
+  --p101-fail: light-dark(#b3261e, #ff8a80);
+  --p101-fail-soft: light-dark(#fde4e1, #3d1a1a);
+  --p101-fail-line: light-dark(#d9534a, #d9534a);
+  --p101-warn: light-dark(#875800, #f0c060);
+  --p101-warn-soft: light-dark(#fcefd2, #3a2c0c);
+  --p101-warn-line: light-dark(#c98a00, #c98a00);
+  --p101-running: light-dark(#3557b7, #8fb0ff);
+  --p101-running-soft: light-dark(#e3eafc, #1c2640);
+  --p101-running-line: light-dark(#5b7fe0, #5b7fe0);
+
+  /* ---------------------------------------------------------- span depth palette */
+  /*
+   * Spans in test strings and the span tree are coloured by nesting depth, 1..8.
+   * Components pass data-depth = ((depth - 1) mod 8) + 1, so depth 9 reuses colour 1.
+   * Order alternates warm and cool so a child never shares a hue family with its parent:
+   *   1 amber, 2 teal, 3 rose, 4 green, 5 blue, 6 orange, 7 violet, 8 olive.
+   * -bg: the fill behind the text (text stays --p101-text, AA on every fill);
+   * -border: the underline and the tree swatch (3:1 against --p101-surface).
+   */
+  --p101-span-1-bg: light-dark(#fce5bf, #493407);
+  --p101-span-1-border: light-dark(#a87600, #d2a249);
+  --p101-span-2-bg: light-dark(#c9f1ed, #00423f);
+  --p101-span-2-border: light-dark(#00857f, #2ac3bb);
+  --p101-span-3-bg: light-dark(#ffd9ea, #52293a);
+  --p101-span-3-border: light-dark(#bb5c84, #e68aaf);
+  --p101-span-4-bg: light-dark(#d2f2d2, #204122);
+  --p101-span-4-border: light-dark(#3e8a44, #78bf7b);
+  --p101-span-5-bg: light-dark(#cdecff, #1b3a58);
+  --p101-span-5-border: light-dark(#3a84ca, #6db0f4);
+  --p101-span-6-bg: light-dark(#ffdec8, #522d17);
+  --p101-span-6-border: light-dark(#bc662f, #e79363);
+  --p101-span-7-bg: light-dark(#f0dfff, #402f53);
+  --p101-span-7-border: light-dark(#926abe, #bc97e8);
+  --p101-span-8-bg: light-dark(#e6edc3, #373c0f);
+  --p101-span-8-border: light-dark(#727c10, #a8b455);
+  /* The selected span (in the text and the tree) and the one under the pointer. */
+  --p101-span-selected-ring: light-dark(#1f1a26, #ffffff);
+  --p101-span-hover-ring: var(--p101-accent);
+  /* While a span is selected, the fills of spans outside it keep only this share of their colour. */
+  --p101-span-dim-mix: 35%;
+  /* The parse-error position in a test string: caret and the wavy underline after it. */
+  --p101-error-mark: var(--p101-fail-line);
+
+  /* ---------------------------------------------------- Haskell syntax colours */
+  --p101-syn-keyword: light-dark(#9c2f6c, #f08ac0); /* module import where data type do let case of */
+  --p101-syn-type: light-dark(#1b6583, #6cc6e6); /* type names and constructors: JSON, JNull, Parser */
+  --p101-syn-string: light-dark(#2d7228, #9bd88a); /* "..." and '.' literals */
+  --p101-syn-number: light-dark(#9a5300, #f2b26b); /* numeric literals */
+  --p101-syn-comment: light-dark(#676070, #958da1); /* -- and {- -} */
+  --p101-syn-operator: light-dark(#8a4a1c, #e0a37a); /* <$> <*> <|> <?> :: -> = */
+  --p101-syn-defn: light-dark(#5b2f9c, #c6a6ff); /* the name being defined at column 1 */
+
+  /* ------------------------------------------------------------------- fonts */
+  /* System stacks only: no web fonts are downloaded. Emoji and Arabic fall back per glyph. */
+  --p101-font-ui: system-ui, -apple-system, "Segoe UI", "Noto Sans", "Noto Sans Arabic", "Helvetica Neue", Arial, sans-serif, "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji";
+  --p101-font-mono: ui-monospace, "JetBrains Mono", "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Noto Sans Mono", "Noto Sans Arabic", monospace, "Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji";
+
+  /* -------------------------------------------------------------- type scale */
+  --p101-text-xs: 0.6875rem; /* 11px: badges, kbd, gutter numbers */
+  --p101-text-sm: 0.75rem; /* 12px: rail section headers, status bar, meta */
+  --p101-text-md: 0.8125rem; /* 13px: UI body, tree rows, code */
+  --p101-text-lg: 0.9375rem; /* 15px: test string editor, panel titles */
+  --p101-text-xl: 1.125rem; /* 18px: wordmark, empty-state headings */
+  --p101-leading-tight: 1.25; /* UI controls */
+  --p101-leading-code: 1.6; /* code and test strings: room for span underlines */
+  --p101-weight-regular: 400;
+  --p101-weight-medium: 500;
+  --p101-weight-bold: 650;
+  --p101-tracking-caps: 0.06em; /* small-caps section labels */
+
+  /* ----------------------------------------------------------------- spacing */
+  --p101-space-0: 2px;
+  --p101-space-1: 4px;
+  --p101-space-2: 6px;
+  --p101-space-3: 8px;
+  --p101-space-4: 12px;
+  --p101-space-5: 16px;
+  --p101-space-6: 24px;
+  --p101-space-7: 32px;
+
+  /* ------------------------------------------------------------------- radii */
+  --p101-radius-xs: 2px; /* span highlights */
+  --p101-radius-sm: 4px; /* badges, kbd, inputs */
+  --p101-radius-md: 6px; /* buttons, tabs */
+  --p101-radius-lg: 10px; /* panels, popovers */
+  --p101-radius-pill: 999px; /* the mode switch, count pills */
+
+  /* ----------------------------------------------------------------- borders */
+  --p101-border-width: 1px;
+  --p101-hairline: var(--p101-border-width) solid var(--p101-border);
+  --p101-span-underline: 2px; /* thickness of a span's bottom edge */
+  --p101-focus-width: 2px;
+
+  /* ----------------------------------------------------------------- shadows */
+  --p101-shadow-1: light-dark(0 1px 2px rgb(31 26 38 / 0.08), 0 1px 2px rgb(0 0 0 / 0.4)); /* raised controls */
+  --p101-shadow-2: light-dark(0 6px 20px rgb(31 26 38 / 0.14), 0 8px 24px rgb(0 0 0 / 0.55)); /* popovers, tooltips, drawers */
+
+  /* ------------------------------------------------------------------ layout */
+  --p101-header-height: 48px;
+  --p101-statusbar-height: 28px;
+  --p101-left-rail-width: 232px;
+  --p101-left-rail-min: 196px;
+  --p101-left-rail-max: 300px;
+  --p101-left-rail-collapsed: 52px;
+  --p101-right-rail-width: 380px;
+  --p101-right-rail-min: 300px;
+  --p101-right-rail-max: 520px;
+  --p101-main-min: 440px;
+  --p101-tab-height: 32px;
+
+  /* ------------------------------------------------------------------ motion */
+  --p101-duration-fast: 90ms;
+  --p101-duration: 160ms;
+  --p101-ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* ------------------------------------------------------------------ layers */
+  --p101-z-rail: 10;
+  --p101-z-drawer: 30;
+  --p101-z-popover: 40;
+  --p101-z-tooltip: 50;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --p101-duration-fast: 0ms;
+    --p101-duration: 0ms;
+  }
+}
