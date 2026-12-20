@@ -10,7 +10,13 @@
  *   .p101-<block>--<variant> a variant
  *   .is-<state>              a transient state set by script (is-selected, is-hovered, is-collapsed)
  *   [data-status]            ok | fail | warn | running
- *   [data-depth]             1..8, the span colour (already wrapped by the component)
+ *   [data-depth]             1..8, the span colour (already wrapped by the component);
+ *                            0 is also accepted, so "depth % 6" (0..5) works too
+ *
+ * Short names agreed in ui/CONTRACT.md, kept as aliases:
+ *   .p101-rail    = the rail look; add .p101-left-rail or .p101-right-rail for the grid area
+ *   .p101-status  = .p101-statusbar
+ *   .p101-tab.is-selected = .p101-tab[aria-selected="true"]
  */
 
 /* ===================================================================== elements */
@@ -144,7 +150,8 @@ textarea {
   grid-area: right;
 }
 
-.p101-statusbar {
+.p101-statusbar,
+.p101-status {
   grid-area: status;
 }
 
@@ -268,6 +275,7 @@ textarea {
 
 /* ======================================================================== rails */
 
+.p101-rail,
 .p101-left-rail,
 .p101-right-rail {
   min-height: 0;
@@ -756,7 +764,8 @@ textarea {
   background: var(--p101-surface-3);
 }
 
-.p101-tab[aria-selected="true"] {
+.p101-tab[aria-selected="true"],
+.p101-tab.is-selected {
   border-color: var(--p101-border);
   background: var(--p101-surface);
   color: var(--p101-text);
@@ -937,6 +946,7 @@ textarea {
   box-decoration-break: clone;
 }
 
+[data-depth="0"] { --p101-span-bg: var(--p101-span-6-bg); --p101-span-border: var(--p101-span-6-border); }
 [data-depth="1"] { --p101-span-bg: var(--p101-span-1-bg); --p101-span-border: var(--p101-span-1-border); }
 [data-depth="2"] { --p101-span-bg: var(--p101-span-2-bg); --p101-span-border: var(--p101-span-2-border); }
 [data-depth="3"] { --p101-span-bg: var(--p101-span-3-bg); --p101-span-border: var(--p101-span-3-border); }
@@ -1249,7 +1259,8 @@ textarea {
 /* ===================================================================== status bar */
 /* One line: <footer class="p101-statusbar" data-status="ok"><span class="p101-dot"></span> ok · 12 spans · … */
 
-.p101-statusbar {
+.p101-statusbar,
+.p101-status {
   display: flex;
   align-items: center;
   gap: var(--p101-space-4);
