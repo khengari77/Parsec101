@@ -9,7 +9,7 @@ dist = "dist"
 wasm_bindgen = "0.2.130"
 
 [watch]
-watch = ["index.html", "src", "js/codemirror.js", "js/build.mjs", "style", "scripts", "../crates", "../runtime/worker", "../spike/hs/Harness.hs"]
+watch = [".", "../crates", "../runtime/worker", "../spike/hs/Harness.hs"]
 ignore = ["dist", "js/dist", "js/node_modules"]
 
 # Bundles CodeMirror (ui/js/dist/p101-codemirror.js), which wasm-bindgen

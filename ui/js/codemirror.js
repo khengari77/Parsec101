@@ -122,6 +122,7 @@ export class P101Editor {
     const o = JSON.parse(optionsJson || '{}');
     this.onChange = onChange;
     this.quiet = false;
+    this.marks = [];
     this.readOnly = new Compartment();
     const exts = [
       highlightSpecialChars(),
@@ -159,7 +160,10 @@ export class P101Editor {
     const head = Math.min(this.view.state.selection.main.head, text.length);
     this.quiet = true;
     try {
-      this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: text }, selection: { anchor: head } });
+      // The marks last set may have been meant for this text (Leptos can
+      // sync marks before text), so build them again against it.
+      const effects = this.marks.length ? [setMarksEffect.of(buildMarks(EditorState.create({ doc: text }).doc, this.marks))] : [];
+      this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: text }, selection: { anchor: head }, effects });
     } finally {
       this.quiet = false;
     }
@@ -170,6 +174,7 @@ export class P101Editor {
   /** marksJson: `[{ from, to, class, attrs? }]` in UTF-16, replacing the previous marks. */
   setMarks(marksJson) {
     const marks = JSON.parse(marksJson || '[]');
+    this.marks = marks;
     this.view.dispatch({ effects: setMarksEffect.of(buildMarks(this.view.state.doc, marks)) });
   }
 

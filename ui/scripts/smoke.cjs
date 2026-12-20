@@ -3,9 +3,10 @@
 //   1. ?fixture=json renders the golden trace, with span marks in the test editor;
 //   2. the plain page boots the worker and gets a v1 trace for the JSON grammar.
 // Usage: node ui/scripts/smoke.cjs URL [chromium|firefox] [CHROME_PATH]
-// Needs: npm ci --prefix runtime/e2e (and a browser: Playwright's, or CHROME_PATH)
+// Needs: npm ci --prefix runtime/e2e, or P101_PLAYWRIGHT=/path/to/node_modules/playwright;
+// and a browser: Playwright's, or CHROME_PATH.
 const path = require('node:path');
-const { chromium, firefox } = require(path.join(__dirname, '../../runtime/e2e/node_modules/playwright'));
+const { chromium, firefox } = require(process.env.P101_PLAYWRIGHT || path.join(__dirname, '../../runtime/e2e/node_modules/playwright'));
 
 const [base = 'http://127.0.0.1:8101/', browserName = 'chromium', chromePath] = process.argv.slice(2);
 

@@ -25,6 +25,9 @@ fn url(path: &str) -> String {
     web_sys::Url::new_with_base(path, &base).map(|u| u.href()).unwrap_or_else(|_| path.to_owned())
 }
 
+/// How long a run, compile included, may take.
+const RUN_TIMEOUT_MS: u64 = 30_000;
+
 /// The engine the site serves: `build/` holds the MicroHs web build and the
 /// harness (as `.txt`, a type every static host serves).
 fn engine() -> Engine {
@@ -45,8 +48,12 @@ fn run_options(o: &Options) -> RunOptions {
 pub fn start(state: AppState) {
     let raw = RawAnswer(RwSignal::new(None));
     provide_context(raw);
-    // The default heap (32M cells, about 448 MiB of wasm memory) and timeouts.
-    let client = Client::new(&url("worker/worker.js"), Config::new(engine()));
+    // The default heap (32M cells, about 448 MiB of wasm memory). The run
+    // timeout counts the compile too, and the default 5 s is short for a
+    // first compile on a busy machine; the integrator should settle this.
+    let mut config = Config::new(engine());
+    config.run_timeout = RUN_TIMEOUT_MS;
+    let client = Client::new(&url("worker/worker.js"), config);
     let generation = Rc::new(Cell::new(0u64));
     Effect::new(move |_| {
         let req = Request {
