@@ -1001,7 +1001,9 @@ textarea {
 
 /* The parse-error offset in a failed test string: a caret, then a wavy line under the rest. */
 .p101-error-at::before {
-  border-color: var(--p101-error-mark);
+  /* The whole border, not only its colour: --p101-span-border is set only
+     inside .p101-span, and a var() with no value voids the shorthand above. */
+  border-inline-start: 2px solid var(--p101-error-mark);
 }
 
 .p101-error-rest {
