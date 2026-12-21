@@ -25,7 +25,7 @@ mkdir -p "$site"
 "$ui/scripts/dev.sh" build --release --public-url "$public_url" --dist "$site" "$@"
 # trunk 0.22 leaves its build lock in the dist; it is not part of the site.
 rm -f "$site/.trunk-lock"
-[ -f "$site/build/mhs-embed.wasm" ] || echo "demo.sh: no MicroHs build in the site; only ?fixture=NAME pages will work" >&2
+compgen -G "$site/build/*/mhs-embed.wasm" > /dev/null || echo "demo.sh: no MicroHs build in the site; only ?fixture=NAME pages will work" >&2
 
 echo "demo.sh: serving http://127.0.0.1:$port$public_url (Ctrl+C stops it)"
 exec python3 -m http.server --bind 127.0.0.1 --directory "$root" "$port"

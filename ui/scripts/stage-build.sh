@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Trunk's post_build hook (Trunk.toml): copies into the site being built
 # ($TRUNK_STAGING_DIR) everything that isn't Rust or CodeMirror:
-#   worker/     runtime/worker/*.js, the Web Worker
-#   build/      mhs-embed.js and mhs-embed.wasm from $P101_BUILD_DIR (the
-#               MicroHs web build, made by spike/scripts/build-web.sh), and
-#               spike/hs/Harness.hs as Harness.hs.txt
+#   worker/<hash>/  runtime/worker/*.js, the Web Worker
+#   build/<hash>/   mhs-embed.js and mhs-embed.wasm from $P101_BUILD_DIR (the
+#                   MicroHs web build, made by spike/scripts/build-web.sh)
+#   build/Harness.<hash>.hs.txt  spike/hs/Harness.hs
 #   fixtures/   for ?fixture=<name>: golden/<name>.json from parsec-traced/golden,
 #               and grammars/<name>/ from spike/grammars and
 #               parsec-traced/golden/grammars, with UserParser.hs renamed to
@@ -13,6 +13,13 @@
 #   THIRD_PARTY_NOTICES.txt  every third-party component and its licence
 #               texts (scripts/third-party-notices.cjs); needs ui/js/node_modules
 #               (npm ci --prefix ui/js) for the npm packages' texts
+# <hash> is a hash of the content, and index.html gets the three URLs as
+# <meta name="p101-worker">, "p101-build" and "p101-harness", which the app
+# reads. So each deploy that changes them has new URLs, and a browser never
+# pairs a page with a worker, MicroHs build or harness cached from another
+# deploy. The worker still loads its sibling scripts and mhs-embed.wasm by
+# plain names, from its own folder and the build folder.
+# ci/check-asset-urls.cjs checks this on a staged site.
 # Files are copied, never linked, and every name ends in an extension a
 # static host serves: ci/check-static-bundle.sh refuses symlinks and other
 # file types (.hs, no extension).
@@ -26,14 +33,33 @@ root="$(cd "$ui/.." && pwd)"
 site="${TRUNK_STAGING_DIR:?run by trunk (TRUNK_STAGING_DIR is unset)}"
 build="${P101_BUILD_DIR:-$HOME/p101-throwaway/build/parsec}"
 
-mkdir -p "$site/worker" "$site/build" "$site/fixtures"
-cp "$root"/runtime/worker/*.js "$site/worker/"
-cp "$root/spike/hs/Harness.hs" "$site/build/Harness.hs.txt"
+# The first 16 hex digits of a sha256 over the names and contents of the files
+# in folder $1 (of `sha256sum *` there), or of file $1. ci/check-asset-urls.cjs
+# computes the same.
+hash_dir() { (cd "$1" && export LC_ALL=C && sha256sum -- * | sha256sum | cut -c1-16); }
+hash_file() { sha256sum < "$1" | cut -c1-16; }
+
+mkdir -p "$site/worker/new" "$site/build/new" "$site/fixtures"
+cp "$root"/runtime/worker/*.js "$site/worker/new/"
+worker_hash="$(hash_dir "$site/worker/new")"
+mv "$site/worker/new" "$site/worker/$worker_hash"
 if [ -f "$build/mhs-embed.js" ] && [ -f "$build/mhs-embed.wasm" ]; then
-  cp "$build/mhs-embed.js" "$build/mhs-embed.wasm" "$site/build/"
+  cp "$build/mhs-embed.js" "$build/mhs-embed.wasm" "$site/build/new/"
+  build_hash="$(hash_dir "$site/build/new")"
+  mv "$site/build/new" "$site/build/$build_hash"
 else
   echo "stage-build: no MicroHs build in ${build} (set P101_BUILD_DIR); real runs will fail, ?fixture= works" >&2
+  rmdir "$site/build/new"
+  build_hash=none
 fi
+harness="build/Harness.$(hash_file "$root/spike/hs/Harness.hs").hs.txt"
+cp "$root/spike/hs/Harness.hs" "$site/$harness"
+grep -q '</head>' "$site/index.html" || { echo "stage-build: $site/index.html has no </head>" >&2; exit 1; }
+metas="<meta name=\"p101-worker\" content=\"worker/$worker_hash/worker.js\" />"
+metas+="<meta name=\"p101-build\" content=\"build/$build_hash/\" />"
+metas+="<meta name=\"p101-harness\" content=\"$harness\" />"
+sed "s|</head>|$metas</head>|" "$site/index.html" > "$site/index.html.new"
+mv "$site/index.html.new" "$site/index.html"
 mkdir -p "$site/fixtures/golden"
 cp "$root"/parsec-traced/golden/*.json "$site/fixtures/golden/"
 for g in "$root"/spike/grammars/*/ "$root"/parsec-traced/golden/grammars/*/; do

@@ -90,13 +90,27 @@ fn url(path: &str) -> String {
     web_sys::Url::new_with_base(path, &base).map(|u| u.href()).unwrap_or_else(|_| path.to_owned())
 }
 
-/// The engine the site serves: `build/` holds the MicroHs web build and the
-/// harness (as `.txt`, a type every static host serves).
+/// The URL of a staged asset (`worker`, `build` or `harness`): the content of
+/// `<meta name="p101-NAME">`, which `ui/scripts/stage-build.sh` writes into
+/// index.html. The path has a hash of the asset's content in it, so a page
+/// never runs with a worker, MicroHs build or harness from another deploy.
+fn staged(name: &str) -> String {
+    let content = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.query_selector(&format!("meta[name=p101-{name}]")).ok().flatten())
+        .and_then(|m| m.get_attribute("content"));
+    // Without the meta (a site stage-build.sh didn't stage) the worker gets a
+    // URL that fails to load, and says so.
+    url(&content.unwrap_or_else(|| format!("{name}-not-staged")))
+}
+
+/// The engine the site serves: the MicroHs web build and the harness (as
+/// `.txt`, a type every static host serves).
 fn engine() -> Engine {
     Engine {
         id: "parsec-traced".into(),
-        build_url: url("build/"),
-        harness_url: url("build/Harness.hs.txt"),
+        build_url: staged("build"),
+        harness_url: staged("harness"),
         harness_version: 1,
     }
 }
@@ -235,7 +249,7 @@ pub fn start(state: AppState) {
     let mut config = Config::new(engine());
     config.run_timeout = RUN_TIMEOUT_MS;
     config.cancel_grace = CANCEL_GRACE_MS;
-    let client = Client::new(&url("worker/worker.js"), config);
+    let client = Client::new(&staged("worker"), config);
     let sched = Scheduler::new(Timing::default(), snapshot(state), SyntaxHint::Unknown);
     let rt: Rt = Rc::new(RefCell::new(Runtime {
         state,
