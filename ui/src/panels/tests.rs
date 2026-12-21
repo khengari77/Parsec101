@@ -15,7 +15,7 @@
 
 use crate::bridge::codemirror::{CodeEditor, MarkEvent, Variant};
 use crate::layout::Icon;
-use crate::shell::{entry_for, lineage, parse_span, snippet, sync_text};
+use crate::shell::{Entry, entry_for, lineage, parse_span, snippet, sync_text};
 use crate::state::{AppState, ExampleInput, Expect, use_app_state};
 use crate::verdict::{self, Verdict, Want};
 use leptos::prelude::*;
@@ -40,10 +40,26 @@ fn expect_of(want: Want<'_>) -> Expect {
 }
 
 /// The trace's result for example `i`, if it was run on this very tab and text.
-fn result_for(state: AppState, i: usize) -> Option<Example> {
-    let (id, text) = state.examples.with(|ex| ex.get(i).map(|e| (e.id, e.text.clone())))?;
-    state.trace_run.with(|run| {
-        state.last_trace.with(|doc| entry_for(&doc.as_ref()?.examples, &run.ids, id, &text, false).cloned())
+fn result_for(state: AppState, i: usize) -> Option<Entry> {
+    state.last_trace.with(|doc| {
+        let doc = doc.as_ref()?;
+        state.trace_run.with(|run| {
+            state.examples.with(|ex| ex.get(i).and_then(|e| Entry::find(doc, &run.ids, e.id, &e.text, false)))
+        })
+    })
+}
+
+/// Example `i`'s dot: ok or fail, if it has a result. Reads the entry in
+/// place; a tab's dot needs nothing else from the example.
+fn status_for(state: AppState, i: usize) -> Option<&'static str> {
+    state.last_trace.with(|doc| {
+        let doc = doc.as_ref()?;
+        state.trace_run.with(|run| {
+            state.examples.with(|ex| {
+                let e = ex.get(i)?;
+                entry_for(&doc.examples, &run.ids, e.id, &e.text, false).map(ok_status)
+            })
+        })
     })
 }
 
@@ -228,7 +244,7 @@ pub fn TestsPanel(
                         let label = move || {
                             state.examples.with(|ex| ex.iter().find(|x| x.id == id).map(|x| snippet(&x.text, 8)))
                         };
-                        let dot = move || result_for(state, i).map(|r| ok_status(&r));
+                        let dot = Memo::new(move |_| status_for(state, i));
                         let verdict = move || verdicts.with(|vs| vs.get(i).cloned().flatten());
                         view! {
                             <button
@@ -297,7 +313,11 @@ pub fn TestsPanel(
                     }
                 }
             >
-                <TestBar index=Signal::derive(move || selected_index.get().unwrap_or(0)) result=result />
+                <TestBar
+                    index=Signal::derive(move || selected_index.get().unwrap_or(0))
+                    result=result
+                    verdicts=verdicts
+                />
             </Show>
             <div
                 class="p101-teststring p101-teststring--editor"
@@ -322,10 +342,14 @@ pub fn TestsPanel(
 
 /// The run's result for the selected string and its expectation.
 #[component]
-fn TestBar(index: Signal<usize>, result: Memo<Option<Example>>) -> impl IntoView {
+fn TestBar(
+    index: Signal<usize>,
+    result: Memo<Option<Entry>>,
+    /// The tests panel's verdicts, shared.
+    verdicts: Memo<Vec<Option<Verdict>>>,
+) -> impl IntoView {
     let state = use_app_state();
     let expect = Memo::new(move |_| state.examples.with(|ex| ex.get(index.get()).map(|e| e.expect.clone())));
-    let verdicts = verdicts(state);
     let set_expect = move |e: Expect| {
         let i = index.get_untracked();
         state.examples.update(|ex| {
@@ -373,7 +397,7 @@ fn ExpectControl(
     on_change: Callback<Expect>,
     label: Signal<String>,
     /// The current result, to start a "shows" value from.
-    current: Signal<Option<Example>>,
+    current: Signal<Option<Entry>>,
 ) -> impl IntoView {
     let kind = move || match expect.get() {
         Expect::None => "none",

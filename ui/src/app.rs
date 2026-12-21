@@ -14,6 +14,7 @@ const DEFAULT_EXAMPLES: &str = include_str!("../../spike/grammars/json/examples.
 pub fn App() -> impl IntoView {
     let state = AppState::new();
     provide_context(state);
+    crate::panels::analysis::provide_analysis(state);
     if let Some(name) = fixture::query_param("fixture") {
         // Offline: a golden trace, no worker.
         provide_context(runtime::RawAnswer(RwSignal::new(None)));

@@ -10,6 +10,8 @@
 
   const VERSION = 1;
   const EXCEPTION = '*** Exception: ';
+  // The start of a trace, `{"version":<n>,` or `{"version":<n>}`.
+  const HEAD = /^\s*\{\s*"version"\s*:\s*(\d+)\s*[,}]/;
 
   /**
    * The files one run writes, apart from UserParser.hs and Harness.hs.
@@ -48,12 +50,13 @@
       const start = line.lastIndexOf(BEGIN);
       if (start >= 0 && line.endsWith(END) && start + BEGIN.length <= line.length - END.length) {
         const json = line.slice(start + BEGIN.length, line.length - END.length);
-        /** @type {any} */
-        let doc;
-        try { doc = JSON.parse(json); } catch { return runtimeError(lines, 'the harness printed text that is not JSON'); }
-        if (doc === null || typeof doc !== 'object' || doc.version !== VERSION) {
-          return runtimeError(lines, 'the harness printed JSON of another version');
-        }
+        // Only the head is checked: the harness always prints `version`
+        // first (runHead in Text.Parsec.Trace.Run), and parsing a trace of
+        // megabytes here only to read one number cost as much as the
+        // client's own decode, which checks the rest.
+        const head = HEAD.exec(json);
+        if (!head) return runtimeError(lines, 'the harness printed text that is not a trace');
+        if (Number(head[1]) !== VERSION) return runtimeError(lines, 'the harness printed JSON of another version');
         return { phase: 'run', json };
       }
     }

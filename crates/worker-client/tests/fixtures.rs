@@ -4,7 +4,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use worker_client::protocol::{
-    DecodeError, FromWorker, ToWorker, decode_from_worker, decode_to_worker, encode,
+    DecodeError, FromWorker, Outcome, ToWorker, decode_from_worker, decode_from_worker_with,
+    decode_to_worker, encode,
 };
 
 fn fixtures(sub: &str) -> Vec<(String, String)> {
@@ -70,6 +71,31 @@ fn messages_from_the_worker_decode() {
         value.as_object_mut().expect("object").insert("protocol".into(), 1.into());
         assert_eq!(decode_from_worker(&value.to_string()).as_ref(), Ok(&msg), "{name}");
     }
+}
+
+#[test]
+fn a_trace_passed_apart_decodes_the_same_and_is_not_copied() {
+    for (name, json) in fixtures("from-worker") {
+        let mut value: serde_json::Value = serde_json::from_str(&json).expect("json");
+        let trace = value.as_object_mut().and_then(|o| o.remove("json")).map(|v| match v {
+            serde_json::Value::String(s) => s,
+            v => panic!("{name}: json is {v}"),
+        });
+        let at = trace.as_ref().map(|s| s.as_ptr());
+        let msg =
+            decode_from_worker_with(&value.to_string(), trace).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(Ok(&msg), decode_from_worker(&json).as_ref(), "{name}");
+        // The trace is moved into the message, not copied: a copy of a
+        // trace of megabytes is what passing it apart saves.
+        if let FromWorker::Result { outcome: Outcome::Run { json }, .. } = &msg {
+            assert_eq!(Some(json.as_ptr()), at, "{name}: the trace was copied");
+        }
+    }
+    // A trace passed apart still goes through the checks.
+    let bad = r#"{"protocol":1,"type":"result","runId":-1,"phase":"run","timings":{}}"#;
+    assert!(matches!(decode_from_worker_with(bad, Some("{}".into())), Err(DecodeError::Invalid(_))));
+    let other = r#"{"protocol":2,"type":"result","runId":1,"phase":"run","timings":{}}"#;
+    assert_eq!(decode_from_worker_with(other, Some("{}".into())), Err(DecodeError::Version(2)));
 }
 
 #[test]

@@ -3,7 +3,8 @@
 //! agent B.
 
 use crate::derive::SpanId;
-use trace_contract::{Example, Span, SpanIndex};
+use std::sync::Arc;
+use trace_contract::{Example, Span, SpanIndex, TraceDoc};
 
 /// `UserParser.hs:12:5` (or `UserParser.hs:12:`) in a runtime message.
 pub fn location_in(message: &str) -> Option<(u32, Option<u32>)> {
@@ -55,9 +56,53 @@ pub fn entry_for<'a>(
     text: &str,
     stale: bool,
 ) -> Option<&'a Example> {
-    let at = ids.iter().position(|&x| x == id)?;
-    examples.get(at).filter(|e| stale || e.input == text)
+    examples.get(entry_index(examples, ids, id, text, stale)?)
 }
+
+/// Where [`entry_for`]'s entry is in `examples`.
+pub fn entry_index(examples: &[Example], ids: &[u32], id: u32, text: &str, stale: bool) -> Option<usize> {
+    let at = ids.iter().position(|&x| x == id)?;
+    examples.get(at).is_some_and(|e| stale || e.input == text).then_some(at)
+}
+
+/// A trace's entry for a tab, holding the trace: it reads as the
+/// [`Example`], clones as a pointer, and two are equal when they are the
+/// same entry of the same trace. A memo holding one never walks or copies
+/// the example (its attempts can be thousands of events) to see whether it
+/// changed.
+#[derive(Clone, Debug)]
+pub struct Entry {
+    doc: Arc<TraceDoc>,
+    at: usize,
+}
+
+impl Entry {
+    /// The entry for tab `id` ([`entry_for`]).
+    pub fn find(doc: &Arc<TraceDoc>, ids: &[u32], id: u32, text: &str, stale: bool) -> Option<Self> {
+        let at = entry_index(&doc.examples, ids, id, text, stale)?;
+        Some(Self { doc: Arc::clone(doc), at })
+    }
+
+    /// Whether this is entry `at` of `doc`.
+    pub fn is(&self, doc: &Arc<TraceDoc>, at: usize) -> bool {
+        Arc::ptr_eq(&self.doc, doc) && self.at == at
+    }
+}
+
+impl std::ops::Deref for Entry {
+    type Target = Example;
+    fn deref(&self) -> &Example {
+        &self.doc.examples[self.at]
+    }
+}
+
+impl PartialEq for Entry {
+    fn eq(&self, other: &Self) -> bool {
+        other.is(&self.doc, self.at)
+    }
+}
+
+impl Eq for Entry {}
 
 /// Hands out the test tabs' ids. Results are paired with tabs by id
 /// ([`entry_for`]), so no id is handed out twice in a page session, even
@@ -120,6 +165,46 @@ mod tests {
         assert_eq!(entry_for(&trace, &ids, 2, "cc", false), None);
         // A trace with fewer entries than tabs (it cannot happen, but no panic).
         assert_eq!(entry_for(&trace[..1], &ids, 2, "c", true), None);
+    }
+
+    fn doc(inputs: &[&str]) -> Arc<TraceDoc> {
+        let examples: Vec<serde_json::Value> =
+            inputs.iter().map(|i| serde_json::to_value(ex(i)).unwrap()).collect();
+        Arc::new(
+            serde_json::from_value(serde_json::json!({"version": 1, "phase": "run", "examples": examples}))
+                .unwrap(),
+        )
+    }
+
+    #[test]
+    fn an_entry_is_the_one_entry_for_finds() {
+        let d = doc(&["a", "b", "c"]);
+        let ids = [0, 1, 2];
+        for (id, text, stale) in
+            [(2, "c", false), (0, "a", true), (3, "b", true), (2, "cc", true), (2, "cc", false)]
+        {
+            let want = entry_for(&d.examples, &ids, id, text, stale);
+            let got = Entry::find(&d, &ids, id, text, stale);
+            assert_eq!(got.as_deref(), want, "{id} {text} {stale}");
+            assert_eq!(entry_index(&d.examples, &ids, id, text, stale), got.as_ref().map(|e| e.at));
+        }
+    }
+
+    #[test]
+    fn entries_compare_by_trace_and_place_not_by_content() {
+        let d = doc(&["a", "a"]);
+        let ids = [0, 1];
+        let first = Entry::find(&d, &ids, 0, "a", false).unwrap();
+        assert_eq!(first, first.clone());
+        assert_eq!(first, Entry::find(&d, &ids, 0, "a", false).unwrap());
+        // The same example in another place, or in another trace (a new
+        // run that printed the same), is another entry: the panels derive
+        // from the trace, so a new trace is always news to them.
+        assert_ne!(first, Entry::find(&d, &ids, 1, "a", false).unwrap());
+        let again = doc(&["a", "a"]);
+        assert_eq!(*again, *d);
+        assert_ne!(first, Entry::find(&again, &ids, 0, "a", false).unwrap());
+        assert!(first.is(&d, 0) && !first.is(&again, 0));
     }
 
     #[test]
