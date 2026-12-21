@@ -80,7 +80,7 @@ main = runExamples parser  -- reads the examples, prints the JSON trace
 - `limit`: the cut for `value`, 200 by default, 0 for none;
 - `cap`: the trace's cap on events and spans, 2000 by default;
 - `tokens`: `1` adds token-level events;
-- `nonce`: the marker suffix.
+- `nonce`: the marker suffix. The harness empties this file once it has read it, before the parser runs, so user code that gets IO can't read it.
 
 An empty `limit`, `cap` or `tokens` file means the default.
 

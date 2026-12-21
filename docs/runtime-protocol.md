@@ -86,6 +86,6 @@ Before each run the worker writes into MEMFS, in the REPL's working directory:
 | `ex/limit` | `options.limit` (default 200) |
 | `ex/cap` | `options.cap`, or empty for the harness's default (2000) |
 | `ex/tokens` | `1` or `0` from `options.tokens`, or empty for the default (`0`) |
-| `ex/nonce` | 16 random hex digits, new for every run |
+| `ex/nonce` | 16 random hex digits, new for every run. The harness empties the file once it has read it, before any user code runs, so user code that gets past the guard with IO can't read the nonce and print a result of its own |
 
 Then it types `import Harness` (only when the source changed) and `Harness.main`. The worker finds the end of each command it types by typing a second line after it, `:delete p101-<16 random hex digits>`, new for every command: the REPL echoes it with its prompt and does nothing else (no definition starts with that text). Only a stdout line equal to the prompt and that marker ends the command, so nothing the user's code prints, which it cannot predict, can end it early. The harness prints one line, `@@BEGIN<nonce>@@<json>@@END<nonce>@@`, and escapes every `@` inside the JSON as `\u0040`, so no text the parser prints itself (`Debug.Trace`) can pass for the result. The JSON is the trace, version 1 of the contract in [build-plan.md](build-plan.md) (Rust types in `crates/trace-contract`); the adapter checks only its `version` field. A line with the begin marker and no end marker means the parser threw while the harness printed: that is a `runtime-error`, never a partial result.
