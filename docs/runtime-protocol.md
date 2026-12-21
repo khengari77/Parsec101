@@ -69,7 +69,7 @@ A run is answered `cancelled` even if it finished first. The client terminates a
 
 ## Recycling
 
-MicroHs's REPL gets slower with every module it compiles (about 14 ms more per later edit on the test VM, from both the import and the harness compile), and `:clear` breaks it. Each run of the harness is an expression the REPL compiles, and that grows it too, by about 3 ms a run (1.14 s rising to 1.51 s over 120 runs that changed only the examples, on the release build in Node). So the client replaces a worker once it has compiled 20 modules (`recycle_after`) or answered 100 runs (`recycle_after_runs`), whichever comes first, at its first moment with no run in flight and none waiting. The next run waits for the new worker's boot.
+MicroHs's REPL gets slower with every module it compiles (about 14 ms more per later edit on the test VM, from both the import and the harness compile), and `:clear` breaks it. Each compile leaves about 29,000 more live cells for every later GC to mark. A run that changes only the examples used to grow the REPL too, by about 3 ms a run, but that was the REPL's history file, which the worker now links to `/dev/null` (see `runtime/worker/repl-driver.js`); since then such runs cost the same from the first to the 500th (11.02M reductions each). So the client replaces a worker once it has compiled 20 modules (`recycle_after`), or as a backstop once it has answered 500 runs (`recycle_after_runs`), at its first moment with no run in flight and none waiting. The next run waits for the new worker's boot.
 
 ## Harness I/O, version 1
 
