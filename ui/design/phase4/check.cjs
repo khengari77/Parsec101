@@ -10,6 +10,7 @@ const here = __dirname;
 const html = fs.readFileSync(path.join(here, "index.html"), "utf8");
 const src = html.slice(html.indexOf("// ==== derive begin"), html.indexOf("// ==== derive end"));
 const d = {};
+// eslint-disable-next-line no-new-func -- runs the reference derive block from index.html, a file in this repository
 new Function("module", src)({ set exports(v) { Object.assign(d, v); } });
 const flat = (parts) => parts.map((p) => typeof p === "string" ? p : p.label != null ? `[${p.label}]` : p.text != null ? p.text : `\`${p.code}\``).join("");
 const dir = path.join(here, "data");

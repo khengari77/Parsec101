@@ -53,6 +53,18 @@ export default [
     languageOptions: { sourceType: 'module' },
   },
   {
+    // The app's CodeMirror bridge is an ES module that esbuild bundles.
+    basePath: '../..',
+    files: ['**/ui/js/**/*.js'],
+    languageOptions: { sourceType: 'module' },
+  },
+  {
+    // The bundler script runs in Node.
+    basePath: '../..',
+    files: ['**/ui/js/build.mjs'],
+    languageOptions: { globals: { ...globals.node } },
+  },
+  {
     basePath: '../..',
     files: ['**/*.cjs'],
     languageOptions: { ecmaVersion: 2023, sourceType: 'commonjs', globals: { ...globals.node } },

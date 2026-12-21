@@ -1,0 +1,8 @@
+{
+  "name": "parsec101-ui-e2e",
+  "private": true,
+  "description": "Smoke test of the built app in headless Chrome (smoke.cjs): the real worker, and every fixture. Chrome for Testing is pinned in spike/toolchain.env; Playwright here at the version runtime/e2e pins.",
+  "dependencies": {
+    "playwright": "1.63.0"
+  }
+}
