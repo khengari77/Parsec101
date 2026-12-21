@@ -1,0 +1,91 @@
+# Runtime protocol
+
+The messages between the worker client (main thread, `crates/worker-client`) and the runtime worker (`runtime/worker/`), and the files the worker exchanges with the harness inside MicroHs. Version 1. The plan behind it is `docs/phase2-plan.md`.
+
+`runtime/protocol/fixtures/` holds one example of every message. The JavaScript checks (`runtime/worker/protocol.js`) and the Rust types (`crates/worker-client/src/protocol.rs`) are both tested against it, so a change to one side that the other doesn't follow fails a test. Change a message here, in the fixtures, and on both sides, in the same commit.
+
+## Rules
+
+- Every message is one JSON object with `"protocol": 1` and a `type`.
+- A message with another `protocol` number is a **version mismatch**, reported as such (a `crash` of kind `protocol`). The client then stops at once: it doesn't replace the worker, and every waiting run gets that crash as its answer. Worker and client ship in the same static bundle, so this only happens with a stale cache.
+- An optional field that is `null` counts as absent.
+- Fields a side doesn't know are ignored, so fields can be added within version 1. Removing a field, renaming one, or changing what one means needs version 2.
+- **Exactly one answer per run.** Every `run` the client sends ends in one `result` from the worker, or in a `timeout` or `crash` that the client reports itself. A message for a run that already has its answer is dropped.
+- Run ids are positive, at most 2^53 - 1 (JavaScript's largest safe integer), and increase for the life of the client, across workers.
+
+## Main thread to worker
+
+| `type` | Fields | Meaning |
+| --- | --- | --- |
+| `init` | `heap` (string, `+RTS -H` syntax: `32M`), `stack` (optional, `+RTS -K` syntax: `4M`), `engine` (`id`, `buildUrl`, `harnessUrl`, `harnessVersion`) | Sent once, first. The worker loads MicroHs only after it. |
+| `run` | `runId`, `source`, `examples` (list of strings), `options` (object, optional) | Compile the source if it changed since the last good compile, then run the harness on the examples. `options` goes to the engine. For harness version 1: `limit` (characters of each `show`n value to keep, 0 for all, default 200), `cap` (the trace's event cap, default 2000) and `tokens` (`true` for token events, default `false`). |
+| `cancel` | `runId` | Stop that run if it is still going. Ignored for any other run. |
+
+## Worker to main thread
+
+| `type` | Fields | Meaning |
+| --- | --- | --- |
+| `ready` | `bootMs`, `engine` (`id`, `harnessVersion`), `heap`, `stack` (if `init` set one), `memoryBytes` | Booted and takes runs. `memoryBytes` is the wasm memory's size. |
+| `compiled` | `runId`, `ok` | Compiling ended. Not sent when only the examples changed (the module isn't recompiled then). |
+| `result` | `runId`, `phase`, the phase's fields, `timings` | The run's answer. |
+| `crash` | `kind`, `reason` | The runtime is gone. The client terminates and replaces this worker. |
+
+### Result phases
+
+| `phase` | Fields | When |
+| --- | --- | --- |
+| `run` | `json` | The harness ran. `json` is its document as a string; the runtime only checks that it parses. |
+| `compile` | `diagnostics`, `output` | The module didn't compile. |
+| `runtime-error` | `message`, `output` | The parser threw (`error`, `undefined`, `head []`) while the harness ran. |
+| `rejected` | `diagnostics` | The source guard refused the module before compiling. |
+| `cancelled` | none | Stopped by a `cancel`. |
+
+A diagnostic is `{ "line", "column", "message" }`. Lines and columns count from 1; either can be `null`, because MicroHs gives some errors without a location. `timings` holds milliseconds for whichever parts ran: `write`, `compile`, `run`, `total`.
+
+### Crash kinds
+
+| `kind` | From |
+| --- | --- |
+| `oom` | MicroHs's `ERR: Out of memory` or `heap exhausted` |
+| `stack` | MicroHs's `ERR: stack overflow` |
+| `trap` | a wasm trap or emscripten abort (`unreachable`) |
+| `exit` | the runtime exited for another reason |
+| `load` | the MicroHs scripts or the harness failed to load |
+| `protocol` | a message with another protocol version |
+| `internal` | the worker's own code failed |
+
+The client adds two outcomes the worker can't report itself: `timeout` (no answer within the run timeout) and a crash of kind `boot` (no `ready` within the boot timeout).
+
+## How a cancel works
+
+The worker stops a run with Ctrl-C (`set_input_char(3)`), which makes MicroHs throw `UserInterrupt` at its next check, about every 32 ms while it evaluates. The REPL catches exceptions only while it evaluates an expression; an interrupt that lands while it imports, compiles or reads a line ends the REPL ("uncaught exception: user interrupt"). A random-cancel stress test on the real build hit that within 30 cancels before the rules below. So (`runtime/worker/runtime.js`, `harnessMain`):
+
+- The harness runs as `putStrLn "@@RUN<nonce>@@" >> Harness.main >> <wait>`. Ctrl-C is sent only between the `@@RUN` line and the harness's result, and only once.
+- A cancel that comes earlier waits: during the import it skips the harness altogether, and during the compile of the expression it waits for the `@@RUN` line. A compile can't loop, so this costs at most the rest of a compile (about 0.5 s).
+- An interrupt sent just before the harness finishes can still be pending when it returns. The `<wait>` loops while `ex/cancel` holds `1`, still inside the evaluation, until the pending interrupt ends it. The worker writes `1` there just before it sends Ctrl-C, and JavaScript and the wasm share one thread, so the wait loops only when an interrupt is on its way.
+- After a cancel the next run imports again.
+
+A run is answered `cancelled` even if it finished first. The client terminates a worker whose cancel isn't answered within its grace (3 s by default).
+
+## Recycling
+
+MicroHs's REPL gets slower with every module it compiles (about 14 ms more per later edit on the test VM, from both the import and the harness compile), and `:clear` breaks it. So the client replaces a worker once it has compiled 20 modules (`recycle_after`), at its first moment with no run in flight and none waiting. The next run waits for the new worker's boot.
+
+## Harness I/O, version 1
+
+How the worker talks to the harness inside MicroHs (the engine adapter, `runtime/worker/engine-v1.js`). The harness is `Text.Parsec.Trace.Run.runExamples` from `parsec-traced`. A change to this I/O means a new adapter and `harnessVersion`, and nothing else in the runtime. (Version 0 was the Phase 0 spike's harness, without the trace; nothing speaks it now.)
+
+Before each run the worker writes into MEMFS, in the REPL's working directory:
+
+| File | Contents |
+| --- | --- |
+| `UserParser.hs` | The user's module |
+| `Harness.hs` | The harness. Written before every run; the REPL compares files by MD5, so the same bytes are not compiled again |
+| `ex/n` | The number of examples |
+| `ex/0`, `ex/1`, … | Each example, UTF-8 |
+| `ex/limit` | `options.limit` (default 200) |
+| `ex/cap` | `options.cap`, or empty for the harness's default (2000) |
+| `ex/tokens` | `1` or `0` from `options.tokens`, or empty for the default (`0`) |
+| `ex/nonce` | 16 random hex digits, new for every run |
+
+Then it types `import Harness` (only when the source changed) and `Harness.main`. The worker finds the end of each command it types by typing a second line after it, `:delete p101-<16 random hex digits>`, new for every command: the REPL echoes it with its prompt and does nothing else (no definition starts with that text). Only a stdout line equal to the prompt and that marker ends the command, so nothing the user's code prints, which it cannot predict, can end it early. The harness prints one line, `@@BEGIN<nonce>@@<json>@@END<nonce>@@`, and escapes every `@` inside the JSON as `\u0040`, so no text the parser prints itself (`Debug.Trace`) can pass for the result. The JSON is the trace, version 1 of the contract in [build-plan.md](build-plan.md) (Rust types in `crates/trace-contract`); the adapter checks only its `version` field. A line with the begin marker and no end marker means the parser threw while the harness printed: that is a `runtime-error`, never a partial result.

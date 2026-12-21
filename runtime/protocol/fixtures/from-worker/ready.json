@@ -1,0 +1,1 @@
+{"protocol": 1, "type": "ready", "bootMs": 842.5, "engine": {"id": "parsec-traced", "harnessVersion": 1}, "heap": "32M", "stack": "4M", "memoryBytes": 470024192}

@@ -1,0 +1,82 @@
+// The engine adapter for harness I/O version 1 (docs/runtime-protocol.md):
+// which files a run writes into MEMFS, and how its output becomes a result.
+// The harness is Text.Parsec.Trace.Run (parsec-traced) and prints the trace,
+// version 1; nothing else in the runtime knows what the harness prints.
+//
+// Works in a Web Worker (importScripts) and in Node (require).
+/* global module */
+(function (root) {
+  'use strict';
+
+  const VERSION = 1;
+  const EXCEPTION = '*** Exception: ';
+
+  /**
+   * The files one run writes, apart from UserParser.hs and Harness.hs.
+   * @param {{ examples: string[], options?: { limit?: number | null, cap?: number | null, tokens?: boolean | null } }} req
+   * @param {string} nonce
+   * @returns {Record<string, string>}
+   */
+  function files(req, nonce) {
+    const o = req.options ?? {};
+    /** @type {Record<string, string>} */
+    const out = { 'ex/n': String(req.examples.length), 'ex/limit': String(o.limit ?? 200), 'ex/nonce': nonce };
+    // Always written, since MEMFS keeps the last run's files: an empty file
+    // is the harness's own default (a cap of 2000, no token events).
+    out['ex/cap'] = o.cap == null ? '' : String(o.cap);
+    out['ex/tokens'] = o.tokens == null ? '' : (o.tokens ? '1' : '0');
+    req.examples.forEach((e, i) => { out['ex/' + i] = e; });
+    return out;
+  }
+
+  /**
+   * The harness prints @@BEGIN<nonce>@@<json>@@END<nonce>@@ on one line and
+   * escapes every '@' inside the JSON, so neither the JSON nor anything the
+   * parser prints itself (Debug.Trace) can contain this run's markers. The
+   * result is the last line that ends with the end marker, from its last
+   * begin marker. A line with the begin marker and no end marker means the
+   * parser threw while the harness printed: a runtime error, never a partial
+   * result.
+   * @param {string[]} lines what `Harness.main` printed
+   * @param {string} nonce
+   * @returns {{ phase: 'run', json: string } | { phase: 'runtime-error', message: string, output: string[] }}
+   */
+  function result(lines, nonce) {
+    const BEGIN = '@@BEGIN' + nonce + '@@', END = '@@END' + nonce + '@@';
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i];
+      const start = line.lastIndexOf(BEGIN);
+      if (start >= 0 && line.endsWith(END) && start + BEGIN.length <= line.length - END.length) {
+        const json = line.slice(start + BEGIN.length, line.length - END.length);
+        /** @type {any} */
+        let doc;
+        try { doc = JSON.parse(json); } catch { return runtimeError(lines, 'the harness printed text that is not JSON'); }
+        if (doc === null || typeof doc !== 'object' || doc.version !== VERSION) {
+          return runtimeError(lines, 'the harness printed JSON of another version');
+        }
+        return { phase: 'run', json };
+      }
+    }
+    return runtimeError(lines, 'the harness printed no result');
+  }
+
+  // The message of the last exception the run printed, or the fallback.
+  // The last: the REPL reports the exception after anything the user's code
+  // printed, and that could look like an exception too (Debug.Trace).
+  /**
+   * @param {string[]} lines
+   * @param {string} fallback
+   */
+  function runtimeError(lines, fallback) {
+    let message = fallback;
+    for (const line of lines) {
+      const at = line.indexOf(EXCEPTION);
+      if (at >= 0) message = line.slice(at + EXCEPTION.length);
+    }
+    return { phase: /** @type {'runtime-error'} */ ('runtime-error'), message, output: lines };
+  }
+
+  const api = { VERSION, files, result };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.P101EngineV1 = api;
+})(typeof self !== 'undefined' ? self : globalThis);

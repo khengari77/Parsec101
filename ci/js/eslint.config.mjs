@@ -1,4 +1,4 @@
-// ESLint for the hand-written JavaScript (spike/ today, the app's JS glue later).
+// ESLint for the hand-written JavaScript (spike/, runtime/, and the app's JS glue later).
 // Run from the repository root on the tracked files:
 //   npx --prefix ci/js eslint -c ci/js/eslint.config.mjs $(git ls-files '*.js' '*.cjs' '*.mjs')
 import js from '@eslint/js';

@@ -19,6 +19,6 @@
     "typeRoots": ["./node_modules/@types"],
     "skipLibCheck": true
   },
-  "include": ["../*.cjs", "../../spike/**/*.js", "../../spike/**/*.cjs", "../../spike/**/*.mjs", "../../app/**/*.js"],
+  "include": ["../*.cjs", "../../spike/**/*.js", "../../spike/**/*.cjs", "../../spike/**/*.mjs", "../../runtime/**/*.js", "../../runtime/**/*.cjs", "../../runtime/**/*.mjs", "../../app/**/*.js"],
   "exclude": ["../../**/node_modules/**", "../../**/dist/**", "../../target/**"]
 }

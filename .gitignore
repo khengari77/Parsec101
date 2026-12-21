@@ -1,3 +1,6 @@
+# npm packages (ci/js, spike/bench, runtime/e2e)
+node_modules/
+
 # Build outputs of the Phase 0 spike scripts
 dist-mcabal/
 *.o

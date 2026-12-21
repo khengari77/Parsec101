@@ -1,0 +1,1 @@
+{"protocol": 1, "type": "ready", "bootMs": 0, "engine": {"id": "x", "harnessVersion": 1, "parsec": "traced"}, "heap": "16M", "memoryBytes": 0, "addedLater": [1, 2]}

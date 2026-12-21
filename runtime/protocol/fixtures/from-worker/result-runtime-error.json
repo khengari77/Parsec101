@@ -1,0 +1,1 @@
+{"protocol": 1, "type": "result", "runId": 9, "phase": "runtime-error", "message": "Prelude.head: empty list", "output": ["*** Exception: Prelude.head: empty list"], "timings": {"total": 300}}

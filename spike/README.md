@@ -59,14 +59,13 @@ node spike/bench/runaway.cjs http://127.0.0.1:8101 /path/to/chrome runaway.json 
 node spike/web/session-test.cjs ~/p101-build/parsec
 
 # 7. QuickCheck differential tests (needs ghc with QuickCheck, and node).
-#    With no grammars it runs the ones that must pass: date json:json-exact
-#    expr:expr-exact (GRAMMAR:GENERATORS; the -exact generators avoid the known
-#    MicroHs Double rounding difference). GHC compiles the same parsec as
-#    MicroHs, parsec-traced/ from this repository.
+#    With no grammars it runs the ones that must pass: date json expr.
+#    GHC compiles the same parsec as MicroHs, parsec-traced/ from this
+#    repository.
 spike/scripts/quickcheck.sh ~/p101-build/parsec 200
-#    These are expected to FAIL, showing the known differences (#17):
-#    json and expr (Double rounding) and ints (32-bit Int).
-spike/scripts/quickcheck.sh ~/p101-build/parsec 200 json expr ints
+#    This one is expected to FAIL: Int is 32 bits in the browser build, as on
+#    GHC's wasm32 backend (#17).
+spike/scripts/quickcheck.sh ~/p101-build/parsec 200 ints
 ```
 
 The worker takes the MicroHs heap size in cells as a URL parameter (`heap=32M`),

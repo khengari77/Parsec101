@@ -1,0 +1,1 @@
+{"protocol": 1, "type": "run", "runId": 7, "source": "module UserParser (parser) where\nimport Text.Parsec\nparser = many1 digit\n", "examples": ["123", "١٢x", ""], "options": {"limit": 200}}
