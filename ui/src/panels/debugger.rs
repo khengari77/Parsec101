@@ -443,8 +443,8 @@ impl Nav {
         let Some(s) = self.step() else { return false };
         let close = self.cur.with_untracked(|c| {
             let c = c.as_ref()?;
-            let n = c.tree.node(c.tree.of_event[s]);
-            (c.example.attempts[s].ev == Event::Enter).then_some(n.close).flatten()
+            let n = c.tree.node(*c.tree.of_event.get(s)?);
+            (c.example.attempts.get(s)?.ev == Event::Enter).then_some(n.close).flatten()
         });
         match close {
             Some(close) => self.step_to(close),
@@ -457,7 +457,7 @@ impl Nav {
         let Some(s) = self.step() else { return false };
         let target = self.cur.with_untracked(|c| {
             let c = c.as_ref()?;
-            let n = c.tree.node(c.tree.of_event[s]);
+            let n = c.tree.node(*c.tree.of_event.get(s)?);
             let p = n.parent.filter(|&p| p != ROOT)?;
             Some(c.tree.node(p).close.unwrap_or(c.example.attempts.len() - 1))
         });

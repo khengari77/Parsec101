@@ -115,7 +115,8 @@ fn trace_line(state: AppState, doc: &TraceDoc) -> Line {
     let text = format!("{ok} of {total} examples parse");
     let selected = state.selected_example.get();
     let index = state.examples.with(|ex| ex.iter().position(|e| e.id == selected)).unwrap_or(0);
-    let example = doc.examples.get(index);
+    let input = state.examples.with(|ex| ex.get(index).map(|e| e.text.clone()));
+    let example = doc.examples.get(index).filter(|e| Some(&e.input) == input.as_ref());
     if let Some(t) = doc.examples.iter().position(|e| e.truncated) {
         let cap = state.options.with(|o| o.cap).unwrap_or(DEFAULT_CAP);
         return Line {

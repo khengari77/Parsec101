@@ -19,6 +19,14 @@ pub const VERSION: u64 = 1;
 
 /// The most a fragment may inflate to, so a crafted link can't eat the tab's memory.
 const MAX_JSON_BYTES: usize = 4 << 20;
+/// The bounds of the cap and the limit, in Settings and in a link, so a
+/// typo or a crafted link can't ask for a trace the tab can't hold.
+pub const MAX_CAP: u64 = 50_000;
+pub const MAX_LIMIT: u64 = 100_000;
+/// What a link may hold, so a crafted one can't freeze the tab: each example
+/// is a tab, a table row and part of every run.
+const MAX_EXAMPLES: usize = 100;
+const MAX_SOURCE_BYTES: usize = 256 << 10;
 
 /// What an example is expected to do (mirrors `state::Expect`, which only
 /// builds on wasm).
@@ -109,9 +117,16 @@ pub fn from_json(value: &Value) -> Result<Link, String> {
         None => String::new(),
         Some(s) => s.as_str().ok_or("src isn't a string")?.to_owned(),
     };
+    if src.len() > MAX_SOURCE_BYTES {
+        return Err(format!("the source is over {} KiB", MAX_SOURCE_BYTES >> 10));
+    }
     let mut ex = Vec::new();
     if let Some(list) = obj.get("ex") {
-        for (i, entry) in list.as_array().ok_or("ex isn't a list")?.iter().enumerate() {
+        let list = list.as_array().ok_or("ex isn't a list")?;
+        if list.len() > MAX_EXAMPLES {
+            return Err(format!("{} test strings, at most {MAX_EXAMPLES}", list.len()));
+        }
+        for (i, entry) in list.iter().enumerate() {
             ex.push(example(entry).map_err(|e| format!("ex[{i}]: {e}"))?);
         }
     }
@@ -126,6 +141,12 @@ pub fn from_json(value: &Value) -> Result<Link, String> {
         };
         opt.limit = num("limit")?;
         opt.cap = num("cap")?;
+        if opt.limit.is_some_and(|n| n > MAX_LIMIT) {
+            return Err(format!("opt.limit is over {MAX_LIMIT}"));
+        }
+        if opt.cap.is_some_and(|n| !(1..=MAX_CAP).contains(&n)) {
+            return Err(format!("opt.cap isn't 1 to {MAX_CAP}"));
+        }
         opt.tokens = match o.get("tokens") {
             None | Some(Value::Null) => false,
             Some(b) => b.as_bool().ok_or("opt.tokens isn't a boolean")?,
@@ -247,6 +268,66 @@ mod web {
                 false
             }
         }
+    }
+
+    /// Where the work in progress is kept between visits, in the link's
+    /// encoding, so it is read back through the same checks as a link.
+    const DRAFT_KEY: &str = "p101-draft";
+
+    fn storage() -> Option<web_sys::Storage> {
+        window().local_storage().ok().flatten()
+    }
+
+    /// Restores the work saved by [`autosave`]. `false` when there is none
+    /// or it doesn't decode.
+    pub fn restore_draft(state: &AppState) -> bool {
+        let Some(text) = storage().and_then(|s| s.get_item(DRAFT_KEY).ok().flatten()) else {
+            return false;
+        };
+        match decode(&text) {
+            Ok(link) => {
+                apply(state, link);
+                true
+            }
+            Err(why) => {
+                leptos::logging::warn!("Parsec101: ignoring the saved draft: {why}");
+                false
+            }
+        }
+    }
+
+    /// Keeps the page's state in step with the outside, half a second after
+    /// the last edit: saves it as the draft, and drops a share fragment it no
+    /// longer matches (a reload would bring back the shared version). A
+    /// link pasted into the address bar of an open page is restored.
+    pub fn autosave(state: AppState) {
+        let pending = StoredValue::new(None::<TimeoutHandle>);
+        Effect::new(move |_| {
+            state.source.track();
+            state.examples.track();
+            state.options.track();
+            if let Some(h) = pending.get_value() {
+                h.clear();
+            }
+            let handle = set_timeout_with_handle(
+                move || {
+                    let link = from_state(&state);
+                    let hash = window().location().hash().unwrap_or_default();
+                    if hash.len() > 1 && decode(&hash).ok().as_ref() != Some(&link) {
+                        clear_fragment();
+                    }
+                    if let Some(s) = storage() {
+                        let _ = s.set_item(DRAFT_KEY, &encode(&link));
+                    }
+                },
+                std::time::Duration::from_millis(500),
+            );
+            pending.set_value(handle.ok());
+        });
+        let listener = window_event_listener(leptos::ev::hashchange, move |_| {
+            restore(&state);
+        });
+        on_cleanup(move || listener.remove());
     }
 
     /// The page's URL without `fixture` in the query and without fragment:
@@ -389,6 +470,24 @@ mod tests {
         for n in 0..good.len() {
             let _ = decode(&good[..n]);
         }
+    }
+
+    #[test]
+    fn refuses_options_and_sizes_settings_would_refuse() {
+        let bad = [
+            json!({"v": 1, "opt": {"cap": 9_007_199_254_740_993_u64}}),
+            json!({"v": 1, "opt": {"cap": 0}}),
+            json!({"v": 1, "opt": {"cap": 50_001}}),
+            json!({"v": 1, "opt": {"limit": 100_001}}),
+            json!({"v": 1, "ex": vec![json!([""]); MAX_EXAMPLES + 1]}),
+            json!({"v": 1, "src": "x".repeat(MAX_SOURCE_BYTES + 1)}),
+        ];
+        for v in bad {
+            assert!(from_json(&v).is_err(), "accepted {v}");
+        }
+        let edge =
+            json!({"v": 1, "opt": {"cap": 50_000, "limit": 100_000}, "ex": vec![json!([""]); MAX_EXAMPLES]});
+        assert!(from_json(&edge).is_ok());
     }
 
     #[test]

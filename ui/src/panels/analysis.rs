@@ -32,15 +32,22 @@ pub fn selected_index(state: AppState) -> Memo<usize> {
     })
 }
 
-/// The selected example of `last_trace`, or `None` with no trace.
+/// The selected example's entry in `last_trace`, or `None` when the trace
+/// has none for it. An entry for other text counts only while a run is
+/// pending (`stale`), when the panels show it dimmed as the last run's.
 pub fn current(state: AppState) -> Memo<Option<Arc<Current>>> {
     let index = selected_index(state);
     Memo::new(move |_| {
         let i = index.get();
+        let text = state.examples.with(|ex| ex.get(i).map(|e| e.text.clone()))?;
+        let stale = state.stale.get();
         state.last_trace.with(|doc| {
-            let doc = doc.as_ref()?;
-            let example = doc.examples.get(i).or_else(|| doc.examples.first())?.clone();
-            let index = if i < doc.examples.len() { i } else { 0 };
+            let example = doc.as_ref()?.examples.get(i)?;
+            if !stale && example.input != text {
+                return None;
+            }
+            let example = example.clone();
+            let index = i;
             let tree = derive::attempt_tree(&example.attempts);
             let error_step = derive::error_step(&example);
             let cps = example.input.chars().collect();

@@ -9,9 +9,7 @@ use leptos::prelude::*;
 /// The engine's defaults when an option is left out (docs/runtime-protocol.md).
 const DEFAULT_CAP: u64 = 2000;
 const DEFAULT_LIMIT: u64 = 200;
-/// Bounds, so a typo can't ask for a trace the tab can't hold.
-const MAX_CAP: u64 = 50_000;
-const MAX_LIMIT: u64 = 100_000;
+use crate::permalink::{MAX_CAP, MAX_LIMIT};
 
 /// `text` as a whole number in `range`, or `None`.
 fn parse(text: &str, range: std::ops::RangeInclusive<u64>) -> Option<u64> {

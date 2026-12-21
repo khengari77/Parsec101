@@ -108,7 +108,9 @@ pub fn SourcePanel(
             aria-label="Grammar"
             node_ref=node_ref
             style=move || match height.get() {
-                Some(h) => format!("flex: 0 0 {h:.0}px"),
+                // In a smaller window than the one it was dragged in, the
+                // test string keeps the room the splitter leaves it.
+                Some(h) => format!("flex: 0 0 {h:.0}px; max-height: max(120px, calc(100% - 300px))"),
                 None => "flex: 1 1 55%".to_string(),
             }
         >

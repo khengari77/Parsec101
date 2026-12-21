@@ -38,7 +38,13 @@ impl Sizes {
         let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
         let get =
             |k: &str| v.get(k).and_then(serde_json::Value::as_f64).filter(|n| n.is_finite() && *n > 0.0);
-        Self { left: get("left"), right: get("right"), grammar: get("grammar") }
+        // The drag bounds below; a saved size outside them (an old or edited
+        // value) would cover the page.
+        Self {
+            left: get("left").map(|w| w.clamp(196.0, 300.0)),
+            right: get("right").map(|w| w.clamp(300.0, 520.0)),
+            grammar: get("grammar").map(|h| h.max(120.0)),
+        }
     }
 
     fn save(self) {
@@ -191,11 +197,22 @@ pub fn Layout() -> impl IntoView {
     }
 }
 
+/// Whether the key went to an editor, an input or a text area.
+fn in_editable(e: &web_sys::KeyboardEvent) -> bool {
+    e.target()
+        .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        .and_then(|el| el.closest(".cm-editor, input, textarea, select, [contenteditable]").ok().flatten())
+        .is_some()
+}
+
 /// The page's shortcuts: Ctrl/Cmd+Enter runs now, Ctrl/Alt+1..9 picks a
 /// test string, Ctrl+B folds the left rail, Esc clears the selected span.
 fn keyboard(left_collapsed: RwSignal<bool>) {
     let state = use_app_state();
     let handle = window_event_listener(ev::keydown, move |e: web_sys::KeyboardEvent| {
+        if e.is_composing() {
+            return;
+        }
         let key = e.key();
         let mod_key = e.ctrl_key() || e.meta_key();
         if mod_key && key == "Enter" {
@@ -215,7 +232,8 @@ fn keyboard(left_collapsed: RwSignal<bool>) {
             }
             return;
         }
-        if mod_key && !e.shift_key() && !e.alt_key() && key.eq_ignore_ascii_case("b") {
+        // Not while typing: Ctrl+B moves the cursor in editors on macOS.
+        if mod_key && !e.shift_key() && !e.alt_key() && key.eq_ignore_ascii_case("b") && !in_editable(&e) {
             e.prevent_default();
             left_collapsed.update(|c| *c = !*c);
             return;
