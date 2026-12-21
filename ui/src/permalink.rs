@@ -196,13 +196,49 @@ pub fn decode(fragment: &str) -> Result<Link, String> {
     from_json(&value)
 }
 
+/// When `autosave` may write the draft. The page's state
+/// first comes from a share link, the draft or the defaults, and later
+/// perhaps from a link pasted into the address bar. None of that is the
+/// visitor's work: saving it would replace their draft with someone else's
+/// shared version. So nothing is saved until the state differs from what was
+/// last restored, and from then on every change is.
+#[cfg(any(test, target_arch = "wasm32"))]
+#[derive(Debug)]
+pub struct DraftGate {
+    /// What the page was last set to from outside, until the first edit.
+    restored: Option<Link>,
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+impl DraftGate {
+    /// The gate for a page whose state was just set to `link`.
+    #[must_use]
+    pub fn new(link: Link) -> Self {
+        Self { restored: Some(link) }
+    }
+
+    /// The page's state was set to `link` from outside again.
+    pub fn restored(&mut self, link: Link) {
+        self.restored = Some(link);
+    }
+
+    /// Whether to save `now` as the draft.
+    pub fn should_save(&mut self, now: &Link) -> bool {
+        if self.restored.as_ref() == Some(now) {
+            return false;
+        }
+        self.restored = None;
+        true
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 pub use web::*;
 
 /// The browser half: the page's URL and the state.
 #[cfg(target_arch = "wasm32")]
 mod web {
-    use super::{Link, LinkExample, LinkExpect, LinkOptions, decode, encode};
+    use super::{DraftGate, Link, LinkExample, LinkExpect, LinkOptions, decode, encode};
     use crate::state::{AppState, ExampleInput, Expect, Options};
     use leptos::prelude::*;
 
@@ -297,11 +333,14 @@ mod web {
     }
 
     /// Keeps the page's state in step with the outside, half a second after
-    /// the last edit: saves it as the draft, and drops a share fragment it no
-    /// longer matches (a reload would bring back the shared version). A
-    /// link pasted into the address bar of an open page is restored.
+    /// the last edit: saves it as the draft once the visitor has changed it
+    /// ([`DraftGate`]), and drops a share fragment it no longer matches (a
+    /// reload would bring back the shared version). A link pasted into the
+    /// address bar of an open page is restored. Call it after the state has
+    /// been restored.
     pub fn autosave(state: AppState) {
         let pending = StoredValue::new(None::<TimeoutHandle>);
+        let gate = StoredValue::new(DraftGate::new(from_state(&state)));
         Effect::new(move |_| {
             state.source.track();
             state.examples.track();
@@ -316,7 +355,9 @@ mod web {
                     if hash.len() > 1 && decode(&hash).ok().as_ref() != Some(&link) {
                         clear_fragment();
                     }
-                    if let Some(s) = storage() {
+                    if gate.try_update_value(|g| g.should_save(&link)) == Some(true)
+                        && let Some(s) = storage()
+                    {
                         let _ = s.set_item(DRAFT_KEY, &encode(&link));
                     }
                 },
@@ -325,7 +366,9 @@ mod web {
             pending.set_value(handle.ok());
         });
         let listener = window_event_listener(leptos::ev::hashchange, move |_| {
-            restore(&state);
+            if restore(&state) {
+                gate.update_value(|g| g.restored(from_state(&state)));
+            }
         });
         on_cleanup(move || listener.remove());
     }
@@ -388,6 +431,24 @@ mod tests {
             ],
             opt: LinkOptions { limit: Some(0), cap: Some(5), tokens: true },
         }
+    }
+
+    #[test]
+    fn the_draft_waits_for_an_edit_after_each_restore() {
+        let shared = sample();
+        let mut edited = sample();
+        edited.src.push_str("-- mine\n");
+        let mut gate = DraftGate::new(shared.clone());
+        // The restored state, however often autosave looks at it.
+        assert!(!gate.should_save(&shared));
+        assert!(!gate.should_save(&shared));
+        // An edit, and from then on every state, even the restored one again.
+        assert!(gate.should_save(&edited));
+        assert!(gate.should_save(&shared));
+        // A link pasted into the address bar: the same again.
+        gate.restored(edited.clone());
+        assert!(!gate.should_save(&edited));
+        assert!(gate.should_save(&shared));
     }
 
     #[test]

@@ -234,6 +234,11 @@ async function worker(browser, origin) {
   await page.mouse.move(0, 0);
 
   // 5. Share, then open the link in a fresh page.
+  /** @param {import('playwright').Page} p */
+  const draftOf = (p) => p.evaluate(() => localStorage.getItem('p101-draft'));
+  // The draft so far, which the shared version below differs from.
+  const ownDraft = await draftOf(page);
+  await check('draft: an edit saves a draft', typeof ownDraft === 'string' && ownDraft.length > 20, ownDraft);
   before = await runs(page);
   await source.click();
   await page.keyboard.press('ControlOrMeta+Home');
@@ -250,6 +255,8 @@ async function worker(browser, origin) {
 
   const fresh = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   await fresh.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+  // The fresh page's visitor has a draft of their own.
+  await fresh.addInitScript((d) => { if (d && !localStorage.getItem('p101-draft')) localStorage.setItem('p101-draft', d); }, ownDraft);
   const page2 = await newPage(fresh, errors, 'shared link');
   await page2.goto(link);
   ms = await settle(page2, 0, BOOT_MS);
@@ -259,6 +266,19 @@ async function worker(browser, origin) {
   await check('share: the source is restored', gotSource === sharedSource && gotSource.startsWith('-- shared by the smoke test'),
     { lines: gotSource.split('\n').length, want: sharedSource.split('\n').length, head: gotSource.slice(0, 60) });
   await check('share: the test string is restored', gotTest === sharedTest, { got: gotTest, want: sharedTest });
+  // Opening the link leaves the visitor's draft alone (autosave waits 500 ms
+  // after a change); their first edit replaces it.
+  await page2.waitForTimeout(1500);
+  let draft = await draftOf(page2);
+  await check('share: opening a link keeps the draft', draft === ownDraft, { got: (draft || '').slice(0, 60), want: (ownDraft || '').slice(0, 60) });
+  before = await runs(page2);
+  await page2.locator('[data-panel="source"] .cm-content').first().click();
+  await page2.keyboard.press('ControlOrMeta+Home');
+  await page2.keyboard.insertText('-- edited after opening the link\n');
+  await settle(page2, before, RUN_MS);
+  await page2.waitForTimeout(1000);
+  draft = await draftOf(page2);
+  await check('share: an edit after opening a link saves the draft', typeof draft === 'string' && draft !== ownDraft, (draft || '').slice(0, 60));
 
   await check('worker: no page errors, console errors or failed requests', errors.length === 0, errors);
   await fresh.close();
