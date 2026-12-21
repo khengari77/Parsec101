@@ -76,7 +76,13 @@ Tests of our own, in `test-traced/`:
 
 The QuickCheck suites read `P101_QC_SCALE` (multiplies the number of cases)
 and `P101_QC_SEED` (fixed seed; random when unset, and a failure prints the
-seed to replay).
+seed to replay). Each property runs exactly its count of cases (500 in
+`parsec-traced-trace`, 1000 in `parsec-traced-diff`) times `P101_QC_SCALE`,
+and the test fails if QuickCheck ran a different number. Its coverage (the
+`cover` lines, such as how many cases parse) is then checked in a second
+run with `checkCoverage`, which ignores the count and runs until QuickCheck
+is statistically sure: from 100 cases, as many more as it needs, whatever
+`P101_QC_SCALE` is.
 
 Rules:
 

@@ -47,7 +47,9 @@ cargo-deny checks licences, bans and sources on every pull request. It checks Ru
 
 Pull requests and pushes use a fixed seed (`P101_QC_SEED` in the workflow), so a result never changes on a re-run and an unrelated pull request can't turn red by chance. The weekly run uses random seeds and multiplies every property's case count by `P101_QC_SCALE` (5). The differential test, the fork's QuickCheck suites (`parsec-traced-trace`, `parsec-traced-diff`) and the Rust property tests read both variables. A failure prints how to replay it: the differential test prints the seed it used (drawn at random when `P101_QC_SEED` is unset) as `Replay with: P101_QC_SEED=...`, and the Rust tests print the seed.
 
-Pull requests run 40 differential cases per grammar; the weekly run 300. The plain `json` and `expr` generators and the `ints` grammar are left out on purpose: they show the known MicroHs differences (Double rounding, 32-bit `Int`), issue #17. Add them back when that is fixed.
+The case count is exactly how many cases a Haskell property runs: the differential test and the fork's suites compare QuickCheck's own count with it and fail if they differ. Coverage (`cover`, for example that enough generated inputs parse) is checked in a separate QuickCheck run with `checkCoverage`, because `checkCoverage` doesn't stop at the case count: it runs until it is statistically sure the coverage holds or doesn't. That run starts at 100 cases and takes as many more as it needs, whatever `P101_QC_SCALE` is. In the differential test it checks only the generator (GHC parses the generated inputs), so it doesn't use the browser build; in the fork's suites it runs the whole property again.
+
+Pull requests run 40 differential cases per grammar; the weekly run 300 times `P101_QC_SCALE`, so 1500. The plain `json` and `expr` generators and the `ints` grammar are left out on purpose: they show the known MicroHs differences (Double rounding, 32-bit `Int`), issue #17. Add them back when that is fixed.
 
 ## Kani proofs
 

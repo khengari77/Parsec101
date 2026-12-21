@@ -79,7 +79,9 @@ if (cd "$out/parsec-build" &&
   # parsec-traced-quadratic checks the same bug without one (parsec-traced/FORK.md).
   suites="$out/parsec-build/dist/build"
   # parsec-traced-trace (the trace) and parsec-traced-diff (against upstream)
-  # are QuickCheck properties: P101_QC_SCALE and P101_QC_SEED apply.
+  # are QuickCheck properties: P101_QC_SCALE and P101_QC_SEED apply. Each
+  # property runs exactly its case count times P101_QC_SCALE, then its
+  # coverage is checked in a separate checkCoverage run (parsec-traced/FORK.md).
   for s in parsec-tests parsec-issue127 parsec-issue175 parsec-traced-quadratic parsec-traced-space parsec-traced-trace parsec-traced-diff; do
     if "$suites/$s/$s" > "$out/$s.log" 2>&1; then echo "ok   $s"; else cat "$out/$s.log"; echo "FAIL $s"; status=1; fi
   done
