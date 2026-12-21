@@ -1,3 +1,4 @@
+{-# LANGUAGE CPP #-}
 -----------------------------------------------------------------------------
 -- |
 -- Module      :  Text.Parsec.Trace.Run
@@ -27,10 +28,13 @@ module Text.Parsec.Trace.Run
 
 import Control.Exception
     ( AsyncException, ErrorCall(..), SomeAsyncException, SomeException(..)
-    , displayException, evaluate, fromException, throwIO, try )
+    , displayException, evaluate, finally, fromException, throwIO, try )
+import qualified Data.ByteString as B
 import Data.Char ( isSpace )
 import Data.List ( nub )
 import Data.Maybe ( isJust )
+import qualified Data.Text as T
+import Data.Text.Encoding ( encodeUtf8 )
 import Data.Typeable ( cast )
 import System.IO
 import System.IO.Error ( isDoesNotExistError )
@@ -76,9 +80,12 @@ defaultRunOptions = RunOptions { runLimit = Just 200, runTrace = defaultTraceOpt
 -- asynchronous exception, such as the interrupt that cancels a run, stops
 -- the document: the line then ends where it was, with no END marker. A
 -- caller takes only a line with both markers as a result.
+--
+-- The document is written as bytes, each example encoded whole before it
+-- is written: under MicroHs a 'putStr' costs a C call for each character,
+-- which in the web build was most of the time a run took.
 runExamples :: Show a => Parsec String () a -> IO ()
 runExamples p = do
-    hSetEncoding stdout utf8
     n <- number "n" Nothing
     inputs <- mapM (required . show) [0 .. n - 1]
     limit <- number "limit" (Just 200)
@@ -89,10 +96,11 @@ runExamples p = do
               { runLimit = if limit <= 0 then Nothing else Just limit
               , runTrace = defaultTraceOptions { traceCap = cap, traceTokens = tokens /= 0 } }
     -- The same text as 'renderRun', one example at a time.
-    putStr ("@@BEGIN" ++ nonce ++ "@@" ++ runHead)
-    sequence_ (zipWith (\sep input -> putStr sep >> runExample o p input >>= putStr) ("" : repeat ",") inputs)
-    putStrLn (runTail ++ "@@END" ++ nonce ++ "@@")
-    hFlush stdout
+    withBytesOut $ \out -> do
+        out (bytes ("@@BEGIN" ++ nonce ++ "@@" ++ runHead))
+        sequence_ (zipWith (\sep input -> out (bytes sep) >> runExample o p input >>= evaluate . bytes >>= out)
+                           ("" : repeat ",") inputs)
+        out (bytes (runTail ++ "@@END" ++ nonce ++ "@@\n"))
   where
     required name = readEx name >>= maybe (missing name) return
     number :: String -> Maybe Int -> IO Int
@@ -106,6 +114,29 @@ runExamples p = do
                 Nothing -> ioError (userError ("ex/" ++ name ++ ": not a whole number: " ++ show s))
     missing name = ioError (userError ("ex/" ++ name ++ " is missing"))
     trim = reverse . dropWhile isSpace . reverse . dropWhile isSpace
+
+-- | The text as UTF-8. (No surrogate reaches it: 'jstrS' writes them as
+-- U+FFFD, as 'T.pack' would.)
+bytes :: String -> B.ByteString
+bytes = encodeUtf8 . T.pack
+
+-- | Runs the action with a way to write bytes to standard output, after
+-- what is already there. GHC's 'B.hPut' writes a handle's bytes as they
+-- are. MicroHs's 'stdout' re-encodes every byte as a character, so there
+-- the bytes go through a second, binary, handle on the same output, in
+-- 'AppendMode' so that it starts where 'stdout' left off even when that
+-- is a file. What was written is flushed even when the action throws (a
+-- cancel's interrupt), as 'stdout' would be: the REPL's report of the
+-- exception then follows the half-written line, as it always did.
+withBytesOut :: ((B.ByteString -> IO ()) -> IO a) -> IO a
+withBytesOut body = do
+    hFlush stdout
+#if defined(__MHS__)
+    h <- openBinaryFile "/dev/stdout" AppendMode
+    body (B.hPut h) `finally` hClose h
+#else
+    body (B.hPut stdout) `finally` hFlush stdout
+#endif
 
 -- | The file @ex/\<name>@, read whole as UTF-8, or 'Nothing' if there is
 -- no such file. Any other failure (unreadable, not UTF-8) is an 'IOError'
@@ -151,20 +182,26 @@ renderExample o p input = uncurry (exampleS input) (runOne o p input) ""
 -- throws): otherwise none, and 0 consumed. An asynchronous exception
 -- (the interrupt that cancels a run) is not caught.
 --
--- The trace and the value are evaluated before anything is returned, but
--- not the text: it is built as it is printed, from what was evaluated.
+-- The text is evaluated whole before it is returned, so nothing in it
+-- can throw once a caller starts to write it.
 runExample :: Show a => RunOptions -> Parsec String () a -> String -> IO String
 runExample o p input = do
     let (result, tr) = runOne o p input
     -- The trace first: the value throwing leaves it readable.
     t <- attempt (evaluate (forceTrace tr))
     r <- either (return . Left) (const (attempt (evaluate (either forceString forceString result)))) t
-    case r of
-        Right () -> return (exampleS input result tr "")
+    -- The text is built from what was just evaluated, so it can't throw;
+    -- this makes sure. If it did, the trace is left out of what follows.
+    w <- either (return . Left) (const (attempt (evaluated (exampleS input result tr "")))) r
+    case w of
+        Right s -> return s
         Left e -> do
-            m <- attempt (evaluate (let s = cut 2000 (message e) in forceString s `seq` s))
+            m <- attempt (evaluated (cut 2000 (message e)))
             let text = either (const "an exception, whose text threw another") id m
-            return (thrownS input text (either (const Nothing) (const (Just tr)) t) "")
+                kept = either (const Nothing) (const (either (const (Just tr)) (const Nothing) r)) t
+            return (thrownS input text kept "")
+  where
+    evaluated s = evaluate (forceString s) >> return s
 
 -- | The parse of one example: the error object's JSON or the value's
 -- 'show' (cut to the limit), and the trace.
