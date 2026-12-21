@@ -52,6 +52,20 @@ test('harness files: options become ex/limit, ex/cap and ex/tokens; unset ones a
   assert.strictEqual(engine.files({ examples: [], options: { tokens: false } }, 'N')['ex/tokens'], '0');
 });
 
+test('a run with fewer test strings removes the ex/<i> files an earlier run left', async () => {
+  // MEMFS keeps a file until it is removed: without this, the bytes of the
+  // largest run's test strings stay in memory for the worker's life.
+  const { runtime, files } = setup();
+  await run(runtime, { runId: 1, source: GOOD, examples: ['a', 'b', 'c'] });
+  assert.deepStrictEqual([files['ex/0'], files['ex/1'], files['ex/2']], ['a', 'b', 'c']);
+  const { r } = await run(runtime, { runId: 2, source: GOOD, examples: ['x'] });
+  assert.deepStrictEqual(JSON.parse(r.json).examples, ['x']);
+  assert.deepStrictEqual(Object.keys(files).filter((k) => /^ex\/\d+$/.test(k)), ['ex/0']);
+  await run(runtime, { runId: 3, source: GOOD, examples: [] });
+  assert.deepStrictEqual(Object.keys(files).filter((k) => /^ex\/\d+$/.test(k)), []);
+  for (const k of ['ex/n', 'ex/limit', 'ex/nonce', 'ex/cap', 'ex/tokens', 'ex/cancel', 'UserParser.hs', 'Harness.hs']) assert.ok(k in files, k);
+});
+
 test('a lone surrogate is written as U+FFFD, in the source and in test strings', async () => {
   // Emscripten writes a lone surrogate as bytes that aren't UTF-8, and
   // MicroHs then fails the whole run reading the file (hGetContents:

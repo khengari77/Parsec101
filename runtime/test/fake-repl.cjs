@@ -73,6 +73,11 @@ function fakeRepl(driver) {
        * @param {string} d
        */
       writeFile(p, d) { files[p] = d; },
+      /** @param {string} p */
+      unlink(p) {
+        if (!(p in files)) throw new Error('ENOENT ' + p);
+        delete files[p];
+      },
     },
     /** @param {number} b */
     _set_input_char(b) {

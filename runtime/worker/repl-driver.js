@@ -135,6 +135,14 @@
         FS.writeFile(path, data);
       }
     }
+
+    /** @param {string[]} paths files to remove; one that is already gone is skipped */
+    removeFiles(paths) {
+      const FS = this.Module.FS;
+      for (const path of paths) {
+        try { FS.unlink(path); } catch (e) { /* gone */ }
+      }
+    }
   }
 
   if (typeof module !== 'undefined' && module.exports) module.exports = { ReplDriver, PROMPT };
