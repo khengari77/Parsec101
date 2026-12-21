@@ -466,3 +466,33 @@ fn a_worker_that_compiled_enough_is_replaced_when_idle_with_nothing_waiting() {
     let out = s.message(900, 2, ready());
     assert_eq!(posted_runs(&out), vec![(2, d)]);
 }
+
+#[test]
+fn a_compile_that_fails_through_a_cancel_answers_with_its_errors() {
+    // The worker has already said compiled(false), so the client won't run
+    // that module again until it is edited: a bare Cancelled or TimedOut
+    // would leave the user with no errors to look at.
+    let failed = |run| FromWorker::Result {
+        run_id: run,
+        outcome: Outcome::Compile { diagnostics: vec![], output: vec!["boom".into()] },
+        timings: serde_json::Map::new(),
+    };
+    let errors = Answer::Done {
+        outcome: Outcome::Compile { diagnostics: vec![], output: vec!["boom".into()] },
+        timings: serde_json::Map::new(),
+    };
+    let mut s = booted(config(Supersede::Cancel, Spare::None));
+    // The user's cancel.
+    let (a, _) = s.run(20, req("broken"));
+    assert_eq!(posted_cancels(&s.cancel(100, a)), vec![(1, a)]);
+    assert_eq!(finished(&s.message(200, 1, failed(a))), vec![(a, errors.clone())]);
+    // A timeout's.
+    let (b, _) = s.run(300, req("broken"));
+    assert_eq!(posted_cancels(&s.tick(5_300)), vec![(1, b)]);
+    assert_eq!(finished(&s.message(5_400, 1, failed(b))), vec![(b, errors)]);
+    // A superseded run's errors are for a state the user has left.
+    let (c, _) = s.run(6_000, req("broken"));
+    let (_, out) = s.run(6_100, req("fixed"));
+    assert_eq!(posted_cancels(&out), vec![(1, c)]);
+    assert_eq!(finished(&s.message(6_200, 1, failed(c))), vec![(c, Answer::Superseded)]);
+}

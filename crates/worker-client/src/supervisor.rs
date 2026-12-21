@@ -556,6 +556,17 @@ impl Supervisor {
                     && f.run == run_id
                 {
                     let answer = match (f.cancel, outcome) {
+                        // A compile that failed while a user or timeout cancel
+                        // was on its way still answers with its errors: the
+                        // worker has already sent compiled(false), so the
+                        // client has no reason to run it again, and an answer
+                        // of Cancelled or TimedOut would lose the only copy of
+                        // the diagnostics. A superseded run's errors are for
+                        // source the user has already changed.
+                        (
+                            Some((CancelReason::User | CancelReason::Timeout, _)),
+                            outcome @ Outcome::Compile { .. },
+                        ) => Answer::Done { outcome, timings },
                         (Some((CancelReason::User, _)), _) => Answer::Cancelled,
                         (Some((CancelReason::Superseded, _)), _) => Answer::Superseded,
                         (Some((CancelReason::Timeout, _)), _) => Answer::TimedOut,
