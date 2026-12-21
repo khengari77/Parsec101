@@ -221,6 +221,8 @@ struct Runtime {
     clock: RunClock,
     client: Client,
     sched: Scheduler,
+    /// The editors' keys, hashed again only after an edit.
+    keys: crate::keys::Keys<Snapshot>,
     flight: Option<Flight>,
     /// The newest trace, and the newest error since it.
     results: Option<Finished>,
@@ -260,13 +262,15 @@ pub fn start(state: AppState) {
     config.run_timeout = RUN_TIMEOUT_MS;
     config.cancel_grace = CANCEL_GRACE_MS;
     let client = Client::new(&staged("worker"), config);
-    let sched = Scheduler::new(Timing::default(), snapshot(state), SyntaxHint::Unknown);
+    let keys = snapshot(state);
+    let sched = Scheduler::new(Timing::default(), keys, SyntaxHint::Unknown);
     let rt: Rt = Rc::new(RefCell::new(Runtime {
         state,
         raw,
         clock,
         client,
         sched,
+        keys: crate::keys::Keys::new(keys),
         flight: None,
         results: None,
         problem: None,
@@ -288,12 +292,16 @@ pub fn start(state: AppState) {
         state.source.track();
         state.examples.track();
         state.options.track();
+        edits.borrow_mut().keys.edited();
         step(&edits);
     });
     let run_now = rt.clone();
     Effect::new(move |first: Option<()>| {
         state.run_now.track();
         if first.is_some() {
+            // Its notice may come before the edits effect hears of the
+            // same click's edit, so hash now.
+            run_now.borrow_mut().keys.edited();
             sync(&run_now);
             run_now.borrow_mut().sched.run_now();
             step(&run_now);
@@ -314,8 +322,9 @@ fn sync(rt: &Rt) {
     let mut r = rt.borrow_mut();
     let now = millis(clock());
     let current = r.sched.current();
-    let next = snapshot(r.state);
-    let source = r.state.source;
+    let state = r.state;
+    let next = r.keys.get(|| snapshot(state));
+    let source = state.source;
     crate::syntax::tell_source(&mut r.sched, now, next.source, || {
         source.with_untracked(|s| crate::parsecheck::parses(s))
     });

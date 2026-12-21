@@ -176,11 +176,30 @@ pub fn newlines(text: &str) -> String {
     if text.contains('\r') { text.replace("\r\n", "\n").replace('\r', "\n") } else { text.to_owned() }
 }
 
+/// How hard a share link is deflated: it is made once, on a click, and
+/// goes into a URL, so it takes the smallest output.
+const LINK_LEVEL: u8 = 9;
+
+/// How hard the draft is deflated: it is written at every pause in typing
+/// and only this browser reads it back, so time counts, not bytes.
+pub const DRAFT_LEVEL: u8 = 1;
+
 /// The fragment for a link: deflated JSON in base64url, no `#`.
 #[must_use]
 pub fn encode(link: &Link) -> String {
+    encode_at(link, LINK_LEVEL)
+}
+
+/// The draft as `autosave` stores it: [`encode`], deflated at
+/// [`DRAFT_LEVEL`]. [`decode`] reads either.
+#[must_use]
+pub fn encode_draft(link: &Link) -> String {
+    encode_at(link, DRAFT_LEVEL)
+}
+
+fn encode_at(link: &Link, level: u8) -> String {
     let json = to_json(link).to_string();
-    let packed = miniz_oxide::deflate::compress_to_vec(json.as_bytes(), 9);
+    let packed = miniz_oxide::deflate::compress_to_vec(json.as_bytes(), level);
     URL_SAFE_NO_PAD.encode(packed)
 }
 
@@ -246,7 +265,7 @@ pub use web::*;
 /// The browser half: the page's URL and the state.
 #[cfg(target_arch = "wasm32")]
 mod web {
-    use super::{DraftGate, Link, LinkExample, LinkExpect, LinkOptions, decode, encode};
+    use super::{DraftGate, Link, LinkExample, LinkExpect, LinkOptions, decode, encode, encode_draft};
     use crate::state::{AppState, Expect, Options};
     use leptos::prelude::*;
 
@@ -360,7 +379,7 @@ mod web {
                     if gate.try_update_value(|g| g.should_save(&link)) == Some(true)
                         && let Some(s) = storage()
                     {
-                        let _ = s.set_item(DRAFT_KEY, &encode(&link));
+                        let _ = s.set_item(DRAFT_KEY, &encode_draft(&link));
                     }
                 },
                 std::time::Duration::from_millis(500),
@@ -501,6 +520,25 @@ mod tests {
         let frag = encode(&link);
         assert!(frag.len() < src.len(), "{} >= {}", frag.len(), src.len());
         assert_eq!(decode(&frag).unwrap(), link);
+    }
+
+    #[test]
+    fn the_draft_is_deflated_lightly_and_reads_back() {
+        let src = include_str!("../../spike/grammars/expr/UserParser.hs");
+        let long = "(1+2)*3-4/5 ".repeat(1000);
+        let link = Link {
+            src: src.into(),
+            ex: vec![LinkExample { text: long, expect: LinkExpect::Parses }],
+            opt: LinkOptions::default(),
+        };
+        let draft = encode_draft(&link);
+        assert_eq!(decode(&draft).unwrap(), link);
+        let json = to_json(&link).to_string();
+        let light =
+            URL_SAFE_NO_PAD.encode(miniz_oxide::deflate::compress_to_vec(json.as_bytes(), DRAFT_LEVEL));
+        assert_eq!(draft, light);
+        // A share link still takes the smallest output.
+        assert!(encode(&link).len() <= draft.len());
     }
 
     #[test]
