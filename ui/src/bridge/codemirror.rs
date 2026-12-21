@@ -11,12 +11,13 @@
 //!
 //! Offsets are UTF-16 code units, see [`super::marks`].
 
-use super::marks::{EditorDiagnostic, Mark};
+use super::marks::{EditorDiagnostic, Mark, pack};
 use leptos::html::Div;
 use leptos::prelude::*;
 use serde::Serialize;
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(module = "/js/dist/p101-codemirror.js")]
@@ -32,8 +33,10 @@ extern "C" {
     fn set_text(this: &P101Editor, text: &str);
     #[wasm_bindgen(method, js_name = setReadOnly)]
     fn set_read_only(this: &P101Editor, on: bool);
+    #[wasm_bindgen(method, js_name = setSpans)]
+    fn set_spans(this: &P101Editor, nums: &[u32], text: &str);
     #[wasm_bindgen(method, js_name = setMarks)]
-    fn set_marks(this: &P101Editor, marks: &str);
+    fn set_marks(this: &P101Editor, nums: &[u32], text: &str);
     #[wasm_bindgen(method, js_name = setDiagnostics)]
     fn set_diagnostics(this: &P101Editor, diags: &str);
     #[wasm_bindgen(method, js_name = setCaret)]
@@ -171,9 +174,19 @@ impl Editor {
         self.js.set_read_only(on);
     }
 
-    /// Replaces the marks.
+    /// Replaces the span layer of the marks: the many that change only with
+    /// the trace (see [`super::marks::combine`]).
+    pub fn set_spans(&self, marks: &[Mark]) {
+        let (nums, text) = pack(marks);
+        self.js.set_spans(&nums, &text);
+    }
+
+    /// Replaces the other layer of the marks: the few that change with the
+    /// hover, the selection or the debugger's step. One with the
+    /// `data-span` of a span mark takes its place.
     pub fn set_marks(&self, marks: &[Mark]) {
-        self.js.set_marks(&serde_json::to_string(marks).unwrap_or_default());
+        let (nums, text) = pack(marks);
+        self.js.set_marks(&nums, &text);
     }
 
     /// Replaces the diagnostics.
@@ -208,8 +221,10 @@ impl Drop for Editor {
 ///
 /// - `text`: two-way. The user's edits set it; setting it elsewhere replaces
 ///   the editor's text.
-/// - `marks`, `diagnostics`, `caret`, `selection`, `read_only`: one-way,
-///   reapplied whenever they change. All offsets UTF-16.
+/// - `spans`, `marks`, `diagnostics`, `caret`, `selection`, `read_only`:
+///   one-way, reapplied whenever they change. All offsets UTF-16. `spans`
+///   and `marks` are the two layers of marks ([`Editor::set_spans`],
+///   [`Editor::set_marks`]): keep the many that rarely change in `spans`.
 ///
 /// ```ignore
 /// <CodeEditor text=state.source language=Language::Haskell label="Parser source" />
@@ -227,7 +242,10 @@ pub fn CodeEditor(
     /// Hides the line numbers and the lint gutter.
     #[prop(optional)]
     no_gutter: bool,
-    /// Marks (UTF-16).
+    /// Marks that change rarely, such as a trace's spans (UTF-16).
+    #[prop(into, optional)]
+    spans: MaybeProp<Arc<Vec<Mark>>>,
+    /// Marks that change often, such as the hover (UTF-16).
     #[prop(into, optional)]
     marks: MaybeProp<Vec<Mark>>,
     /// Diagnostics.
@@ -309,6 +327,13 @@ pub fn CodeEditor(
         let on = read_only.get().unwrap_or(false);
         if ready.get() {
             w(&|ed| ed.set_read_only(on));
+        }
+    });
+    let w = with_editor.clone();
+    Effect::new(move |_| {
+        let m = spans.get().unwrap_or_default();
+        if ready.get() {
+            w(&|ed| ed.set_spans(&m));
         }
     });
     let w = with_editor.clone();

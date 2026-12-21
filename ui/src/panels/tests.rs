@@ -142,7 +142,7 @@ pub fn TestsPanel(
     // The span marks, the debugger's cursor, the error caret and other views'
     // hovered range, shared with the analysis panels. None while the text on
     // screen is not the one the trace was made from.
-    let marks = crate::panels::analysis::test_string_marks(state, text.into());
+    let (span_marks, marks) = crate::panels::analysis::test_string_marks(state, text.into());
     let span_range =
         move |id: usize| spans.with_untracked(|s| s.get(id).map(|s| (s.start as usize, s.end as usize)));
     let on_mark = Callback::new(move |(event, key): (MarkEvent, String)| match event {
@@ -306,6 +306,7 @@ pub fn TestsPanel(
             >
                 <CodeEditor
                     text=text
+                    spans=span_marks
                     marks=marks
                     no_gutter=true
                     variant=Variant::TestString

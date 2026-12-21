@@ -156,23 +156,38 @@ pub fn tag_view(status: Option<&'static str>, glyph: &'static str, word: &'stati
     }
 }
 
-/// The test string's marks: the spans (with the selected and hovered one),
-/// then the error caret or the debugger's cursor, progress and subject, then
-/// the hovered range. UTF-16. Empty while `text` differs from the traced
+/// The test string's marks, in the editor's two layers (`CodeEditor`'s
+/// `spans` and `marks`): the span marks, made once per trace; then the
+/// selected and hovered spans, the error caret or the debugger's cursor,
+/// progress and subject, and the hovered range, which change on every
+/// hover and step. UTF-16. Both empty while `text` differs from the traced
 /// input (the trace is stale).
 ///
 /// The test-string editor (`panels::tests`) shows these.
-pub fn test_string_marks(state: AppState, text: Signal<String>) -> Signal<Vec<Mark>> {
+pub fn test_string_marks(
+    state: AppState,
+    text: Signal<String>,
+) -> (Signal<Arc<Vec<Mark>>>, Signal<Vec<Mark>>) {
     let cur = current(state);
-    Signal::derive(move || {
-        let Some(c) = cur.get() else { return Vec::new() };
-        let fresh = text.with(|t| *t == c.example.input);
-        if !fresh {
+    // A new trace or example makes new layers; nothing else does.
+    let layers = Memo::new_with_compare(
+        move |_| cur.get().map(|c| Arc::new(derive::SpanMarks::new(&c.example.input, &c.example.spans))),
+        |old, new| !matches!((old, new), (Some(None), Some(None))),
+    );
+    let fresh =
+        Memo::new(move |_| cur.with(|c| c.as_ref().is_some_and(|c| text.with(|t| *t == c.example.input))));
+    let spans = Signal::derive(move || {
+        let base = layers.with(|l| l.as_ref().map(|l| l.base().clone()));
+        base.filter(|_| fresh.get()).unwrap_or_default()
+    });
+    let marks = Signal::derive(move || {
+        if !fresh.get() {
             return Vec::new();
         }
+        let Some(c) = cur.get() else { return Vec::new() };
         let selected = state.selected_span.get();
         let hovered = state.hovered_span.get();
-        let mut marks = derive::highlight_marks(&c.example.input, &c.example.spans, selected, hovered);
+        let mut marks = layers.with(|l| l.as_ref().map(|l| l.picked(selected, hovered))).unwrap_or_default();
         let debugging = state.mode.get() == Mode::Debugger;
         let overlay = Overlay {
             debug_step: if debugging { state.debug_step.get() } else { None },
@@ -181,7 +196,8 @@ pub fn test_string_marks(state: AppState, text: Signal<String>) -> Signal<Vec<Ma
         };
         marks.extend(derive::overlay_marks(&c.example, Some(&c.tree), &overlay));
         marks
-    })
+    });
+    (spans, marks)
 }
 
 /// Wraps a panel's body: dimmed, with `data-stale="true"`, while the trace
