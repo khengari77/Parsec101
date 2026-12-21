@@ -20,7 +20,7 @@ command = "node"
 command_arguments = ["js/build.mjs"]
 
 # Puts the worker, the MicroHs build ($P101_BUILD_DIR), the harness, the
-# fixtures and ui/style/ into the site.
+# fixtures, ui/style/ and THIRD_PARTY_NOTICES.txt into the site.
 [[hooks]]
 stage = "post_build"
 command = "bash"

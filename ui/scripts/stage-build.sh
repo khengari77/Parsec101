@@ -10,11 +10,15 @@
 #               parsec-traced/golden/grammars, with UserParser.hs renamed to
 #               UserParser.hs.txt, and cap and tokens (the options the golden
 #               file was made with) in options.json, {"cap": N|null, "tokens": bool}
+#   THIRD_PARTY_NOTICES.txt  every third-party component and its licence
+#               texts (scripts/third-party-notices.cjs); needs ui/js/node_modules
+#               (npm ci --prefix ui/js) for the npm packages' texts
 # Files are copied, never linked, and every name ends in an extension a
 # static host serves: ci/check-static-bundle.sh refuses symlinks and other
 # file types (.hs, no extension).
 # Without $P101_BUILD_DIR the site still builds and ?fixture= works; only
-# real runs fail (the worker can't load the build).
+# real runs fail (the worker can't load the build). Without ui/js/node_modules
+# it builds with no notices, which ci/check-static-bundle.sh refuses.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 ui="$(cd "$here/.." && pwd)"
@@ -53,3 +57,8 @@ for g in "$root"/spike/grammars/*/ "$root"/parsec-traced/golden/grammars/*/; do
   if [ -f "${g}tokens" ]; then tokens=true; fi
   printf '{"cap": %s, "tokens": %s}\n' "$cap" "$tokens" > "$out/options.json"
 done
+if [ -d "$ui/js/node_modules" ]; then
+  node "$here/third-party-notices.cjs" "$site/THIRD_PARTY_NOTICES.txt"
+else
+  echo "stage-build: no ui/js/node_modules (npm ci --prefix ui/js), so no THIRD_PARTY_NOTICES.txt; ci/check-static-bundle.sh will refuse the site" >&2
+fi

@@ -1,6 +1,7 @@
 {
   "name": "parsec101-ui-js",
   "private": true,
+  "license": "MIT OR Apache-2.0",
   "description": "CodeMirror 6 for the Parsec101 UI, bundled by esbuild into dist/p101-codemirror.js (build.mjs; trunk runs it before every build). The bundle is committed so cargo can build the ui crate without npm.",
   "type": "module",
   "scripts": {

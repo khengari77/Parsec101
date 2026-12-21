@@ -76,8 +76,11 @@ P101_PUBLIC_URL=/parsec101/ ui/scripts/demo.sh       # the same under a sub-path
 | `fixtures/golden/<name>.json` | `parsec-traced/golden/*.json` | the same |
 | `fixtures/grammars/<name>/` | `spike/grammars/`, `parsec-traced/golden/grammars/` | the same; `UserParser.hs` gets a `.txt` suffix, and `cap` and `tokens` become `options.json` |
 | `style/` | `ui/style/` (agent A), linked from `index.html` | the same |
+| `THIRD_PARTY_NOTICES.txt` | `cargo metadata` and the crates' licence files, `ui/notices/`, `parsec-traced/LICENSE`, `ui/js/node_modules` | `ui/scripts/third-party-notices.cjs`, run by `stage-build.sh` |
 
-Every file is copied, never linked, and has an extension a static host serves. CI's App job runs `ci/check-static-bundle.sh` on the release dist: it refuses symlinks, executables, other file types (`.hs`, no extension) and more than 6,000,000 bytes after brotli.
+Every file is copied, never linked, and has an extension a static host serves. CI's App job runs `ci/check-static-bundle.sh` on the release dist: it refuses symlinks, executables, other file types (`.hs`, no extension), more than 6,000,000 bytes after brotli, and a site whose `THIRD_PARTY_NOTICES.txt` is missing or doesn't list every third-party component (`third-party-notices.cjs --check` recomputes the list from `Cargo.lock`, `spike/toolchain.env` and `ui/js/package-lock.json`).
+
+The notices need `ui/js/node_modules` (`npm ci --prefix ui/js`, which `dev.sh` runs) for the npm packages' licence texts; without it the site builds with no notices and the check fails. The texts of MicroHs, emscripten's parts (its JS glue, musl, compiler-rt) and the Hackage packages are copied into `ui/notices/`, because CI's cached MicroHs build doesn't keep their sources. Each file is named after its pin in `spike/toolchain.env`, so a pin bump fails the build until the new text is copied in, for example `cp $DEPS/MicroHs/LICENSE ui/notices/MicroHs-<commit>.txt`.
 
 The release dist needs the MicroHs build. CI's App job gets it from the MicroHs job's cache, or builds it from the pins (`.github/actions/microhs-web`), and points `P101_BUILD_DIR` at it. Without it `stage-build.sh` warns, the site still loads, and fixture mode works, but no real runs.
 

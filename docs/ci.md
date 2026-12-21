@@ -35,7 +35,7 @@ All Rust builds use `--locked`, so a stale `Cargo.lock` fails. Rust is pinned to
 The app is one client-side bundle with one deployment. CI holds that line in two places:
 
 - `deny.toml` bans web-server crates (axum, actix-web, `leptos_axum`, `leptos_actix`, `tiny_http` and others), the server features of Leptos (`ssr`, `islands`), of `server_fn` and `leptos_server` (which Leptos always pulls in), and the server features of `hyper` and `hyper-util`. A minimal Leptos 0.8 app with the `csr` feature passes; the same app with `ssr` fails.
-- `ci/check-static-bundle.sh` fails on anything in a built bundle that isn't a static web asset: executables, scripts, `_worker.js`, `functions/` and other folders that make a static host run code, or `server.*` files.
+- `ci/check-static-bundle.sh` fails on anything in a built bundle that isn't a static web asset: executables, scripts, `_worker.js`, `functions/` and other folders that make a static host run code, or `server.*` files. On a site (a bundle with an `index.html`) it also fails if `THIRD_PARTY_NOTICES.txt` is missing or leaves out a third-party component: every Rust crate in the wasm's dependency graph, MicroHs and emscripten's parts, each Hackage package, parsec, and each npm package in the CodeMirror bundle (`ui/scripts/third-party-notices.cjs --check`).
 
 cargo-deny checks licences, bans and sources on every pull request. It checks RustSec advisories on `main` and in the weekly run only, so a pull request can't go red on an advisory published that day.
 

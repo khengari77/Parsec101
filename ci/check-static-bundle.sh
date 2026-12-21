@@ -7,7 +7,11 @@
 #  - no files that make a static host run code: Cloudflare _worker.js and
 #    functions/, Netlify and Vercel function folders, .htaccess, server.*
 # and, when MAX_BROTLI is given, that the whole bundle fits that many bytes
-# after brotli -q 11.
+# after brotli -q 11. A site (DIR has an index.html) must also have
+# THIRD_PARTY_NOTICES.txt listing every third-party component it holds: the
+# Rust crates in its wasm (cargo metadata), MicroHs and the parts of
+# emscripten in its build, the Hackage packages, parsec and the npm packages
+# (ui/scripts/third-party-notices.cjs --check), so cargo and node must be on PATH.
 # Usage: ci/check-static-bundle.sh DIR [MAX_BROTLI]
 set -euo pipefail
 dir="${1:?bundle dir}"; max="${2:-}"
@@ -36,6 +40,9 @@ while IFS= read -r -d '' path; do
   if head -c2 -- "$path" | grep -q '#!'; then fail "$rel" "script with a #! line"; fi
   case "$base" in *.br|*.gz) ;; *) total=$((total + $(node "$here/brotli-size.cjs" "$path"))) ;; esac
 done < <(find "$dir" -mindepth 1 -print0)
+if [ -f "$dir/index.html" ]; then
+  node "$here/../ui/scripts/third-party-notices.cjs" --check "$dir/THIRD_PARTY_NOTICES.txt" || status=1
+fi
 line="static bundle $dir: $(find "$dir" -type f | wc -l) files, $total bytes brotli${max:+ (budget $max)}"
 echo "$line"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then echo "- $line" >> "$GITHUB_STEP_SUMMARY"; fi
