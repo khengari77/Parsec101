@@ -120,11 +120,13 @@ fn trace_line(state: AppState, doc: &TraceDoc) -> Line {
     };
     let selected = state.selected_example.get();
     let index = state.examples.with(|ex| ex.iter().position(|e| e.id == selected)).unwrap_or(0);
-    let tab = state.examples.with(|ex| ex.get(index).map(|e| (e.id, e.text.clone())));
-    let example = tab.and_then(|(id, text)| {
-        state.trace_run.with(|run| shell::entry_for(&doc.examples, &run.ids, id, &text, false).cloned())
+    let example = state.trace_run.with(|run| {
+        state.examples.with(|ex| {
+            let e = ex.get(index)?;
+            shell::entry_index(&doc.examples, &run.ids, e.id, &e.text, false)
+        })
     });
-    let example = example.as_ref();
+    let example = example.map(|at| &doc.examples[at]);
     if let Some(t) = doc.examples.iter().position(|e| e.truncated) {
         let cap = state.trace_run.with(|r| r.cap).unwrap_or(DEFAULT_CAP);
         return Line {

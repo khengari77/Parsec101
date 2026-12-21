@@ -15,7 +15,7 @@ use std::sync::Arc;
 pub fn ExplainPanel() -> impl IntoView {
     let state = use_app_state();
     let cur = current(state);
-    let lines = sentences(state, cur);
+    let lines = sentences(state);
     let meta = Signal::derive(move || {
         if state.stale.get() && cur.with(Option::is_some) {
             "for the last run".to_string()
