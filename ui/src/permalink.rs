@@ -247,7 +247,7 @@ pub use web::*;
 #[cfg(target_arch = "wasm32")]
 mod web {
     use super::{DraftGate, Link, LinkExample, LinkExpect, LinkOptions, decode, encode};
-    use crate::state::{AppState, ExampleInput, Expect, Options};
+    use crate::state::{AppState, Expect, Options};
     use leptos::prelude::*;
 
     /// The state's link, read without tracking.
@@ -271,28 +271,22 @@ mod web {
         Link { src: state.source.get_untracked(), ex, opt }
     }
 
-    /// Puts a link into the state: source, examples (ids from 0, the first
+    /// Puts a link into the state: source, examples (new ids, the first
     /// selected) and options.
     pub fn apply(state: &AppState, link: Link) {
-        let examples: Vec<ExampleInput> = (0u32..)
-            .zip(link.ex)
-            .map(|(id, e)| ExampleInput {
-                id,
-                text: e.text,
-                expect: match e.expect {
-                    LinkExpect::None => Expect::None,
-                    LinkExpect::Parses => Expect::Parses,
-                    LinkExpect::Fails => Expect::Fails,
-                    LinkExpect::Shows(v) => Expect::Shows(v),
-                },
-            })
-            .collect();
         state.selected_span.set(None);
         state.hovered_span.set(None);
         state.debug_step.set(None);
         state.source.set(link.src);
-        state.examples.set(examples);
-        state.selected_example.set(0);
+        state.set_examples(link.ex.into_iter().map(|e| {
+            let expect = match e.expect {
+                LinkExpect::None => Expect::None,
+                LinkExpect::Parses => Expect::Parses,
+                LinkExpect::Fails => Expect::Fails,
+                LinkExpect::Shows(v) => Expect::Shows(v),
+            };
+            (e.text, expect)
+        }));
         state.options.set(Options { limit: link.opt.limit, cap: link.opt.cap, tokens: link.opt.tokens });
     }
 

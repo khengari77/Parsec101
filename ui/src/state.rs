@@ -141,7 +141,11 @@ pub struct AppState {
     /// The Haskell module.
     pub source: RwSignal<String>,
     /// The test strings, in order; the trace's examples line up with them.
+    /// Their ids come from [`AppState::new_example_id`].
     pub examples: RwSignal<Vec<ExampleInput>>,
+    /// Where new examples' ids come from: never one used before in this
+    /// page session, since results are paired with tabs by id.
+    pub example_ids: StoredValue<crate::shell::TabIds>,
     /// The id of the selected example.
     pub selected_example: RwSignal<u32>,
     /// The run's options.
@@ -189,6 +193,7 @@ impl AppState {
         Self {
             source: RwSignal::new(String::new()),
             examples: RwSignal::new(Vec::new()),
+            example_ids: StoredValue::new(crate::shell::TabIds::default()),
             selected_example: RwSignal::new(0),
             options: RwSignal::new(Options::default()),
             run: RwSignal::new(RunState::default()),
@@ -206,18 +211,27 @@ impl AppState {
         }
     }
 
-    /// Replaces the examples with these texts, ids from 0, and selects the first.
-    pub fn set_example_texts(&self, texts: Vec<String>) {
-        let list: Vec<ExampleInput> = (0u32..)
-            .zip(texts)
-            .map(|(id, text)| ExampleInput {
-                id,
-                text: crate::permalink::newlines(&text),
-                expect: Expect::None,
-            })
+    /// A new example id, never used before in this page session.
+    pub fn new_example_id(&self) -> u32 {
+        let tabs: Vec<u32> = self.examples.with_untracked(|ex| ex.iter().map(|e| e.id).collect());
+        self.example_ids.try_update_value(|ids| ids.take(&tabs)).expect("the state lives as long as the page")
+    }
+
+    /// Replaces the examples, giving them new ids, and selects the first.
+    pub fn set_examples(&self, examples: impl IntoIterator<Item = (String, Expect)>) {
+        let list: Vec<ExampleInput> = examples
+            .into_iter()
+            .map(|(text, expect)| ExampleInput { id: self.new_example_id(), text, expect })
             .collect();
+        let first = list.first().map_or(0, |e| e.id);
         self.examples.set(list);
-        self.selected_example.set(0);
+        self.selected_example.set(first);
+    }
+
+    /// Replaces the examples with these texts (new ids, no expectations)
+    /// and selects the first.
+    pub fn set_example_texts(&self, texts: Vec<String>) {
+        self.set_examples(texts.iter().map(|t| (crate::permalink::newlines(t), Expect::None)));
     }
 }
 
