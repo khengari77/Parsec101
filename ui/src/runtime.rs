@@ -130,8 +130,8 @@ fn millis(t: f64) -> Millis {
     t.max(0.0) as Millis
 }
 
-/// The editors' state as the scheduler's keys. The options count as part of
-/// the test strings: changing one reruns without a compile.
+/// The editors' state as the scheduler's keys; the test strings' key is
+/// [`crate::shell::examples_key`].
 fn snapshot(state: AppState) -> Snapshot {
     let source = state.source.with_untracked(|s| {
         let mut h = DefaultHasher::new();
@@ -139,12 +139,8 @@ fn snapshot(state: AppState) -> Snapshot {
         h.finish()
     });
     let examples = state.examples.with_untracked(|ex| {
-        let mut h = DefaultHasher::new();
-        for e in ex {
-            e.text.hash(&mut h);
-        }
-        state.options.with_untracked(|o| (o.limit, o.cap, o.tokens)).hash(&mut h);
-        h.finish()
+        let options = state.options.with_untracked(|o| (o.limit, o.cap, o.tokens));
+        crate::shell::examples_key(ex.iter().map(|e| (e.id, e.text.as_str())), options)
     });
     Snapshot { source, examples }
 }
