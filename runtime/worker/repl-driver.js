@@ -42,6 +42,8 @@
 
   class ReplDriver {
     constructor() {
+      // The lines printed since the last command finished (before the first
+      // command: since the start).
       /** @type {string[]} */
       this.lines = [];
       /** @type {{ pred: (s: string, err: boolean) => boolean, resolve: (n: number) => void }[]} */
@@ -109,6 +111,10 @@
         const end = await done;
         return this.lines.slice(start, end - 1);
       } finally {
+        // Nothing reads a finished command's lines again, and a run's result
+        // is one line of up to megabytes: drop them, or a long session keeps
+        // every line the REPL ever printed.
+        this.lines = [];
         this.busy = false;
       }
     }

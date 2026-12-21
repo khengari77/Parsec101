@@ -137,11 +137,10 @@ else (async () => {
   // harness has started (its @@RUN line), since a cancel during the compile
   // waits for the compile, which takes longer on a loaded machine.
   for (const name of ['Spin', 'Hog', 'LeftRecursion']) {
-    const from = h.driver.lines.length;
     const p = run(fs.readFileSync(path.join(runaway, name + '.hs'), 'utf8'), ['1+2']);
     const myId = id;
     const started = performance.now();
-    while (!h.driver.lines.slice(from).some((/** @type {string} */ l) => l.startsWith('@@RUN')) && performance.now() - started < 30000) await sleep(10);
+    while (!h.driver.lines.some((/** @type {string} */ l) => l.startsWith('@@RUN')) && performance.now() - started < 30000) await sleep(10);
     await sleep(300);
     const t0 = performance.now();
     rt.cancel(myId);
@@ -152,6 +151,15 @@ else (async () => {
     const after = await run(good, ['123', 'x']);
     check(`${name}: the next run gives the reference`, after.phase === 'run' && after.json === ref.json, after);
   }
+  // A session of test-string edits keeps nothing: the driver used to hold
+  // every line the REPL ever printed, a whole trace document for each run.
+  let kept = 0;
+  for (let i = 0; i < 20; i++) {
+    const r = await run(good, ['123' + i, 'x']);
+    if (r.phase !== 'run') { check('a test-string edit runs', false, r); break; }
+    kept = Math.max(kept, h.driver.lines.reduce((/** @type {number} */ n, /** @type {string} */ l) => n + l.length, 0));
+  }
+  check(`20 test-string edits leave no printed lines behind (${kept} characters)`, kept === 0, kept);
   check('no crash so far', crashed === null, crashed);
 
   // Last: a stack overflow even -K4M can't hold is a crash of kind stack.
