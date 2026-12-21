@@ -25,6 +25,13 @@ use serde::{Deserialize, Serialize};
 
 /// The contract's version: 1, and a document with any other number fails
 /// to decode.
+///
+/// Version 1 has changed shape before the first deploy (`children` became
+/// `depth`, `status` gained `exception`) without a bump: it has never been
+/// released, nothing outside this repo reads it, and the UI, worker and
+/// harness are built and deployed together behind hashed URLs, so a page
+/// can't load a harness from another build. The first change to the shape
+/// after the first deploy makes it 2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u32", into = "u32")]
 pub struct Version1;
