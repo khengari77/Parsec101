@@ -11,9 +11,12 @@
 // and the CSP.
 //
 // Where the old guard guessed at Haskell with regular expressions, this one
-// cuts the module into tokens exactly as MicroHs's lexer does (src/MicroHs/
-// Lex.hs at the pinned commit), so a comment, a string or an operator ends
-// where MicroHs says it ends. Then:
+// cuts the module into tokens exactly as MicroHs's lexer does, so a comment,
+// a string or an operator ends where MicroHs says it ends. It was checked
+// against src/MicroHs/Lex.hs (and hasLangCPP, MicroHs.Ident and Data.Char) at
+// MicroHs 6fc2399479757960f8522bef7712ff0be20b45f4, the pin in
+// spike/toolchain.env. guard-lexer.sha256 holds those files' hashes, and CI
+// (ci/check-guard-lexer.sh) fails when a pin bump changes one. Then:
 //   * `foreign`, `_primitive` and the unsafe names are refused wherever they
 //     are tokens, in interpolated strings too;
 //   * an import is allowed only from ALLOWED, a list of modules that export

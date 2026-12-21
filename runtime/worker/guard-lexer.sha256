@@ -1,0 +1,23 @@
+# sha256 of the MicroHs files that runtime/worker/guard.js ports by hand, at
+# MICROHS_COMMIT in spike/toolchain.env. ci/check-guard-lexer.sh compares them
+# in the MicroHs job, so a pin bump that changes one of them fails CI.
+#
+# When it fails: diff each named file between the old pin and the new one, and
+# port every change to guard.js before you update its hash here.
+#   src/MicroHs/Lex.hs        every token rule: lex, lexLitStr and decodeEsc,
+#                             skipNest, hashClose, interpolation (Stream, Context)
+#   src/MicroHs/Compile.hs    hasLangCPP (findCPP)
+#   src/MicroHs/Ident.hs      isOperChar, isIdentChar, isLower_, isUpperX (classOf)
+#   lib/Data/Char.hs          isLower, isUpper, isSpace and the rest (classOf)
+#   lib/Data/Char/Unicode.hs  the Unicode tables behind them (classOf, and the
+#                             refusal of characters this browser does not know)
+# Add a test in runtime/test/guard.test.cjs for each change, and name the new
+# commit in guard.js's header comment.
+#
+# Checked against 520515c6 and 6fc2399479757960f8522bef7712ff0be20b45f4,
+# where all five are the same.
+2c37a26d80f07dda2080bf1763f0fc384a3343b6ae324c83f0f05acb1fa9fa5e  src/MicroHs/Lex.hs
+e145dd56476ddcd8aed5bf349fb58ababcde9417d1ecbc00e1c04bc5966d9855  src/MicroHs/Compile.hs
+00f395c59d1864280b0514c52fe3f6546eac04aa77c735cba28b8c987c120ccb  src/MicroHs/Ident.hs
+e5a85e648b31b99bd0a8371da444b779365209763e9f8c5db8b4f3c54822b528  lib/Data/Char.hs
+20b8e36a1255dee38bed9ce3ebefac12dbfb8c3d99ae5a92a3542b1927e298d2  lib/Data/Char/Unicode.hs
