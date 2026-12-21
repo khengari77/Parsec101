@@ -31,7 +31,7 @@ module Text.Parsec.Trace.Internal
     , EventKind(..), Event(..), Span(..)
     , Cursor(..), emptyCursor
     , Log(..), newLog, offLog, tracing, emit
-    , Trace(..), offTrace, resume
+    , Trace(..), offTrace, tracingLabel, resume
     , pushSpan
     ) where
 
@@ -130,18 +130,33 @@ newLog o = Log [] 0 False cap (traceTokens o && cap > 0)
 offLog :: Log
 offLog = newLog (TraceOptions False 0)
 
+-- | Whether an event would still change the log: it can be stored, or it
+-- would mark the log truncated. Past that, every 'emit' leaves the log as
+-- it is, so the combinators skip their events altogether and take
+-- upstream's paths, as if tracing were off: a long input then costs
+-- about what an untraced parse does once its events are spent.
 tracing :: Log -> Bool
-tracing l = logCap l > 0
+tracing l = logCap l > 0 && (logNEvents l < logCap l || not (logTruncated l))
 {-# INLINE tracing #-}
 
+-- | Whether a label must still be traced: for its events, or for its
+-- span. A label run with a full cursor and a spent log can't record
+-- anything, and neither can anything inside it, whose cursors grow from
+-- this one.
+tracingLabel :: Trace -> Bool
+tracingLabel (Trace c l) = tracing l || curNSpans c < logCap l
+{-# INLINE tracingLabel #-}
+
 -- | Append an event, unless the cap is reached. The event is forced before
--- it is stored, so it keeps no parser state (and no input) alive.
+-- it is stored, so it keeps no parser state (and no input) alive. The
+-- first event dropped also turns token events off, as 'tracing' does for
+-- the others.
 emit :: Event -> Log -> Log
 emit e l
     | logNEvents l < logCap l = e `seq`
         l { logEvents = e : logEvents l, logNEvents = logNEvents l + 1 }
-    | logTruncated l = l
-    | otherwise = l { logTruncated = True }
+    | logTruncated l && not (logTokens l) = l
+    | otherwise = l { logTruncated = True, logTokens = False }
 
 -- | The trace along a success path.
 data Trace = Trace
@@ -153,11 +168,12 @@ offTrace :: Trace
 offTrace = Trace emptyCursor offLog
 
 -- | A parser that saved trace @t@ goes on after a failure whose log is
--- @l@: @t@'s cursor, @l@'s events. Untraced, @l@ is @t@'s own log, so
--- @t@ is reused and nothing is allocated.
+-- @l@: @t@'s cursor, @l@'s events. With tracing off from the start, @l@ is
+-- @t@'s own log, so @t@ is reused and nothing is allocated. (Not
+-- 'tracing': a spent @l@ may be newer than @t@'s log.)
 resume :: Trace -> Log -> Trace
 resume t l
-    | tracing l = t { trLog = l }
+    | logCap l > 0 = t { trLog = l }
     | otherwise = t
 {-# INLINE resume #-}
 
