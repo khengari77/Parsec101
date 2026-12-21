@@ -26,7 +26,7 @@ The messages between the worker client (main thread, `crates/worker-client`) and
 | `type` | Fields | Meaning |
 | --- | --- | --- |
 | `ready` | `bootMs`, `engine` (`id`, `harnessVersion`), `heap`, `stack` (if `init` set one), `memoryBytes` | Booted and takes runs. `memoryBytes` is the wasm memory's size. |
-| `compiled` | `runId`, `ok` | Compiling ended. Not sent when only the examples changed (the module isn't recompiled then). Sent also when a cancel came during the compile, before the run's `cancelled` result: the compile ran to its end. |
+| `compiled` | `runId`, `ok`, `cached` (optional) | Compiling ended, before the harness runs. When the worker already holds the module (only the examples changed) the import is skipped and this is sent with `cached: true` and `ok: true`, so the client always knows when the harness starts. Sent also when a cancel came during the compile, before the run's `cancelled` result: the compile ran to its end and the worker keeps the module. The client counts only uncached ones as compiles. |
 | `result` | `runId`, `phase`, the phase's fields, `timings` | The run's answer. |
 | `crash` | `kind`, `reason` | The runtime is gone. The client terminates and replaces this worker. |
 
@@ -61,9 +61,9 @@ The client adds two outcomes the worker can't report itself: `timeout` (no answe
 The worker stops a run with Ctrl-C (`set_input_char(3)`), which makes MicroHs throw `UserInterrupt` at its next check, about every 32 ms while it evaluates. The REPL catches exceptions only while it evaluates an expression; an interrupt that lands while it imports, compiles or reads a line ends the REPL ("uncaught exception: user interrupt"). A random-cancel stress test on the real build hit that within 30 cancels before the rules below. So (`runtime/worker/runtime.js`, `harnessMain`):
 
 - The harness runs as `putStrLn "@@RUN<nonce>@@" >> Harness.main >> <wait>`. Ctrl-C is sent only between the `@@RUN` line and the harness's result, and only once.
-- A cancel that comes earlier waits: during the import it skips the harness altogether, and during the compile of the expression it waits for the `@@RUN` line. A compile can't loop, so this costs at most the rest of a compile (about 0.5 s).
+- A cancel that comes earlier waits: during the import it skips the harness altogether, and during the compile of the expression it waits for the `@@RUN` line. Most compiles end within a second or two, so this usually costs the rest of a compile; the compile of the expression is MicroHs's per-expression cost, 1 to 1.5 s on a laptop and up to 4 s on a loaded one, so a cancel that lands in it answers that much later (`real.cjs`'s cancel at 700 ms). But a compile can loop: MicroHs's instance resolution has no depth limit, so `instance C [[a]] => C [a]` never finishes, and nothing short of terminating the worker stops it (`real.cjs`, "a looping compile"). The client terminates a cancelled run's worker after its grace; the UI also terminates one at once when the compile has gone on for a module the user has since edited for longer than 3 s and twice the slowest compile it has seen (`ui/src/supersede.rs`, through the client's `terminate`).
 - An interrupt sent just before the harness finishes can still be pending when it returns. The `<wait>` loops while `ex/cancel` holds `1`, still inside the evaluation, until the pending interrupt ends it. The worker writes `1` there just before it sends Ctrl-C, and JavaScript and the wasm share one thread, so the wait loops only when an interrupt is on its way.
-- After a cancel the next run imports again.
+- A cancel leaves the module compiled: Ctrl-C never reaches the import, so the next run with the same module skips the import, as any test-string edit does. (`real.cjs` checks this on the real build.)
 
 A run is answered `cancelled` even if it finished first. The client terminates a worker whose cancel isn't answered within its grace (3 s by default).
 

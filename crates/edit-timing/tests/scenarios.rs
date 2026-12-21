@@ -226,6 +226,37 @@ fn after_a_crash_the_next_run_compiles() {
 }
 
 #[test]
+fn after_a_cancel_a_test_string_edit_runs_without_a_compile() {
+    // The worker keeps its module through a cancel, so the next test-string
+    // edit is an examples-only run after the short pause, not a compile
+    // after the code pause.
+    let mut s = settled();
+    s.edit(2000, Edit::Examples { key: B });
+    let r = s.poll(2200).unwrap();
+    s.finished(r.id, Outcome::Cancelled);
+    assert_eq!(s.view().problem.map(|p| p.outcome), Some(Outcome::Cancelled));
+    assert_eq!(s.poll(9000), None, "a cancel isn't retried by itself");
+    s.edit(10_000, Edit::Examples { key: C });
+    assert_eq!(s.next_wakeup(), Some(10_200));
+    assert_eq!(s.poll(10_200).unwrap().kind, RunKind::ExamplesOnly);
+}
+
+#[test]
+fn after_a_cancel_during_the_compile_a_test_string_edit_runs_without_a_compile() {
+    // The cancel comes while the module compiles: the worker finishes the
+    // import, keeps the module and says so before its cancelled answer.
+    let mut s = settled();
+    s.edit(2000, Edit::Source { key: B, syntax: SyntaxHint::Clean });
+    let r = s.poll(2700).unwrap();
+    assert_eq!(r.kind, RunKind::Compile);
+    s.compiled(r.id, true);
+    s.finished(r.id, Outcome::Cancelled);
+    s.edit(10_000, Edit::Examples { key: C });
+    assert_eq!(s.next_wakeup(), Some(10_200));
+    assert_eq!(s.poll(10_200).unwrap().kind, RunKind::ExamplesOnly);
+}
+
+#[test]
 fn reports_for_other_runs_are_ignored() {
     let mut s = settled();
     s.edit(2000, Edit::Examples { key: B });

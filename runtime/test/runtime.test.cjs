@@ -27,9 +27,9 @@ function setup() {
  * @param {any} req
  */
 async function run(runtime, req) {
-  /** @type {boolean[]} */
+  /** @type {(boolean | 'cached')[]} */
   const compiled = [];
-  const r = await runtime.run(req, (/** @type {boolean} */ ok) => compiled.push(ok));
+  const r = await runtime.run(req, (/** @type {boolean} */ ok, /** @type {boolean | undefined} */ cached) => compiled.push(cached ? 'cached' : ok));
   return { r, compiled };
 }
 
@@ -70,13 +70,13 @@ test('a result of another harness version is a runtime-error', () => {
   assert.strictEqual(engine.result(['@@BEGINN@@{"version":1,"examples":[]}@@ENDN@@'], 'N').phase, 'run');
 });
 
-test('an examples-only edit skips the import and the compiled message', async () => {
+test('an examples-only edit skips the import and says the module was already compiled', async () => {
   const { runtime, log } = setup();
   await run(runtime, { runId: 1, source: GOOD, examples: ['1'] });
   log.length = 0;
   const { r, compiled } = await run(runtime, { runId: 2, source: GOOD, examples: ['2'] });
   assert.strictEqual(r.phase, 'run');
-  assert.deepStrictEqual(compiled, []);
+  assert.deepStrictEqual(compiled, ['cached']);
   assert.deepStrictEqual(log.filter(notMarker), ['Harness.main']);
 });
 
@@ -158,7 +158,7 @@ test('the guard refuses before anything is typed or written', async () => {
   assert.deepStrictEqual(files, {});
 });
 
-test('cancel of a running harness sends one Ctrl-C, answers cancelled, and the next run imports again', async () => {
+test('cancel of a running harness sends one Ctrl-C, answers cancelled, and a new module imports', async () => {
   const { runtime, log } = setup();
   const slow = GOOD + '-- SLOW\n';
   const p = runtime.run({ runId: 1, source: slow, examples: ['1'] });
@@ -174,6 +174,31 @@ test('cancel of a running harness sends one Ctrl-C, answers cancelled, and the n
   assert.strictEqual(next.phase, 'run');
   assert.deepStrictEqual(compiled, [true]);
   assert.deepStrictEqual(log.filter(notMarker), ['import Harness', 'Harness.main']);
+});
+
+test('after a cancel the same module runs new test strings without importing again', async () => {
+  // Ctrl-C goes only to the harness, never to the import, so the module the
+  // REPL holds is known: a cancel during the harness or during the import
+  // leaves it compiled.
+  for (const at of ['harness', 'import']) {
+    const { runtime, log } = setup();
+    const slow = GOOD + '-- SLOW\n';
+    const p = runtime.run({ runId: 1, source: slow, examples: ['1'] });
+    if (at === 'harness') await new Promise((r) => { setTimeout(r, 30); });
+    assert.strictEqual(runtime.cancel(1), true);
+    assert.strictEqual((await p).phase, 'cancelled');
+    log.length = 0;
+    // The fake's SLOW harness runs until it is interrupted: cancel it once
+    // it has started, and look at what was typed.
+    /** @type {(boolean | 'cached')[]} */
+    const compiled = [];
+    const next = runtime.run({ runId: 2, source: slow, examples: ['5'] }, (/** @type {boolean} */ ok, /** @type {boolean | undefined} */ cached) => compiled.push(cached ? 'cached' : ok));
+    await new Promise((r) => { setTimeout(r, 30); });
+    runtime.cancel(2);
+    assert.strictEqual((await next).phase, 'cancelled', at);
+    assert.deepStrictEqual(compiled, ['cached'], at);
+    assert.deepStrictEqual(log.filter(notMarker).filter((l) => l !== '^C'), ['Harness.main'], at);
+  }
 });
 
 test('a cancel that comes before the harness starts sends no Ctrl-C into the compile', async () => {

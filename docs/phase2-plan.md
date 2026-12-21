@@ -139,7 +139,7 @@ Rules:
 
 - **Boot timeout** (60 s, as now): no `ready` in time is a `crash` of kind `boot`, and the worker is replaced. Three boot failures in a row stop the respawning and report the failure, so a broken build can't spin the CPU forever.
 - **Run timeout** (5 s, a user setting): wall-clock, starting when the run is sent to a booted worker, so time queued behind another run doesn't count (as now).
-- **Cancel** (option C): the worker types Ctrl-C only while a run is in flight, so a stray Ctrl-C can never be read as input by the next command. It then waits for the REPL's prompt marker to resynchronise and answers `cancelled`. If the cancelled command was the `import`, the next run re-imports, because the module's compiled state is unknown.
+- **Cancel** (option C): the worker types Ctrl-C only while a run is in flight, so a stray Ctrl-C can never be read as input by the next command. It then waits for the REPL's prompt marker to resynchronise and answers `cancelled`. If the cancel came during the `import`, the import finishes and the module stays compiled (Ctrl-C is never sent to the import; see `docs/runtime-protocol.md`).
 - **Kill:** `terminate()`, then the spare (if `spare = warm` and it is alive) or a fresh worker. A late timer or message from the killed worker can never touch its replacement; this is the stale-timeout bug from PR #13, and the supervisor's QuickCheck simulation checks it.
 
 ### Heap cap and memory

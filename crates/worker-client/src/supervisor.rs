@@ -482,6 +482,34 @@ impl Supervisor {
         out
     }
 
+    /// Ends a run by terminating its worker at once, whatever the supersede
+    /// policy: for a run that Ctrl-C wouldn't stop soon, such as one still
+    /// compiling (the worker sends Ctrl-C only to the user's code). A waiting
+    /// run is dropped as by [`cancel`](Self::cancel). The answer is
+    /// `Cancelled`, or that of a cancel already sent for the run. A run that
+    /// already has its answer is ignored.
+    pub fn terminate(&mut self, now: Millis, run: RunId) -> Vec<Command> {
+        let mut out = Vec::new();
+        if self.waiting.as_ref().is_some_and(|(id, _)| *id == run) {
+            self.waiting = None;
+            out.push(Command::Finished { run, answer: Answer::Cancelled });
+            return out;
+        }
+        if let Some(Worker { state: State::Busy(f), .. }) = &self.active
+            && f.run == run
+        {
+            let answer = match f.cancel {
+                Some((CancelReason::Superseded, _)) => Answer::Superseded,
+                Some((CancelReason::Timeout, _)) => Answer::TimedOut,
+                Some((CancelReason::User, _)) | None => Answer::Cancelled,
+            };
+            out.push(Command::Finished { run, answer });
+            self.replace_active(now, &mut out);
+            self.dispatch(now, &mut out);
+        }
+        out
+    }
+
     /// A message from a worker.
     pub fn message(&mut self, now: Millis, worker: WorkerId, msg: FromWorker) -> Vec<Command> {
         let mut out = Vec::new();
@@ -509,15 +537,15 @@ impl Supervisor {
                     self.dispatch(now, &mut out);
                 }
             }
-            FromWorker::Compiled { run_id, ok } => {
+            FromWorker::Compiled { run_id, ok, cached } => {
                 if is_active && self.in_flight() == Some(run_id) {
-                    if let Some(w) = self.active.as_mut() {
+                    if let Some(w) = self.active.as_mut().filter(|_| !cached) {
                         w.compiles = w.compiles.saturating_add(1);
                     }
-                    let cancelled = matches!(&self.active, Some(Worker { state: State::Busy(f), .. }) if f.cancel.is_some());
-                    if !cancelled {
-                        out.push(Command::Compiled { run: run_id, ok });
-                    }
+                    // Passed on also when a cancel is pending: the worker
+                    // keeps a module it compiled through a cancel, and the
+                    // scheduler must know it has it.
+                    out.push(Command::Compiled { run: run_id, ok });
                 }
             }
             FromWorker::Result { run_id, outcome, timings } => {

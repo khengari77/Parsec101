@@ -58,10 +58,11 @@
 
     /**
      * Runs one request. onCompiled(ok) is called as soon as compiling ends,
-     * when this run compiles. Never throws for anything the user's code
+     * when this run compiles; onCompiled(true, true) when the module was
+     * already compiled and the import is skipped. Never throws for anything the user's code
      * does; a throw means the runtime itself is broken.
      * @param {RunRequest} req
-     * @param {(ok: boolean) => void} [onCompiled]
+     * @param {(ok: boolean, cached?: boolean) => void} [onCompiled]
      * @returns {Promise<RunResult>}
      */
     async run(req, onCompiled) {
@@ -103,9 +104,14 @@
           // that grows with each one.
           const verdict = this.compileVerdict(out);
           if (onCompiled) onCompiled(verdict.ok);
+          if (verdict.ok) this.compiledSource = req.source;
           if (run.cancelled) return done(await this.cancelled(run));
           if (!verdict.ok) return done({ phase: 'compile', diagnostics: verdict.diagnostics, output: out });
-          this.compiledSource = req.source;
+        } else if (onCompiled) {
+          // Said here too, so the client always knows when the harness
+          // starts: it may not know the module was kept (after a cancel
+          // whose answer came late, or a timeout that kept the worker).
+          onCompiled(true, true);
         }
         if (run.cancelled) return done(await this.cancelled(run));
         const t2 = now();
@@ -135,8 +141,10 @@
     //    the pending interrupt ends it. The cancel writes "1" before it
     //    sends Ctrl-C; JavaScript and the wasm share one thread, so the wait
     //    sees "1" only if Ctrl-C has been sent and wasn't used up yet.
-    // A cancel that comes before the harness starts waits for that line; the
-    // compile before it is short and can't loop.
+    // A cancel that comes before the harness starts waits for that line. The
+    // compile before it is usually short, but it can loop (MicroHs's
+    // instance resolution has no depth limit): then only terminating the
+    // worker stops it, which the client does after the cancel's grace.
     //
     // Only stdout lines switch user mode on or off. The user's code writes
     // to stderr (Debug.Trace), and the harness prints its result as one
@@ -171,12 +179,13 @@
       }
     }
 
-    // After a cancel the next run imports again, to be safe about what the
-    // REPL holds compiled.
+    // A cancel leaves the compiled module as it was: Ctrl-C goes only to the
+    // harness, never to the import (see interruptNow), so an interrupted
+    // run can't leave half an import behind, and the next run with the
+    // same module skips the import.
     /** @param {RunState} run */
     async cancelled(run) {
       run.interruptNow = () => {};
-      this.compiledSource = null;
       return /** @type {Outcome} */ ({ phase: 'cancelled' });
     }
 

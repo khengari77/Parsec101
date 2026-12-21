@@ -17,9 +17,10 @@
 //!   the run goes ahead anyway, so the user sees MicroHs's own error and a
 //!   wrong parse check can't block a run.
 //! - **One run at a time.** The worker is serial. Edits made while a run is
-//!   in flight wait for it, then the newest state runs once. The busy worker
-//!   is never killed for being superseded (a fresh worker costs memory and a
-//!   first compile); only the worker client's timeout kills it.
+//!   in flight wait for it, then the newest state runs once. Ending the run
+//!   in flight early for a newer state is the caller's choice (the UI
+//!   cancels a long harness, and terminates a compile that loops); the
+//!   scheduler hears it as [`Outcome::Cancelled`].
 //! - **The last state run isn't run again by itself.** Undoing back to the
 //!   last state run cancels the pending run; only the Run button reruns it.
 //!   An older state the user returns to (A, then B, then back to A) does run
@@ -123,6 +124,15 @@ pub enum Outcome {
     CompileError,
     /// The module compiled but the program threw.
     RuntimeError,
+    /// The run was cancelled: by the user, or for a newer state. The worker
+    /// keeps the module it compiled (it gets Ctrl-C only in the user's
+    /// code, and says the module compiled before the cancelled answer), so
+    /// a test-string edit after it is an examples-only run. If the worker was
+    /// replaced after all (the cancel's grace ran out, or it was
+    /// terminated), the new worker compiles anyway: only the pause was the
+    /// shorter one, and the worker's compiled message still says when the
+    /// harness starts.
+    Cancelled,
     /// The worker client's timeout fired and the worker was replaced.
     Timeout,
     /// The runtime crashed (out of memory, abort) and the worker was replaced.
@@ -135,7 +145,7 @@ impl Outcome {
         match self {
             Outcome::Ran | Outcome::RuntimeError => Some(true),
             Outcome::CompileError => Some(false),
-            Outcome::Timeout | Outcome::Crash => None,
+            Outcome::Cancelled | Outcome::Timeout | Outcome::Crash => None,
         }
     }
 

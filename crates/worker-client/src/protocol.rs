@@ -119,13 +119,17 @@ pub enum FromWorker {
         /// The size of the wasm memory after booting.
         memory_bytes: u64,
     },
-    /// Compiling ended. Not sent when only the examples changed.
+    /// Compiling ended, before the harness runs. When the worker already
+    /// held the module and skipped the import, sent with `cached`.
     #[serde(rename_all = "camelCase")]
     Compiled {
         /// The run.
         run_id: RunId,
         /// Whether the module compiled.
         ok: bool,
+        /// The import was skipped: nothing was compiled.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cached: bool,
     },
     /// The run's answer. Every run gets exactly one, unless the worker dies.
     #[serde(rename_all = "camelCase")]

@@ -17,8 +17,8 @@ const grammars = path.join(root, 'spike', 'grammars');
 const runaway = path.join(root, 'spike', 'bench', 'runaway');
 const head = 'module UserParser (parser) where\n\nimport Text.Parsec\n\n';
 // How long a cancelled run may take to answer. A cancel that comes while the
-// REPL compiles waits for the compile (it can't loop, and Ctrl-C there would
-// end the REPL), so this covers a compile; runaway code stops in
+// REPL compiles waits for the compile (Ctrl-C there would end the REPL), so
+// this covers a compile that ends (one that loops is checked at the end); runaway code stops in
 // milliseconds (RUNAWAY_MS).
 const GRACE_MS = 1500;
 const RUNAWAY_MS = 250;
@@ -45,7 +45,29 @@ async function integerFoldr(/** @type {string} */ buildDir) {
   process.exit(0);
 }
 
+// A compile that never ends, in its own process because nothing but ending
+// the process stops it: MicroHs's instance resolution has no depth limit
+// (GHC stops at 200), and the worker sends Ctrl-C only to the user's code.
+// So the UI terminates the worker of a long compile it no longer needs
+// (ui/src/supersede.rs). If this ever prints ANSWERED, MicroHs gained a
+// limit and that rule can go.
+async function loopingCompile(/** @type {string} */ buildDir) {
+  const h = await boot({ build: buildDir, heap: '32M', stack: '4M' });
+  h.crash.then((c) => { console.log('CRASH ' + c.kind); process.exit(0); });
+  const src = head + 'class C a where c :: a -> ()\ninstance C [[a]] => C [a] where c _ = ()\n\nparser :: Parsec String () ()\nparser = return (c [()])\n';
+  /** @type {unknown} */
+  let answer = null;
+  h.runtime.run({ runId: 1, source: src, examples: ['x'] }).then((r) => { answer = r; });
+  await sleep(500);
+  h.runtime.cancel(1);
+  await sleep(LOOP_WAIT_MS);
+  console.log(answer ? 'ANSWERED ' + JSON.stringify(answer).slice(0, 300) : 'STILL COMPILING');
+  process.exit(0);
+}
+const LOOP_WAIT_MS = 6000;
+
 if (process.argv[2] === '--integer-foldr') integerFoldr(process.argv[3]);
+else if (process.argv[2] === '--looping-compile') loopingCompile(process.argv[3]);
 else (async () => {
   const [buildDir, smokeDir] = process.argv.slice(2);
   if (!buildDir) { console.error('usage: node runtime/test/real/real.cjs BUILD_DIR [SMOKE_DIR]'); process.exit(2); }
@@ -164,6 +186,25 @@ else (async () => {
     const after = await run(good, ['123', 'x']);
     check(`${name}: the next run gives the reference`, after.phase === 'run' && after.json === ref.json, after);
   }
+  // A cancel keeps the module compiled: the REPL gets Ctrl-C only in the
+  // user's code, so the next test-string edit runs without an import and
+  // gives the right answer.
+  const loops = head + 'parser :: Parsec String () Int\nparser = do\n  s <- many1 anyChar\n  return (if s == "loop" then length [1 :: Int ..] else length s)\n';
+  const warm = await run(loops, ['ab']);
+  check('a module that loops on one input runs on another', warm.phase === 'run', warm);
+  {
+    const p = run(loops, ['loop']);
+    const myId = id;
+    const started = performance.now();
+    while (!h.driver.lines.some((/** @type {string} */ l) => l.startsWith('@@RUN')) && performance.now() - started < 30000) await sleep(10);
+    await sleep(300);
+    rt.cancel(myId);
+    const r = await p;
+    check('its looping input is cancelled', r.phase === 'cancelled', r);
+    const after = await run(loops, ['abc']);
+    check('then the next input runs without compiling again', after.phase === 'run' && after.timings.compile === undefined && JSON.parse(after.json).examples[0].value === '3', after);
+  }
+
   // A session of test-string edits keeps nothing: the driver used to hold
   // every line the REPL ever printed, a whole trace document for each run.
   let kept = 0;
@@ -173,6 +214,7 @@ else (async () => {
     kept = Math.max(kept, h.driver.lines.reduce((/** @type {number} */ n, /** @type {string} */ l) => n + l.length, 0));
   }
   check(`20 test-string edits leave no printed lines behind (${kept} characters)`, kept === 0, kept);
+
   check('no crash so far', crashed === null, crashed);
 
   // Last: a stack overflow even -K4M can't hold is a crash of kind stack.
@@ -187,6 +229,9 @@ else (async () => {
   const child = spawnSync(process.execPath, [__filename, '--integer-foldr', buildDir], { encoding: 'utf8', timeout: 120000 });
   const line = (child.stdout || '').split('\n').find((l) => l.startsWith('CRASH '));
   check('foldr over 10,000 Integers crashes with kind stack', line === 'CRASH stack', (child.stdout || '').slice(-300) + (child.stderr || '').slice(-300));
+
+  const loop = spawnSync(process.execPath, [__filename, '--looping-compile', buildDir], { encoding: 'utf8', timeout: 120000 });
+  check(`a looping compile is still compiling ${LOOP_WAIT_MS} ms after its cancel`, (loop.stdout || '').includes('STILL COMPILING'), (loop.stdout || '').slice(-300) + (loop.stderr || '').slice(-300));
 
   console.log(failed ? failed + ' failed' : 'all passed');
   process.exit(failed ? 1 : 0);

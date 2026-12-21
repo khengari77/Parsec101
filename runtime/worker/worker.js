@@ -127,7 +127,7 @@ self.onmessage = (e) => {
         lastStarted = Math.max(lastStarted, m.runId);
         for (const id of cancelledEarly) if (id < m.runId) cancelledEarly.delete(id);
         if (cancelledEarly.delete(m.runId)) { send({ type: 'result', runId: m.runId, phase: 'cancelled', timings: { total: 0 } }); return; }
-        const r = await runtime.run(m, (/** @type {boolean} */ ok) => send({ type: 'compiled', runId: m.runId, ok }));
+        const r = await runtime.run(m, (/** @type {boolean} */ ok, /** @type {boolean | undefined} */ cached) => send(cached ? { type: 'compiled', runId: m.runId, ok, cached } : { type: 'compiled', runId: m.runId, ok }));
         send(Object.assign({ type: 'result', runId: m.runId }, r));
       }).catch((err) => crash('internal', 'worker: ' + (err instanceof Error ? err.message : String(err))));
       break;

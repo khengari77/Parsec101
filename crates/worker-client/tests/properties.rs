@@ -193,9 +193,10 @@ impl Sim {
                             if plan < 60 {
                                 if self.rng.chance(70) {
                                     let ok = self.rng.chance(80);
+                                    let cached = ok && self.rng.chance(30);
                                     self.schedule(
                                         t / 2 + self.now / 2,
-                                        Event::Msg(worker, FromWorker::Compiled { run_id, ok }),
+                                        Event::Msg(worker, FromWorker::Compiled { run_id, ok, cached }),
                                     );
                                 }
                                 let outcome = if self.rng.chance(80) {
@@ -469,9 +470,15 @@ fn simulate(session: &Session) -> Check {
                     let pick = ids[usize::try_from(sim.rng.below(ids.len() as u64)).expect("small")];
                     let before = sim.answered.contains_key(&pick);
                     sim.user_cancelled.insert(pick);
-                    let out = sim.s.cancel(sim.now, pick);
+                    let out = if sim.rng.chance(25) {
+                        sim.s.terminate(sim.now, pick)
+                    } else {
+                        sim.s.cancel(sim.now, pick)
+                    };
                     if before && !out.is_empty() {
-                        return Err(format!("cancel of answered run {pick} did something: {out:?}"));
+                        return Err(format!(
+                            "cancel or terminate of answered run {pick} did something: {out:?}"
+                        ));
                     }
                     sim.apply(out)?;
                 }

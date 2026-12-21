@@ -125,6 +125,13 @@ impl Client {
         exec(&self.inner, cmds);
     }
 
+    /// Ends a run by terminating its worker (see [`Supervisor::terminate`]);
+    /// its answer still comes through its `on_done`.
+    pub fn terminate(&self, run: RunId) {
+        let cmds = self.inner.borrow_mut().sup.terminate(now(), run);
+        exec(&self.inner, cmds);
+    }
+
     /// Changes the settings (see [`Supervisor::set_config`]).
     pub fn set_config(&self, config: Config) {
         let cmds = self.inner.borrow_mut().sup.set_config(now(), config);
