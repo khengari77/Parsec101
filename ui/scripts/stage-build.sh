@@ -7,8 +7,9 @@
 #               spike/hs/Harness.hs as Harness.hs.txt
 #   fixtures/   for ?fixture=<name>: golden/<name>.json from parsec-traced/golden,
 #               and grammars/<name>/ from spike/grammars and
-#               parsec-traced/golden/grammars, with UserParser.hs, cap and
-#               tokens renamed to *.txt
+#               parsec-traced/golden/grammars, with UserParser.hs renamed to
+#               UserParser.hs.txt, and cap and tokens (the options the golden
+#               file was made with) in options.json, {"cap": N|null, "tokens": bool}
 # Files are copied, never linked, and every name ends in an extension a
 # static host serves: ci/check-static-bundle.sh refuses symlinks and other
 # file types (.hs, no extension).
@@ -36,8 +37,17 @@ for g in "$root"/spike/grammars/*/ "$root"/parsec-traced/golden/grammars/*/; do
   mkdir -p "$out"
   for f in "$g"*; do
     case "$(basename "$f")" in
+      cap|tokens) ;;
       *.json) cp "$f" "$out/" ;;
       *) cp "$f" "$out/$(basename "$f").txt" ;;
     esac
   done
+  # The options the golden file was made with, always present, so the loader
+  # never asks for a file that isn't there (a 404 is a console error).
+  cap=null
+  if [ -f "${g}cap" ]; then cap="$(tr -d '[:space:]' < "${g}cap")"; fi
+  if [ "$cap" != null ] && ! [[ "$cap" =~ ^[0-9]+$ ]]; then echo "stage-build: ${g}cap is not a number" >&2; exit 1; fi
+  tokens=false
+  if [ -f "${g}tokens" ]; then tokens=true; fi
+  printf '{"cap": %s, "tokens": %s}\n' "$cap" "$tokens" > "$out/options.json"
 done

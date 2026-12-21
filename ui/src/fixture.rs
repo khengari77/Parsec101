@@ -9,8 +9,9 @@
 //!   parsec-traced/golden/grammars together).
 //!
 //! A grammar's folder has `UserParser.hs.txt`, `examples.json` and
-//! optionally `cap.txt` (a number) and `tokens.txt`, the options the golden
-//! file was made with. (`.txt`: a static host serves only known types.)
+//! `options.json`, `{"cap": N|null, "tokens": bool}`: the options the golden
+//! file was made with, always present so no fetch ends in a 404. (`.txt`: a
+//! static host serves only known types.)
 
 use crate::state::{AppState, RunPhase, RunResult, RunState};
 use leptos::prelude::*;
@@ -40,6 +41,13 @@ pub async fn fetch_text(url: &str) -> Option<String> {
     JsFuture::from(resp.text().ok()?).await.ok()?.as_string()
 }
 
+/// A fixture grammar's `options.json`, written by ui/scripts/stage-build.sh.
+#[derive(serde::Deserialize)]
+struct FixtureOptions {
+    cap: Option<u64>,
+    tokens: bool,
+}
+
 /// Loads fixture `name` into the state. On failure the state's run says why.
 pub async fn load(state: AppState, name: String) {
     if let Err(why) = try_load(state, &name).await {
@@ -62,8 +70,10 @@ async fn try_load(state: AppState, name: &str) -> Result<(), String> {
     let examples = fetch_text(&format!("{dir}/examples.json")).await.ok_or("examples.json didn't load")?;
     let examples: Vec<String> =
         serde_json::from_str(&examples).map_err(|e| format!("examples.json didn't decode: {e}"))?;
-    let cap = fetch_text(&format!("{dir}/cap.txt")).await.and_then(|s| s.trim().parse().ok());
-    let tokens = fetch_text(&format!("{dir}/tokens.txt")).await.is_some();
+    let options = fetch_text(&format!("{dir}/options.json")).await.ok_or("options.json didn't load")?;
+    let options: FixtureOptions =
+        serde_json::from_str(&options).map_err(|e| format!("options.json didn't decode: {e}"))?;
+    let (cap, tokens) = (options.cap, options.tokens);
     state.source.set(source);
     state.set_example_texts(examples);
     state.options.update(|o| {

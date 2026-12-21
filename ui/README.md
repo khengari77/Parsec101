@@ -61,7 +61,7 @@ ui/scripts/dev.sh build --release --public-url /parsec101/   # for a sub-path (G
 | `build/mhs-embed.{js,wasm}` | `$P101_BUILD_DIR` | the same |
 | `build/Harness.hs.txt` | `spike/hs/Harness.hs` | the same |
 | `fixtures/golden/<name>.json` | `parsec-traced/golden/*.json` | the same |
-| `fixtures/grammars/<name>/` | `spike/grammars/`, `parsec-traced/golden/grammars/` | the same; `UserParser.hs`, `cap` and `tokens` get a `.txt` suffix |
+| `fixtures/grammars/<name>/` | `spike/grammars/`, `parsec-traced/golden/grammars/` | the same; `UserParser.hs` gets a `.txt` suffix, and `cap` and `tokens` become `options.json` |
 | `style/` | `ui/style/` (agent A), linked from `index.html` | the same |
 
 Every file is copied, never linked, and has an extension a static host serves. CI's App bundle job runs `ci/check-static-bundle.sh` on the release dist: it refuses symlinks, executables, other file types (`.hs`, no extension) and more than 6,000,000 bytes after brotli.
