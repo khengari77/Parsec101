@@ -8,7 +8,7 @@ Phase 1 (the traced parsec fork, PR #23) is being built at the same time. Phase 
 
 ## Exit gate
 
-From the roadmap (revised in PR #22): headless Chrome and Firefox give the same JSON as native GHC on the corpus, apart from the differences documented under #17.
+From the roadmap (revised in PR #28, which superseded #22): headless Chrome and Firefox give the same JSON as native GHC on the corpus, apart from the differences documented under #17.
 
 Concretely, all of these pass in CI:
 
