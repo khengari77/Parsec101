@@ -84,6 +84,13 @@ const BOOT_EXPECTED_MS: f64 = 3_000.0;
 /// The status bar's clock ticks this often while a run is in flight.
 const TICK_MS: u64 = 100;
 
+/// A run the scheduler predicted as examples-only is shown as compiling if
+/// the worker hasn't said it holds the module this long after taking it: the
+/// worker was replaced (recycled, terminated, or killed when a cancel's
+/// grace ran out) and is importing it again. A worker that holds it says so
+/// within milliseconds.
+const KEPT_MODULE_SAYS_WITHIN_MS: f64 = 300.0;
+
 /// `path` resolved against the page's URL.
 fn url(path: &str) -> String {
     let base = web_sys::window().and_then(|w| w.location().href().ok()).unwrap_or_default();
@@ -499,6 +506,7 @@ fn done(rt: &Rt, sid: edit_timing::RunId, answer: Answer) {
 fn supersede(rt: &Rt, now: f64) {
     let (client, cid, act) = {
         let mut r = rt.borrow_mut();
+        let r = &mut *r;
         let booting = r.client.status() == Status::Booting;
         let current = r.sched.current();
         let due = r.sched.due_at().is_some_and(|t| t <= millis(now));
@@ -520,7 +528,13 @@ fn supersede(rt: &Rt, now: f64) {
         match act {
             Act::Leave => return,
             Act::Cancel => f.cancelling = true,
-            Act::Terminate => f.terminating = true,
+            Act::Terminate => {
+                f.terminating = true;
+                if let Some(sent) = f.sent {
+                    r.slowest_compile =
+                        crate::supersede::slowest_after_terminate(slowest_compile, now - sent);
+                }
+            }
         }
         (r.client.clone(), cid, act)
     };
@@ -551,7 +565,13 @@ fn render(rt: &Rt, now: f64) {
         (Some(_), ..) if status == Status::Booting => {
             Shown::Booting(Some(boot_progress(now - r.boot_seen.unwrap_or(now))))
         }
-        (Some(f), ..) if f.kind == RunKind::Compile && f.compiled.is_none() => Shown::Compiling(f.sid),
+        (Some(f), ..)
+            if f.compiled.is_none()
+                && (f.kind == RunKind::Compile
+                    || f.sent.is_some_and(|s| now - s > KEPT_MODULE_SAYS_WITHIN_MS)) =>
+        {
+            Shown::Compiling(f.sid)
+        }
         (Some(f), ..) => Shown::Running(f.sid),
         (None, Some(id), _) => Shown::Problem(id),
         (None, None, Some(id)) => Shown::Results(id),

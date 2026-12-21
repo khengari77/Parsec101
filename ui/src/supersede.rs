@@ -14,8 +14,17 @@ pub const SUPERSEDE_AFTER_MS: f64 = 3_000.0;
 /// Ctrl-C only to the user's code), and a compile can loop (MicroHs's
 /// instance resolution has no depth limit, see `real.cjs`). Terminating
 /// costs a boot (about 1 s, 5 s on the slow laptop) and a cold compile, so
-/// it is kept for compiles well past any normal one on this machine.
+/// it is kept for compiles well past any normal one on this machine. A
+/// terminated compile counts as seen ([`slowest_after_terminate`]), so on a
+/// machine slower than the first limit each terminate doubles it, and a
+/// cold compile can't be killed over and over while the user types.
 pub const TERMINATE_FACTOR: f64 = 2.0;
+
+/// The slowest compile seen, after terminating one that had run for
+/// `elapsed` ms: it took at least that long.
+pub fn slowest_after_terminate(slowest_compile: f64, elapsed: f64) -> f64 {
+    slowest_compile.max(elapsed)
+}
 
 /// What the UI knows of the run in flight.
 #[derive(Clone, Copy, Debug)]
@@ -106,6 +115,30 @@ mod tests {
         assert_eq!(decide(&f, B, false, 6_000.0), Act::Leave);
         assert_eq!(decide(&f, B, false, 9_000.0), Act::Leave);
         assert_eq!(decide(&f, B, false, 9_001.0), Act::Terminate);
+    }
+
+    #[test]
+    fn a_compile_slower_than_the_limit_finishes_however_the_user_types() {
+        // A slow machine: every compile, the first and the cold one after a
+        // terminate, takes 5 s. The user edits the module every 100 ms. Each
+        // terminate must raise the limit, or no compile would ever finish.
+        const COMPILE: f64 = 5_000.0;
+        let mut slowest = 0.0;
+        let mut terminates = 0;
+        let mut sent = 0.0;
+        loop {
+            let f = InFlight { slowest_compile: slowest, ..importing(A, sent) };
+            let killed = (1..)
+                .map(|i| sent + 100.0 * f64::from(i))
+                .take_while(|now| now - sent < COMPILE)
+                .find(|now| decide(&f, B, false, *now) == Act::Terminate);
+            let Some(now) = killed else { break };
+            terminates += 1;
+            assert!(terminates <= 2, "{terminates} terminates and still no compile");
+            slowest = slowest_after_terminate(slowest, now - sent);
+            sent = now + 1_000.0;
+        }
+        assert_eq!(terminates, 1);
     }
 
     #[test]
