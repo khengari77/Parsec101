@@ -1,0 +1,771 @@
+
+=== capped.json#0 "1,22,333,4444,55555,666666" ok events=12 nodes=7 unmapped=0 spans=12 mapped=2 open=2 truncated
+S1 The parser succeeded on the whole input (26 code points) and returned `["1","22","333","4444","55555","666666"]`.
+S6 The trace hit its cap, so some spans may be missing (outer ones go first); the result above is complete.
+  S2 [number] matched "1" (0–1): all of it as [digit].
+    S2 [digit] matched "1" (0–1).
+  S2 [comma] matched "," (1–2): all of it as [","].
+    S2 [","] matched "," (1–2).
+  S2 [number] matched "22" (2–4): [digit] ×2.
+    S2 [digit] matched "2" (2–3).
+    S2 [digit] matched "2" (3–4).
+  S2 [comma] matched "," (4–5): all of it as [","].
+    S2 [","] matched "," (4–5).
+  S2 [digit] matched "3" (5–6).
+  S2 [digit] matched "3" (6–7).
+  S2 [digit] matched "3" (7–8).
+
+=== capped.json#1 "1,2" ok events=12 nodes=7 unmapped=0 spans=7 mapped=2 open=2 truncated
+S1 The parser succeeded on the whole input (3 code points) and returned `["1","2"]`.
+S6 The trace hit its cap, so some spans may be missing (outer ones go first); the result above is complete.
+  S2 [number] matched "1" (0–1): all of it as [digit].
+    S2 [digit] matched "1" (0–1).
+  S2 [comma] matched "," (1–2): all of it as [","].
+    S2 [","] matched "," (1–2).
+  S2 [number] matched "2" (2–3): all of it as [digit].
+    S2 [digit] matched "2" (2–3).
+  S5 [end of input] succeeded at 3 without consuming input.
+
+=== capped.json#2 "1,,2" fail events=12 nodes=7 unmapped=0 spans=0 mapped=0 open=2 truncated
+F1 The parser failed at 2 (line 1, column 3): unexpected `","`; expected `number`.
+  F2 Before that, [number] matched "1".
+  F4 The trace stops before the parse reached 2 (it hit its cap), so what was tried there is not recorded. Raise the cap to see it.
+S6 The trace hit its cap: events after it are missing, so these sentences may be incomplete. The error itself is complete.
+
+=== choice.json#0 "let x in y" ok events=91 nodes=58 unmapped=0 spans=15 mapped=15 open=0
+S1 The parser succeeded on the whole input (10 code points) and returned `["let","x","in","y",""]`.
+  S2 [words] matched "let x in y" (0–10): [keyword let], [white space], [name], [white space], [keyword in], [white space] then [name] ([white space] matched nothing).
+    S2 [keyword let] matched "let" (0–3).
+    S2 [white space] matched " " (3–4): all of it as [space].
+      S2 [space] matched " " (3–4).
+    S2 [name] matched "x" (4–5), after [keyword let] and [keyword in] failed without consuming: all of it as [letter].
+      S2 [letter] matched "x" (4–5).
+    S2 [white space] matched " " (5–6): all of it as [space].
+      S2 [space] matched " " (5–6).
+    S2 [keyword in] matched "in" (6–8), after [keyword let] failed without consuming.
+    S2 [white space] matched " " (8–9): all of it as [space].
+      S2 [space] matched " " (8–9).
+    S2 [name] matched "y" (9–10), after [keyword let] and [keyword in] failed without consuming: all of it as [letter].
+      S2 [letter] matched "y" (9–10).
+  S5 [end of input] succeeded at 10 without consuming input, after ["#"] failed without consuming.
+
+=== choice.json#1 "letx in" ok events=70 nodes=46 unmapped=0 spans=11 mapped=11 open=0
+S1 The parser succeeded on the whole input (7 code points) and returned `["letx","in",""]`.
+  S2 [words] matched "letx in" (0–7): [name], [white space] then [keyword in] ([white space] matched nothing).
+    S2 [name] matched "letx" (0–4), after [keyword let] and [keyword in] failed without consuming: [letter] ×4.
+      S2 [letter] matched "l" (0–1).
+      S2 [letter] matched "e" (1–2).
+      S2 [letter] matched "t" (2–3).
+      S2 [letter] matched "x" (3–4).
+    S2 [white space] matched " " (4–5): all of it as [space].
+      S2 [space] matched " " (4–5).
+    S2 [keyword in] matched "in" (5–7), after [keyword let] failed without consuming.
+  S5 [end of input] succeeded at 7 without consuming input, after ["#"] failed without consuming.
+
+=== choice.json#2 "in let" ok events=47 nodes=30 unmapped=0 spans=7 mapped=7 open=0
+S1 The parser succeeded on the whole input (6 code points) and returned `["in","let",""]`.
+  S2 [words] matched "in let" (0–6): [keyword in], [white space] then [keyword let] ([white space] matched nothing).
+    S2 [keyword in] matched "in" (0–2), after [keyword let] failed without consuming.
+    S2 [white space] matched " " (2–3): all of it as [space].
+      S2 [space] matched " " (2–3).
+    S2 [keyword let] matched "let" (3–6).
+  S5 [end of input] succeeded at 6 without consuming input, after ["#"] failed without consuming.
+
+=== choice.json#3 "#ab" ok events=22 nodes=14 unmapped=0 spans=4 mapped=4 open=0
+S1 The parser succeeded on the whole input (3 code points) and returned `["ab"]`.
+  S5 [words] succeeded at 0 without consuming input.
+  S2 ["#"] matched "#" (0–1).
+  S2 [ab] matched "ab" (1–3).
+  S5 [end of input] succeeded at 3 without consuming input.
+
+=== choice.json#4 "x #ac" fail events=44 nodes=29 unmapped=0 spans=0 mapped=0 open=0
+  group (top level)
+    alt ab fail-consumed via via "ab"
+F1 The parser failed at 3 (line 1, column 4): unexpected `"c"`; expected `"ab"`.
+  F2 Before that, [words] matched "x " and ["#"] matched "#".
+  F3 The failure is inside [ab] (from 3): it had consumed input, so it could not step back and let an alternative run.
+  F4 At 3 it tried [ab] (failed after consuming input).
+  F6 The choice at 3 at the top level did not try its other alternatives: [ab] failed after consuming input. Elsewhere in this run it went on to [ac], [xy], [xz] and ["?"].
+    F7 If the next alternative should get a turn when [ab] fails, wrap that parser in `try`.
+  F6 The choice at 2 at the top level did not try its other alternatives: its first alternative consumed "#" and then [ab] failed after consuming input. Elsewhere in this run it went on to [ac], [xy], [xz] and ["?"].
+
+=== choice.json#5 "#xz" ok events=32 nodes=21 unmapped=0 spans=4 mapped=4 open=0
+S1 The parser succeeded on the whole input (3 code points) and returned `["xz"]`.
+  S5 [words] succeeded at 0 without consuming input.
+  S2 ["#"] matched "#" (0–1).
+  S2 [xz] matched "xz" (1–3), after [ab] and [ac] failed without consuming and [xy] was rewound by `try`.
+  S5 [end of input] succeeded at 3 without consuming input.
+
+=== choice.json#6 "#xq" fail events=31 nodes=21 unmapped=0 spans=0 mapped=0 open=0
+  group (top level)
+    alt ab fail-empty superseded
+    alt ac fail-empty superseded
+    alt xy fail-consumed superseded
+    alt xz fail-consumed via via "xz"
+F1 The parser failed at 1 (line 1, column 2): unexpected `"q"`; expected `"xz"`.
+  F2 Before that, ["#"] matched "#".
+  F3 The failure is inside [xz] (from 1): it had consumed input, so it could not step back and let an alternative run.
+  F4 At 1 it tried [ab] (failed without consuming), [ac] (failed without consuming), [xy] (failed after consuming input) and [xz] (failed after consuming input).
+  F5 `try` at 1 at the top level rewound [xy] (it had failed after consuming input), so [xz] could be tried next.
+  F6 The choice at 1 at the top level did not try its other alternatives: [xz] failed after consuming input. Elsewhere in this run it went on to ["?"].
+    F7 If the next alternative should get a turn when [xz] fails, wrap that parser in `try`.
+  F6 The choice at 0 at the top level did not try its other alternatives: its first alternative consumed "#" and then [xz] failed after consuming input. Elsewhere in this run it went on to ["?"].
+
+=== choice.json#7 "#?" fail events=32 nodes=21 unmapped=0 spans=0 mapped=0 open=0
+F1 The parser failed at 2 (line 1, column 3): `no ? here`.
+  F2 Before that, ["#"] matched "#" and ["?"] matched "?".
+  F4 No labelled parser started at 2: the error came from unlabelled code there (a token parser, `fail` or `unexpected`). Add `<?>` labels to see more.
+  F6 The choice at 0 at the top level did not try its other alternatives: its first alternative had consumed "#?" before failing (the last thing it consumed: ["?"] "?").
+
+=== choice.json#8 "#" fail events=32 nodes=21 unmapped=0 spans=0 mapped=0 open=0
+  group (top level)
+    alt ab fail-empty reported
+    alt ac fail-empty reported
+    alt xy fail-empty reported
+    alt xz fail-empty reported
+    alt "?" fail-empty reported
+F1 The parser failed at 1 (line 1, column 2): unexpected `end of input`; expected `ab`, `ac`, `xy`, `xz` or `"?"`.
+  F2 Before that, ["#"] matched "#".
+  F4 At 1 it tried [ab] (failed without consuming), [ac] (failed without consuming), [xy] (failed without consuming), [xz] (failed without consuming) and ["?"] (failed without consuming).
+  F6 The choice at 0 at the top level did not try its other alternatives: its first alternative had consumed "#" before failing (the last thing it consumed: ["#"] "#").
+
+=== choice.json#9 "lets ." fail events=58 nodes=39 unmapped=0 spans=0 mapped=0 open=0
+  group white space
+    alt space fail-empty loop-end
+  group words
+    alt keyword let fail-empty reported
+    alt keyword in fail-empty reported
+    alt name fail-empty reported
+      alt letter fail-empty replaced by name
+  group (top level)
+    alt "#" fail-empty reported
+    alt end of input fail-empty reported
+F1 The parser failed at 5 (line 1, column 6): unexpected `'.'`; expected `keyword let`, `keyword in`, `name`, `"#"` or `end of input`.
+  F2 Before that, [words] matched "lets ".
+  F4 At 5 it tried [keyword let] (failed without consuming), [keyword in] (failed without consuming), [name] (failed without consuming: it tried [letter]), ["#"] (failed without consuming) and [end of input] (failed without consuming).
+
+=== choice.json#10 "" ok events=19 nodes=12 unmapped=0 spans=2 mapped=2 open=0
+S1 The parser succeeded on the whole input (0 code points) and returned `[""]`.
+  S5 [words] succeeded at 0 without consuming input.
+  S5 [end of input] succeeded at 0 without consuming input, after ["#"] failed without consuming.
+
+=== date.json#0 "2026-12-19" ok events=44 nodes=22 unmapped=0 spans=17 mapped=17 open=0
+S1 The parser succeeded on the whole input (10 code points) and returned `[Date 2026 12 19]`.
+  S5 [white space] succeeded at 0 without consuming input.
+  S2 [date] matched "2026-12-19" (0–10): [year], ["-"], [month], ["-"] then [day].
+    S2 [year] matched "2026" (0–4): [digit] ×4.
+      S2 [digit] matched "2" (0–1).
+      S2 [digit] matched "0" (1–2).
+      S2 [digit] matched "2" (2–3).
+      S2 [digit] matched "6" (3–4).
+    S2 ["-"] matched "-" (4–5).
+    S2 [month] matched "12" (5–7): [digit] ×2.
+      S2 [digit] matched "1" (5–6).
+      S2 [digit] matched "2" (6–7).
+    S2 ["-"] matched "-" (7–8).
+    S2 [day] matched "19" (8–10): [digit] ×2.
+      S2 [digit] matched "1" (8–9).
+      S2 [digit] matched "9" (9–10).
+  S5 [white space] succeeded at 10 without consuming input.
+  S5 [end of input] succeeded at 10 without consuming input, after [date] failed without consuming.
+
+=== date.json#1 "2026-12-19 2027-01-01" ok events=78 nodes=39 unmapped=0 spans=33 mapped=33 open=0
+S1 The parser succeeded on the whole input (21 code points) and returned `[Date 2026 12 19,Date 2027 1 1]`.
+  S5 [white space] succeeded at 0 without consuming input.
+  S2 [date] matched "2026-12-19" (0–10): [year], ["-"], [month], ["-"] then [day].
+    S2 [year] matched "2026" (0–4): [digit] ×4.
+      S2 [digit] matched "2" (0–1).
+      S2 [digit] matched "0" (1–2).
+      S2 [digit] matched "2" (2–3).
+      S2 [digit] matched "6" (3–4).
+    S2 ["-"] matched "-" (4–5).
+    S2 [month] matched "12" (5–7): [digit] ×2.
+      S2 [digit] matched "1" (5–6).
+      S2 [digit] matched "2" (6–7).
+    S2 ["-"] matched "-" (7–8).
+    S2 [day] matched "19" (8–10): [digit] ×2.
+      S2 [digit] matched "1" (8–9).
+      S2 [digit] matched "9" (9–10).
+  S2 [white space] matched " " (10–11): all of it as [space].
+    S2 [space] matched " " (10–11).
+  S2 [date] matched "2027-01-01" (11–21): [year], ["-"], [month], ["-"] then [day].
+    S2 [year] matched "2027" (11–15): [digit] ×4.
+      S2 [digit] matched "2" (11–12).
+      S2 [digit] matched "0" (12–13).
+      S2 [digit] matched "2" (13–14).
+      S2 [digit] matched "7" (14–15).
+    S2 ["-"] matched "-" (15–16).
+    S2 [month] matched "01" (16–18): [digit] ×2.
+      S2 [digit] matched "0" (16–17).
+      S2 [digit] matched "1" (17–18).
+    S2 ["-"] matched "-" (18–19).
+    S2 [day] matched "01" (19–21): [digit] ×2.
+      S2 [digit] matched "0" (19–20).
+      S2 [digit] matched "1" (20–21).
+  S5 [white space] succeeded at 21 without consuming input.
+  S5 [end of input] succeeded at 21 without consuming input, after [date] failed without consuming.
+
+=== date.json#2 "1999-1-01" fail events=24 nodes=12 unmapped=0 spans=0 mapped=0 open=0
+  group month
+    alt digit fail-empty reported
+F1 The parser failed at 6 (line 1, column 7): unexpected `"-"`; expected `digit`.
+  F3 The failure is inside [date] (from 0) › [month] (from 5): each of these had consumed input, so none could step back and let an alternative run.
+    F3 Inside [month], [digit] matched "1" before the failure.
+  F4 At 6 it tried [digit] (failed without consuming).
+
+=== date.json#3 "  2000-02-29\n2001-03-31  " ok events=86 nodes=43 unmapped=0 spans=37 mapped=37 open=0
+S1 The parser succeeded on the whole input (25 code points) and returned `[Date 2000 2 29,Date 2001 3 31]`.
+  S2 [white space] matched "  " (0–2): [space] ×2.
+    S2 [space] matched " " (0–1).
+    S2 [space] matched " " (1–2).
+  S2 [date] matched "2000-02-29" (2–12): [year], ["-"], [month], ["-"] then [day].
+    S2 [year] matched "2000" (2–6): [digit] ×4.
+      S2 [digit] matched "2" (2–3).
+      S2 [digit] matched "0" (3–4).
+      S2 [digit] matched "0" (4–5).
+      S2 [digit] matched "0" (5–6).
+    S2 ["-"] matched "-" (6–7).
+    S2 [month] matched "02" (7–9): [digit] ×2.
+      S2 [digit] matched "0" (7–8).
+      S2 [digit] matched "2" (8–9).
+    S2 ["-"] matched "-" (9–10).
+    S2 [day] matched "29" (10–12): [digit] ×2.
+      S2 [digit] matched "2" (10–11).
+      S2 [digit] matched "9" (11–12).
+  S2 [white space] matched "\n" (12–13): all of it as [space].
+    S2 [space] matched "\n" (12–13).
+  S2 [date] matched "2001-03-31" (13–23): [year], ["-"], [month], ["-"] then [day].
+    S2 [year] matched "2001" (13–17): [digit] ×4.
+      S2 [digit] matched "2" (13–14).
+      S2 [digit] matched "0" (14–15).
+      S2 [digit] matched "0" (15–16).
+      S2 [digit] matched "1" (16–17).
+    S2 ["-"] matched "-" (17–18).
+    S2 [month] matched "03" (18–20): [digit] ×2.
+      S2 [digit] matched "0" (18–19).
+      S2 [digit] matched "3" (19–20).
+    S2 ["-"] matched "-" (20–21).
+    S2 [day] matched "31" (21–23): [digit] ×2.
+      S2 [digit] matched "3" (21–22).
+      S2 [digit] matched "1" (22–23).
+  S2 [white space] matched "  " (23–25): [space] ×2.
+    S2 [space] matched " " (23–24).
+    S2 [space] matched " " (24–25).
+  S5 [end of input] succeeded at 25 without consuming input, after [date] failed without consuming.
+
+=== date.json#4 "2026/12/19" fail events=18 nodes=9 unmapped=0 spans=0 mapped=0 open=0
+  group date
+    alt "-" fail-empty reported
+F1 The parser failed at 4 (line 1, column 5): unexpected `"/"`; expected `"-"`.
+  F3 The failure is inside [date] (from 0): it had consumed input, so it could not step back and let an alternative run.
+    F3 Inside [date], [year] matched "2026" before the failure.
+  F4 At 4 it tried ["-"] (failed without consuming).
+
+=== expr.json#0 "1 + 2 * 3" ok events=181 nodes=92 unmapped=0 spans=29 mapped=29 open=0
+S1 The parser succeeded on the whole input (9 code points) and returned `[Eval (Binary "+" (Num 1) (Binary "*" (Num 2) (Num 3)))]`.
+  S2 [statement] matched "1 + 2 * 3" (0–9): all of it as [expression].
+    S2 [expression] matched "1 + 2 * 3" (0–9), after [definition] failed without consuming: [atom] then [operator] ([operator] ×6 matched nothing).
+      S2 [atom] matched "1 " (0–2): all of it as [number].
+        S2 [number] matched "1 " (0–2): all of it as [number].
+          S2 [number] matched "1 " (0–2): [digit] then unlabelled " ".
+            S2 [digit] matched "1" (0–1), after ["0"] failed without consuming.
+      S2 [operator] matched "+ 2 * 3" (2–9): unlabelled "+", unlabelled " ", [atom] then [operator] ([end of "+"], [operator] ×2 matched nothing).
+        S2 [atom] matched "2 " (4–6): all of it as [number].
+          S2 [number] matched "2 " (4–6): all of it as [number].
+            S2 [number] matched "2 " (4–6): [digit] then unlabelled " ".
+              S2 [digit] matched "2" (4–5), after ["0"] failed without consuming.
+        S2 [operator] matched "* 3" (6–9): unlabelled "*", unlabelled " " then [atom] ([end of "*"], [operator] ×2 matched nothing).
+          S2 [atom] matched "3" (8–9): all of it as [number].
+            S2 [number] matched "3" (8–9): all of it as [number].
+              S2 [number] matched "3" (8–9): all of it as [digit].
+                S2 [digit] matched "3" (8–9), after ["0"] failed without consuming.
+  S5 [end of input] succeeded at 9 without consuming input.
+
+=== expr.json#1 "def sq x = x * x; sq 4 + sq (2 - 5)" ok events=459 nodes=232 unmapped=0 spans=73 mapped=73 open=0
+S1 The parser succeeded on the whole input (35 code points) and returned `[Bind "sq" ["x"] (Binary "*" (Var "x") (Var "x")),Eval (Binary "+" (App (Var "sq") [Num 4]) (App (Var "sq") [Binary "-" (Num 2) (Num 5)]))]`.
+  S2 [statement] matched "def sq x = x * x" (0–16): all of it as [definition].
+    S2 [definition] matched "def sq x = x * x" (0–16): unlabelled "def", unlabelled " ", [identifier], unlabelled " ", [identifier], unlabelled " =", unlabelled " " then [expression] ([end of "def"], [end of "="] matched nothing).
+      S2 [identifier] matched "sq" (4–6): [letter] then [letter or digit].
+        S2 [letter] matched "s" (4–5).
+        S2 [letter or digit] matched "q" (5–6).
+      S2 [identifier] matched "x" (7–8): all of it as [letter].
+        S2 [letter] matched "x" (7–8).
+      S2 [expression] matched "x * x" (11–16): [atom] then [operator] ([operator] ×6 matched nothing).
+        S2 [atom] matched "x " (11–13): [identifier] then unlabelled " ".
+          S2 [identifier] matched "x" (11–12), after [number] and [string] failed without consuming: all of it as [letter].
+            S2 [letter] matched "x" (11–12).
+        S2 [operator] matched "* x" (13–16): unlabelled "*", unlabelled " " then [atom] ([end of "*"], [operator] ×2 matched nothing).
+          S2 [atom] matched "x" (15–16): all of it as [identifier].
+            S2 [identifier] matched "x" (15–16), after [number] and [string] failed without consuming: all of it as [letter].
+              S2 [letter] matched "x" (15–16).
+  S2 [statement] matched "sq 4 + sq (2 - 5)" (18–35): all of it as [expression].
+    S2 [expression] matched "sq 4 + sq (2 - 5)" (18–35), after [definition] failed without consuming: [atom] ×2 then [operator] ([operator] ×6 matched nothing).
+      S2 [atom] matched "sq " (18–21): [identifier] then unlabelled " ".
+        S2 [identifier] matched "sq" (18–20), after [number] and [string] failed without consuming: [letter] then [letter or digit].
+          S2 [letter] matched "s" (18–19).
+          S2 [letter or digit] matched "q" (19–20).
+      S2 [atom] matched "4 " (21–23): all of it as [number].
+        S2 [number] matched "4 " (21–23): all of it as [number].
+          S2 [number] matched "4 " (21–23): [digit] then unlabelled " ".
+            S2 [digit] matched "4" (21–22), after ["0"] failed without consuming.
+      S2 [operator] matched "+ sq (2 - 5)" (23–35): unlabelled "+", unlabelled " " then [atom] ×2 ([end of "+"], [operator] ×3 matched nothing).
+        S2 [atom] matched "sq " (25–28): [identifier] then unlabelled " ".
+          S2 [identifier] matched "sq" (25–27), after [number] and [string] failed without consuming: [letter] then [letter or digit].
+            S2 [letter] matched "s" (25–26).
+            S2 [letter or digit] matched "q" (26–27).
+        S2 [atom] matched "(2 - 5)" (28–35): unlabelled "(", [expression] then unlabelled ")".
+          S2 [expression] matched "2 - 5" (29–34): [atom] then [operator] ([operator] ×6 matched nothing).
+            S2 [atom] matched "2 " (29–31): all of it as [number].
+              S2 [number] matched "2 " (29–31): all of it as [number].
+                S2 [number] matched "2 " (29–31): [digit] then unlabelled " ".
+                  S2 [digit] matched "2" (29–30), after ["0"] failed without consuming.
+            S2 [operator] matched "- 5" (31–34): unlabelled "-", unlabelled " " then [atom] ([end of "-"], [operator] ×3 matched nothing).
+              S2 [atom] matched "5" (33–34): all of it as [number].
+                S2 [number] matched "5" (33–34): all of it as [number].
+                  S2 [number] matched "5" (33–34): all of it as [digit].
+                    S2 [digit] matched "5" (33–34), after ["0"] failed without consuming.
+  S5 [end of input] succeeded at 35 without consuming input.
+
+=== expr.json#2 "let y = 10 in if y > 3 then \"big\" else \"small\"" ok events=550 nodes=281 unmapped=0 spans=99 mapped=99 open=0
+S1 The parser succeeded on the whole input (46 code points) and returned `[Eval (Let "y" (Num 10) (If (Binary ">" (Var "y") (Num 3)) (Str "big") (Str "small")))]`.
+  S2 [statement] matched "let y = 10 in…\" else \"small\"" (0–46): all of it as [expression].
+    S2 [expression] matched "let y = 10 in…\" else \"small\"" (0–46), after [definition] failed without consuming: [atom] ([operator] ×7 matched nothing).
+      S2 [atom] matched "let y = 10 in…\" else \"small\"" (0–46): all of it as [let].
+        S2 [let] matched "let y = 10 in…\" else \"small\"" (0–46), after [lambda] and [if] failed without consuming: unlabelled "let", unlabelled " ", [identifier], unlabelled " =", unlabelled " ", [expression], unlabelled "in", unlabelled " " then [expression] ([end of "let"], [end of "="], [end of "in"] matched nothing).
+          S2 [identifier] matched "y" (4–5): all of it as [letter].
+            S2 [letter] matched "y" (4–5).
+          S2 [expression] matched "10 " (8–11): [atom] ([operator] ×7 matched nothing).
+            S2 [atom] matched "10 " (8–11): all of it as [number].
+              S2 [number] matched "10 " (8–11): all of it as [number].
+                S2 [number] matched "10 " (8–11): [digit] ×2 then unlabelled " ".
+                  S2 [digit] matched "1" (8–9), after ["0"] failed without consuming.
+                  S2 [digit] matched "0" (9–10).
+          S2 [expression] matched "if y > 3 then…\" else \"small\"" (14–46): [atom] ([operator] ×7 matched nothing).
+            S2 [atom] matched "if y > 3 then…\" else \"small\"" (14–46): all of it as [if].
+              S2 [if] matched "if y > 3 then…\" else \"small\"" (14–46), after [lambda] failed without consuming: unlabelled "if", unlabelled " ", [expression], unlabelled "then", unlabelled " ", [expression], unlabelled "else", unlabelled " " then [expression] ([end of "if"], [end of "then"], [end of "else"] matched nothing).
+                S2 [expression] matched "y > 3 " (17–23): [atom] then [operator] ([operator] ×6 matched nothing).
+                  S2 [atom] matched "y " (17–19): [identifier] then unlabelled " ".
+                    S2 [identifier] matched "y" (17–18), after [number] and [string] failed without consuming: all of it as [letter].
+                      S2 [letter] matched "y" (17–18).
+                  S2 [operator] matched "> 3 " (19–23): unlabelled ">", unlabelled " " then [atom] ([end of ">"], [operator] ×4 matched nothing).
+                    S2 [atom] matched "3 " (21–23): all of it as [number].
+                      S2 [number] matched "3 " (21–23): all of it as [number].
+                        S2 [number] matched "3 " (21–23): [digit] then unlabelled " ".
+                          S2 [digit] matched "3" (21–22), after ["0"] failed without consuming.
+                S2 [expression] matched "\"big\" " (28–34): [atom] ([operator] ×7 matched nothing).
+                  S2 [atom] matched "\"big\" " (28–34): all of it as [string].
+                    S2 [string] matched "\"big\" " (28–34), after [number] failed without consuming: [literal string] then unlabelled " ".
+                      S2 [literal string] matched "\"big\"" (28–33): ["\""], [string character] ×3 then [end of string].
+                        S2 ["\""] matched "\"" (28–29).
+                        S2 [string character] matched "b" (29–30).
+                        S2 [string character] matched "i" (30–31).
+                        S2 [string character] matched "g" (31–32).
+                        S2 [end of string] matched "\"" (32–33), after [string character] failed without consuming: all of it as ["\""].
+                          S2 ["\""] matched "\"" (32–33).
+                S2 [expression] matched "\"small\"" (39–46): [atom] ([operator] ×7 matched nothing).
+                  S2 [atom] matched "\"small\"" (39–46): all of it as [string].
+                    S2 [string] matched "\"small\"" (39–46), after [number] failed without consuming: all of it as [literal string].
+                      S2 [literal string] matched "\"small\"" (39–46): ["\""], [string character] ×5 then [end of string].
+                        S2 ["\""] matched "\"" (39–40).
+                        S2 [string character] matched "s" (40–41).
+                        S2 [string character] matched "m" (41–42).
+                        S2 [string character] matched "a" (42–43).
+                        S2 [string character] matched "l" (43–44).
+                        S2 [string character] matched "l" (44–45).
+                        S2 [end of string] matched "\"" (45–46), after [string character] failed without consuming: all of it as ["\""].
+                          S2 ["\""] matched "\"" (45–46).
+  S5 [end of input] succeeded at 46 without consuming input.
+
+=== expr.json#3 "(\\a b -> a ++ b) [1,2] [3]; xs[0] ^ 2 ^ 3" fail events=312 nodes=157 unmapped=0 spans=0 mapped=0 open=0
+  group number
+    alt digit fail-empty reported
+    alt fraction fail-empty reported
+      alt "." fail-empty replaced by fraction
+    alt exponent fail-empty reported
+  group expression
+    alt atom fail-empty reported
+      alt number fail-empty via via digit
+        alt number fail-empty via via digit
+          alt "0" fail-empty replaced by atom
+          alt digit fail-empty reported
+      alt string fail-empty replaced by atom
+        alt literal string fail-empty replaced by atom
+          alt "\"" fail-empty replaced by atom
+      alt identifier fail-empty replaced by atom
+        alt letter fail-empty replaced by atom
+        alt "_" fail-empty replaced by atom
+      alt lambda fail-empty replaced by atom
+      alt if fail-empty replaced by atom
+      alt let fail-empty replaced by atom
+    alt operator ok-empty reported
+    alt operator ok-empty reported
+    alt operator ok-empty reported
+    alt operator ok-empty reported
+    alt operator ok-empty reported
+    alt operator ok-empty reported
+    alt operator ok-empty reported
+F1 The parser failed at 19 (line 1, column 20): unexpected `","`; expected `digit`, `fraction`, `exponent`, `"["`, `atom`, `operator` or `"]"`.
+  F3 The failure is inside [statement] (from 0) › [expression] (from 0): each of these had consumed input, so none could step back and let an alternative run.
+    F3 Inside [expression], [atom] and [expression] matched "(\\a b -> a ++ b) [1" before the failure.
+  F4 At 19 it tried [digit] (failed without consuming), [fraction] (failed without consuming: it tried ["."]), [exponent] (failed without consuming), [atom] (failed without consuming: it tried [number], [string], [identifier], [lambda], [if] and [let]) and [operator] ×7 (matched nothing).
+  F6 The choice at 0 at the top level did not try its other alternatives: [statement] failed after consuming "(\\a b -> a ++ b) [1".
+    F7 If the next alternative should get a turn when [statement] fails, wrap that parser in `try`.
+
+=== expr.json#4 "1 + * 2" fail events=97 nodes=51 unmapped=0 spans=0 mapped=0 open=0
+  group operator
+    alt atom fail-empty reported
+      alt number fail-empty replaced by atom
+        alt number fail-empty replaced by atom
+          alt "0" fail-empty replaced by atom
+          alt digit fail-empty replaced by atom
+      alt string fail-empty replaced by atom
+        alt literal string fail-empty replaced by atom
+          alt "\"" fail-empty replaced by atom
+      alt identifier fail-empty replaced by atom
+        alt letter fail-empty replaced by atom
+        alt "_" fail-empty replaced by atom
+      alt lambda fail-empty replaced by atom
+      alt if fail-empty replaced by atom
+      alt let fail-empty replaced by atom
+F1 The parser failed at 4 (line 1, column 5): unexpected `"*"`; expected `atom`.
+  F3 The failure is inside [statement] (from 0) › [expression] (from 0) › [operator] (from 2): each of these had consumed input, so none could step back and let an alternative run.
+  F4 At 4 it tried [atom] (failed without consuming: it tried [number], [string], [identifier], [lambda], [if] and [let]).
+  F5 `try` at 2 inside [operator] rewound a failure that had consumed input, so [end of "+"] could be tried next.
+  F6 The choice at 2 inside [operator] did not try its other alternatives: its first alternative had consumed "+ " before failing.
+  F6 The choice at 0 at the top level did not try its other alternatives: [statement] failed after consuming "1 + ".
+    F7 If the next alternative should get a turn when [statement] fails, wrap that parser in `try`.
+
+=== ints.json#0 "1, 2, 3" ok events=54 nodes=27 unmapped=0 spans=17 mapped=17 open=0
+S1 The parser succeeded on the whole input (7 code points) and returned `[1,2,3]`.
+  S5 [white space] succeeded at 0 without consuming input.
+  S2 [integer] matched "1" (0–1): all of it as [digit].
+    S2 [digit] matched "1" (0–1).
+  S5 [white space] succeeded at 1 without consuming input.
+  S2 [","] matched "," (1–2).
+  S2 [white space] matched " " (2–3): all of it as [space].
+    S2 [space] matched " " (2–3).
+  S2 [integer] matched "2" (3–4): all of it as [digit].
+    S2 [digit] matched "2" (3–4).
+  S5 [white space] succeeded at 4 without consuming input.
+  S2 [","] matched "," (4–5).
+  S2 [white space] matched " " (5–6): all of it as [space].
+    S2 [space] matched " " (5–6).
+  S2 [integer] matched "3" (6–7): all of it as [digit].
+    S2 [digit] matched "3" (6–7).
+  S5 [white space] succeeded at 7 without consuming input.
+  S5 [end of input] succeeded at 7 without consuming input, after [","] failed without consuming.
+
+=== ints.json#1 "2147483647" ok events=36 nodes=18 unmapped=0 spans=14 mapped=14 open=0
+S1 The parser succeeded on the whole input (10 code points) and returned `[2147483647]`.
+  S5 [white space] succeeded at 0 without consuming input.
+  S2 [integer] matched "2147483647" (0–10): [digit] ×10.
+    S2 [digit] matched "2" (0–1).
+    S2 [digit] matched "1" (1–2).
+    S2 [digit] matched "4" (2–3).
+    S2 [digit] matched "7" (3–4).
+    S2 [digit] matched "4" (4–5).
+    S2 [digit] matched "8" (5–6).
+    S2 [digit] matched "3" (6–7).
+    S2 [digit] matched "6" (7–8).
+    S2 [digit] matched "4" (8–9).
+    S2 [digit] matched "7" (9–10).
+  S5 [white space] succeeded at 10 without consuming input.
+  S5 [end of input] succeeded at 10 without consuming input, after [","] failed without consuming.
+
+=== ints.json#2 "2147483648" ok events=36 nodes=18 unmapped=0 spans=14 mapped=14 open=0
+S1 The parser succeeded on the whole input (10 code points) and returned `[2147483648]`.
+  S5 [white space] succeeded at 0 without consuming input.
+  S2 [integer] matched "2147483648" (0–10): [digit] ×10.
+    S2 [digit] matched "2" (0–1).
+    S2 [digit] matched "1" (1–2).
+    S2 [digit] matched "4" (2–3).
+    S2 [digit] matched "7" (3–4).
+    S2 [digit] matched "4" (4–5).
+    S2 [digit] matched "8" (5–6).
+    S2 [digit] matched "3" (6–7).
+    S2 [digit] matched "6" (7–8).
+    S2 [digit] matched "4" (8–9).
+    S2 [digit] matched "8" (9–10).
+  S5 [white space] succeeded at 10 without consuming input.
+  S5 [end of input] succeeded at 10 without consuming input, after [","] failed without consuming.
+
+=== ints.json#3 "3000000000" ok events=36 nodes=18 unmapped=0 spans=14 mapped=14 open=0
+S1 The parser succeeded on the whole input (10 code points) and returned `[3000000000]`.
+  S5 [white space] succeeded at 0 without consuming input.
+  S2 [integer] matched "3000000000" (0–10): [digit] ×10.
+    S2 [digit] matched "3" (0–1).
+    S2 [digit] matched "0" (1–2).
+    S2 [digit] matched "0" (2–3).
+    S2 [digit] matched "0" (3–4).
+    S2 [digit] matched "0" (4–5).
+    S2 [digit] matched "0" (5–6).
+    S2 [digit] matched "0" (6–7).
+    S2 [digit] matched "0" (7–8).
+    S2 [digit] matched "0" (8–9).
+    S2 [digit] matched "0" (9–10).
+  S5 [white space] succeeded at 10 without consuming input.
+  S5 [end of input] succeeded at 10 without consuming input, after [","] failed without consuming.
+
+=== ints.json#4 "1,,2" fail events=25 nodes=13 unmapped=0 spans=0 mapped=0 open=0
+  group (top level)
+    alt white space ok-empty reported
+      alt space fail-empty loop-end
+    alt integer fail-empty reported
+      alt digit fail-empty replaced by integer
+F1 The parser failed at 2 (line 1, column 3): unexpected `","`; expected `white space` or `integer`.
+  F2 Before that, [integer] matched "1" and [","] matched ",".
+  F4 At 2 it tried [white space] (matched nothing: it tried [space]) and [integer] (failed without consuming: it tried [digit]).
+  F6 The choice at 0 at the top level did not try its other alternatives: its first alternative had consumed "1," before failing (the last thing it consumed: [","] ",").
+
+=== json.json#0 "{\"a\": 1, \"b\": [true, false, null]}" ok events=162 nodes=81 unmapped=0 spans=49 mapped=49 open=0
+S1 The parser succeeded on the whole input (34 code points) and returned `JObject [("a",JNumber 1.0),("b",JArray [JBool True,JBool False,JNull])]`.
+  S5 [white space] succeeded at 0 without consuming input.
+  S2 [value] matched "{\"a\": 1, \"b\":… false, null]}" (0–34): all of it as [object].
+    S2 [object] matched "{\"a\": 1, \"b\":… false, null]}" (0–34), after [number], [string] and [array] failed without consuming: ["{"], [member], [","], [white space], [member] then ["}"] ([white space] ×2 matched nothing).
+      S2 ["{"] matched "{" (0–1).
+      S2 [member] matched "\"a\": 1" (1–7): [string], [":"], [white space] then [value].
+        S2 [string] matched "\"a\"" (1–4): ["\""], unlabelled "a" then ["\""] ([white space] matched nothing).
+          S2 ["\""] matched "\"" (1–2).
+          S2 ["\""] matched "\"" (3–4), after ["\\"] failed without consuming.
+        S2 [":"] matched ":" (4–5).
+        S2 [white space] matched " " (5–6): all of it as [space].
+          S2 [space] matched " " (5–6).
+        S2 [value] matched "1" (6–7): all of it as [number].
+          S2 [number] matched "1" (6–7): [digit] ([white space] matched nothing).
+            S2 [digit] matched "1" (6–7).
+      S2 [","] matched "," (7–8).
+      S2 [white space] matched " " (8–9): all of it as [space].
+        S2 [space] matched " " (8–9).
+      S2 [member] matched "\"b\": [true, false, null]" (9–33): [string], [":"], [white space] then [value].
+        S2 [string] matched "\"b\"" (9–12): ["\""], unlabelled "b" then ["\""] ([white space] matched nothing).
+          S2 ["\""] matched "\"" (9–10).
+          S2 ["\""] matched "\"" (11–12), after ["\\"] failed without consuming.
+        S2 [":"] matched ":" (12–13).
+        S2 [white space] matched " " (13–14): all of it as [space].
+          S2 [space] matched " " (13–14).
+        S2 [value] matched "[true, false, null]" (14–33): all of it as [array].
+          S2 [array] matched "[true, false, null]" (14–33), after [number] and [string] failed without consuming: ["["], [value], [","], [white space], [value], [","], [white space], [value] then ["]"] ([white space] ×2 matched nothing).
+            S2 ["["] matched "[" (14–15).
+            S2 [value] matched "true" (15–19): unlabelled "true" ([white space] matched nothing).
+            S2 [","] matched "," (19–20).
+            S2 [white space] matched " " (20–21): all of it as [space].
+              S2 [space] matched " " (20–21).
+            S2 [value] matched "false" (21–26): unlabelled "false" ([white space] matched nothing).
+            S2 [","] matched "," (26–27).
+            S2 [white space] matched " " (27–28): all of it as [space].
+              S2 [space] matched " " (27–28).
+            S2 [value] matched "null" (28–32): unlabelled "null" ([white space] matched nothing).
+            S2 ["]"] matched "]" (32–33), after [","] failed without consuming.
+      S2 ["}"] matched "}" (33–34), after [","] failed without consuming.
+  S5 [end of input] succeeded at 34 without consuming input.
+
+=== json.json#1 "[1, 2.5, -3e2, \"x\\ny\"]" ok events=142 nodes=71 unmapped=0 spans=40 mapped=40 open=0
+S1 The parser succeeded on the whole input (22 code points) and returned `JArray [JNumber 1.0,JNumber 2.5,JNumber (-300.0),JString "x\ny"]`.
+  S5 [white space] succeeded at 0 without consuming input.
+  S2 [value] matched "[1, 2.5, -3e2, \"x\\ny\"]" (0–22): all of it as [array].
+    S2 [array] matched "[1, 2.5, -3e2, \"x\\ny\"]" (0–22), after [number] and [string] failed without consuming: ["["], [value], [","], [white space], [value], [","], [white space], [value], [","], [white space], [value] then ["]"] ([white space] ×2 matched nothing).
+      S2 ["["] matched "[" (0–1).
+      S2 [value] matched "1" (1–2): all of it as [number].
+        S2 [number] matched "1" (1–2): [digit] ([white space] matched nothing).
+          S2 [digit] matched "1" (1–2).
+      S2 [","] matched "," (2–3).
+      S2 [white space] matched " " (3–4): all of it as [space].
+        S2 [space] matched " " (3–4).
+      S2 [value] matched "2.5" (4–7): all of it as [number].
+        S2 [number] matched "2.5" (4–7): [digit], ["."] then [digit] ([white space] matched nothing).
+          S2 [digit] matched "2" (4–5).
+          S2 ["."] matched "." (5–6), after [digit] failed without consuming.
+          S2 [digit] matched "5" (6–7).
+      S2 [","] matched "," (7–8).
+      S2 [white space] matched " " (8–9): all of it as [space].
+        S2 [space] matched " " (8–9).
+      S2 [value] matched "-3e2" (9–13): all of it as [number].
+        S2 [number] matched "-3e2" (9–13): unlabelled "-", [digit], unlabelled "e" then [digit] ([white space] matched nothing).
+          S2 [digit] matched "3" (10–11).
+          S2 [digit] matched "2" (12–13), after ["+"] failed without consuming.
+      S2 [","] matched "," (13–14).
+      S2 [white space] matched " " (14–15): all of it as [space].
+        S2 [space] matched " " (14–15).
+      S2 [value] matched "\"x\\ny\"" (15–21): all of it as [string].
+        S2 [string] matched "\"x\\ny\"" (15–21), after [number] failed without consuming: ["\""], unlabelled "x", ["\\"], [escape], unlabelled "y" then ["\""] ([white space] matched nothing).
+          S2 ["\""] matched "\"" (15–16).
+          S2 ["\\"] matched "\\" (17–18).
+          S2 [escape] matched "n" (18–19): all of it as ["n"].
+            S2 ["n"] matched "n" (18–19), after ["\""], ["\\"], ["/"], ["b"] and ["f"] failed without consuming.
+          S2 ["\""] matched "\"" (20–21), after ["\\"] failed without consuming.
+      S2 ["]"] matched "]" (21–22), after [","] failed without consuming.
+  S5 [end of input] succeeded at 22 without consuming input.
+
+=== json.json#2 "{\"name\": \"Parsec101\", \"tags\": [\"haskell\", \"parsec\"], \"stars\": 0}" ok events=220 nodes=110 unmapped=0 spans=66 mapped=66 open=0
+S1 The parser succeeded on the whole input (64 code points) and returned `JObject [("name",JString "Parsec101"),("tags",JArray [JString "haskell",JString "parsec"]),("stars",JNumber 0.0)]`.
+  S5 [white space] succeeded at 0 without consuming input.
+  S2 [value] matched "{\"name\": \"Par…], \"stars\": 0}" (0–64): all of it as [object].
+    S2 [object] matched "{\"name\": \"Par…], \"stars\": 0}" (0–64), after [number], [string] and [array] failed without consuming: ["{"], [member], [","], [white space], [member], [","], [white space], [member] then ["}"] ([white space] ×2 matched nothing).
+      S2 ["{"] matched "{" (0–1).
+      S2 [member] matched "\"name\": \"Parsec101\"" (1–20): [string], [":"], [white space] then [value].
+        S2 [string] matched "\"name\"" (1–7): ["\""], unlabelled "name" then ["\""] ([white space] matched nothing).
+          S2 ["\""] matched "\"" (1–2).
+          S2 ["\""] matched "\"" (6–7), after ["\\"] failed without consuming.
+        S2 [":"] matched ":" (7–8).
+        S2 [white space] matched " " (8–9): all of it as [space].
+          S2 [space] matched " " (8–9).
+        S2 [value] matched "\"Parsec101\"" (9–20): all of it as [string].
+          S2 [string] matched "\"Parsec101\"" (9–20), after [number] failed without consuming: ["\""], unlabelled "Parsec101" then ["\""] ([white space] matched nothing).
+            S2 ["\""] matched "\"" (9–10).
+            S2 ["\""] matched "\"" (19–20), after ["\\"] failed without consuming.
+      S2 [","] matched "," (20–21).
+      S2 [white space] matched " " (21–22): all of it as [space].
+        S2 [space] matched " " (21–22).
+      S2 [member] matched "\"tags\": [\"has…ll\", \"parsec\"]" (22–51): [string], [":"], [white space] then [value].
+        S2 [string] matched "\"tags\"" (22–28): ["\""], unlabelled "tags" then ["\""] ([white space] matched nothing).
+          S2 ["\""] matched "\"" (22–23).
+          S2 ["\""] matched "\"" (27–28), after ["\\"] failed without consuming.
+        S2 [":"] matched ":" (28–29).
+        S2 [white space] matched " " (29–30): all of it as [space].
+          S2 [space] matched " " (29–30).
+        S2 [value] matched "[\"haskell\", \"parsec\"]" (30–51): all of it as [array].
+          S2 [array] matched "[\"haskell\", \"parsec\"]" (30–51), after [number] and [string] failed without consuming: ["["], [value], [","], [white space], [value] then ["]"] ([white space] ×2 matched nothing).
+            S2 ["["] matched "[" (30–31).
+            S2 [value] matched "\"haskell\"" (31–40): all of it as [string].
+              S2 [string] matched "\"haskell\"" (31–40), after [number] failed without consuming: ["\""], unlabelled "haskell" then ["\""] ([white space] matched nothing).
+                S2 ["\""] matched "\"" (31–32).
+                S2 ["\""] matched "\"" (39–40), after ["\\"] failed without consuming.
+            S2 [","] matched "," (40–41).
+            S2 [white space] matched " " (41–42): all of it as [space].
+              S2 [space] matched " " (41–42).
+            S2 [value] matched "\"parsec\"" (42–50): all of it as [string].
+              S2 [string] matched "\"parsec\"" (42–50), after [number] failed without consuming: ["\""], unlabelled "parsec" then ["\""] ([white space] matched nothing).
+                S2 ["\""] matched "\"" (42–43).
+                S2 ["\""] matched "\"" (49–50), after ["\\"] failed without consuming.
+            S2 ["]"] matched "]" (50–51), after [","] failed without consuming.
+      S2 [","] matched "," (51–52).
+      S2 [white space] matched " " (52–53): all of it as [space].
+        S2 [space] matched " " (52–53).
+      S2 [member] matched "\"stars\": 0" (53–63): [string], [":"], [white space] then [value].
+        S2 [string] matched "\"stars\"" (53–60): ["\""], unlabelled "stars" then ["\""] ([white space] matched nothing).
+          S2 ["\""] matched "\"" (53–54).
+          S2 ["\""] matched "\"" (59–60), after ["\\"] failed without consuming.
+        S2 [":"] matched ":" (60–61).
+        S2 [white space] matched " " (61–62): all of it as [space].
+          S2 [space] matched " " (61–62).
+        S2 [value] matched "0" (62–63): all of it as [number].
+          S2 [number] matched "0" (62–63): [digit] ([white space] matched nothing).
+            S2 [digit] matched "0" (62–63).
+      S2 ["}"] matched "}" (63–64), after [","] failed without consuming.
+  S5 [end of input] succeeded at 64 without consuming input.
+
+=== json.json#3 "{\"a\": [1, 2,]}" fail events=130 nodes=67 unmapped=0 spans=0 mapped=0 open=0
+  group array
+    alt white space ok-empty reported
+      alt space fail-empty loop-end
+    alt value fail-empty reported
+      alt number fail-empty replaced by value
+        alt digit fail-empty replaced by value
+      alt string fail-empty replaced by value
+        alt "\"" fail-empty replaced by value
+      alt array fail-empty replaced by value
+        alt "[" fail-empty replaced by value
+      alt object fail-empty replaced by value
+        alt "{" fail-empty replaced by value
+F1 The parser failed at 12 (line 1, column 13): unexpected `"]"`; expected `white space` or `value`.
+  F3 The failure is inside [value] (from 0) › [object] (from 0) › [member] (from 1) › [value] (from 6) › [array] (from 6): each of these had consumed input, so none could step back and let an alternative run.
+    F3 Inside [array], ["["], [value], [","], [white space], [value] and [","] matched "[1, 2," before the failure.
+  F4 At 12 it tried [white space] (matched nothing: it tried [space]) and [value] (failed without consuming: it tried [number], [string], [array] and [object]).
+  F6 The choice at 7 inside [array] did not try its other alternatives: its first alternative had consumed "1, 2," before failing (the last thing it consumed: [","] ",").
+  F6 The choice at 6 inside [value] did not try its other alternatives: [array] failed after consuming "[1, 2,". Elsewhere in this run it went on to [object].
+    F7 If the next alternative should get a turn when [array] fails, wrap that parser in `try`.
+  F6 The choice at 1 inside [object] did not try its other alternatives: [member] failed after consuming "\"a\": [1, 2,".
+  F6 The choice at 0 inside [value] did not try its other alternatives: [object] failed after consuming "{\"a\": [1, 2,".
+
+=== json.json#4 "\"\\u0041\\u0628\"" ok events=84 nodes=42 unmapped=0 spans=21 mapped=21 open=0
+S1 The parser succeeded on the whole input (14 code points) and returned `JString "A\1576"`.
+  S5 [white space] succeeded at 0 without consuming input.
+  S2 [value] matched "\"\\u0041\\u0628\"" (0–14): all of it as [string].
+    S2 [string] matched "\"\\u0041\\u0628\"" (0–14), after [number] failed without consuming: ["\""], ["\\"], [escape], ["\\"], [escape] then ["\""] ([white space] matched nothing).
+      S2 ["\""] matched "\"" (0–1).
+      S2 ["\\"] matched "\\" (1–2).
+      S2 [escape] matched "u0041" (2–7): ["u"] then [hexadecimal digit] ×4.
+        S2 ["u"] matched "u" (2–3), after ["\""], ["\\"], ["/"], ["b"], ["f"], ["n"], ["r"] and ["t"] failed without consuming.
+        S2 [hexadecimal digit] matched "0" (3–4).
+        S2 [hexadecimal digit] matched "0" (4–5).
+        S2 [hexadecimal digit] matched "4" (5–6).
+        S2 [hexadecimal digit] matched "1" (6–7).
+      S2 ["\\"] matched "\\" (7–8).
+      S2 [escape] matched "u0628" (8–13): ["u"] then [hexadecimal digit] ×4.
+        S2 ["u"] matched "u" (8–9), after ["\""], ["\\"], ["/"], ["b"], ["f"], ["n"], ["r"] and ["t"] failed without consuming.
+        S2 [hexadecimal digit] matched "0" (9–10).
+        S2 [hexadecimal digit] matched "6" (10–11).
+        S2 [hexadecimal digit] matched "2" (11–12).
+        S2 [hexadecimal digit] matched "8" (12–13).
+      S2 ["\""] matched "\"" (13–14), after ["\\"] failed without consuming.
+  S5 [end of input] succeeded at 14 without consuming input.
+
+=== unicode.json#0 "😀 سلام 🎉" ok events=40 nodes=20 unmapped=0 spans=10 mapped=10 open=0
+S1 The parser succeeded on the whole input (8 code points) and returned `[Left '\128512',Right "\1587\1604\1575\1605",Left '\127881']`.
+  S2 [وجه 😀] matched "😀" (0–1).
+  S2 [white space] matched " " (1–2): all of it as [space].
+    S2 [space] matched " " (1–2).
+  S2 [كلمة] matched "سلام" (2–6), after [وجه 😀] and [bang �] failed without consuming.
+  S2 [white space] matched " " (6–7): all of it as [space].
+    S2 [space] matched " " (6–7).
+  S2 [وجه 😀] matched "🎉" (7–8).
+  S5 [white space] succeeded at 8 without consuming input.
+  S5 [النهاية] succeeded at 8 without consuming input, after [وجه 😀], [bang �] and [كلمة] failed without consuming: all of it as [end of input].
+
+=== unicode.json#1 "مرحبا😁" ok events=30 nodes=15 unmapped=0 spans=6 mapped=6 open=0
+S1 The parser succeeded on the whole input (6 code points) and returned `[Right "\1605\1585\1581\1576\1575",Left '\128513']`.
+  S2 [كلمة] matched "مرحبا" (0–5), after [وجه 😀] and [bang �] failed without consuming.
+  S5 [white space] succeeded at 5 without consuming input.
+  S2 [وجه 😀] matched "😁" (5–6).
+  S5 [white space] succeeded at 6 without consuming input.
+  S5 [النهاية] succeeded at 6 without consuming input, after [وجه 😀], [bang �] and [كلمة] failed without consuming: all of it as [end of input].
+
+=== unicode.json#2 "سلام x" fail events=28 nodes=15 unmapped=0 spans=0 mapped=0 open=0
+  group white space
+    alt space fail-empty loop-end
+  group (top level)
+    alt وجه 😀 fail-empty reported
+    alt bang � fail-empty reported
+      alt "!" fail-empty replaced by bang �
+    alt كلمة fail-empty reported
+    alt النهاية fail-empty reported
+      alt end of input fail-empty replaced by النهاية
+F1 The parser failed at 5 (line 1, column 6): unexpected `'x'`; expected `وجه 😀`, `bang �`, `كلمة` or `النهاية`.
+  F2 Before that, [كلمة] matched "سلام" and [white space] matched " ".
+  F4 At 5 it tried [وجه 😀] (failed without consuming), [bang �] (failed without consuming: it tried ["!"]), [كلمة] (failed without consuming) and [النهاية] (failed without consuming: it tried [end of input]).
+
+=== unicode.json#3 "🙂" fail events=14 nodes=8 unmapped=0 spans=0 mapped=0 open=0
+  group (top level)
+    alt وجه 😀 fail-empty reported
+    alt bang � fail-empty reported
+      alt "!" fail-empty replaced by bang �
+    alt كلمة fail-empty reported
+    alt النهاية fail-empty reported
+      alt end of input fail-empty replaced by النهاية
+F1 The parser failed at 0 (line 1, column 1): unexpected `'\128578'`; expected `وجه 😀`, `bang �`, `كلمة` or `النهاية`.
+  F4 At 0 it tried [وجه 😀] (failed without consuming), [bang �] (failed without consuming: it tried ["!"]), [كلمة] (failed without consuming) and [النهاية] (failed without consuming: it tried [end of input]).
+
+=== unicode.json#4 "! x" fail events=26 nodes=14 unmapped=0 spans=0 mapped=0 open=0
+  group white space
+    alt space fail-empty loop-end
+  group (top level)
+    alt وجه 😀 fail-empty reported
+    alt bang � fail-empty reported
+      alt "!" fail-empty replaced by bang �
+    alt كلمة fail-empty reported
+    alt النهاية fail-empty reported
+      alt end of input fail-empty replaced by النهاية
+F1 The parser failed at 2 (line 1, column 3): unexpected `'x'`; expected `وجه 😀`, `bang �`, `كلمة` or `النهاية`.
+  F2 Before that, [bang �] matched "!" and [white space] matched " ".
+  F4 At 2 it tried [وجه 😀] (failed without consuming), [bang �] (failed without consuming: it tried ["!"]), [كلمة] (failed without consuming) and [النهاية] (failed without consuming: it tried [end of input]).
+
+=== unicode.json#5 "a\u0000\t\"@@END@@\\" fail events=14 nodes=8 unmapped=0 spans=0 mapped=0 open=0
+  group (top level)
+    alt وجه 😀 fail-empty reported
+    alt bang � fail-empty reported
+      alt "!" fail-empty replaced by bang �
+    alt كلمة fail-empty reported
+    alt النهاية fail-empty reported
+      alt end of input fail-empty replaced by النهاية
+F1 The parser failed at 0 (line 1, column 1): unexpected `'a'`; expected `وجه 😀`, `bang �`, `كلمة` or `النهاية`.
+  F4 At 0 it tried [وجه 😀] (failed without consuming), [bang �] (failed without consuming: it tried ["!"]), [كلمة] (failed without consuming) and [النهاية] (failed without consuming: it tried [end of input]).

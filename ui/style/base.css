@@ -1,0 +1,1665 @@
+/*
+ * Parsec101 base styles: element defaults and small reusable classes.
+ * Uses only the tokens in theme.css; load theme.css first.
+ * Class names are a contract with the UI components (see ui/design/DESIGN.md):
+ * add classes freely, but do not rename these.
+ *
+ * Conventions
+ *   .p101-<block>            a component
+ *   .p101-<block>-<part>     a part of it
+ *   .p101-<block>--<variant> a variant
+ *   .is-<state>              a transient state set by script (is-selected, is-hovered, is-collapsed)
+ *   [data-status]            ok | fail | warn | running
+ *   [data-depth]             1..8, the span colour (already wrapped by the component);
+ *                            0 is also accepted, so "depth % 6" (0..5) works too
+ *
+ * Short names agreed in ui/CONTRACT.md, kept as aliases:
+ *   .p101-rail    = the rail look; add .p101-left-rail or .p101-right-rail for the grid area
+ *   .p101-status  = .p101-statusbar
+ *   .p101-tab.is-selected = .p101-tab[aria-selected="true"]
+ */
+
+/* ===================================================================== elements */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+html {
+  scrollbar-color: var(--p101-border-strong) transparent;
+  scrollbar-width: thin;
+}
+
+body {
+  background: var(--p101-bg);
+  color: var(--p101-text);
+  font-family: var(--p101-font-ui);
+  font-size: var(--p101-text-md);
+  line-height: var(--p101-leading-tight);
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--p101-accent);
+  text-underline-offset: 2px;
+}
+
+a:hover {
+  color: var(--p101-accent-hover);
+}
+
+code,
+pre,
+kbd,
+samp,
+textarea.p101-mono {
+  font-family: var(--p101-font-mono);
+}
+
+pre {
+  margin: 0;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+:focus-visible {
+  outline: var(--p101-focus-width) solid var(--p101-focus-ring);
+  outline-offset: 1px;
+}
+
+::selection {
+  background: var(--p101-accent-soft);
+}
+
+.p101-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ===================================================================== app shell */
+/* Grid: header / [left rail | main | right rail] / status bar. See DESIGN.md "Layout grid". */
+
+.p101-app {
+  display: grid;
+  height: 100vh;
+  height: 100dvh;
+  grid-template-rows: var(--p101-header-height) minmax(0, 1fr) var(--p101-statusbar-height);
+  grid-template-columns:
+    clamp(var(--p101-left-rail-min), var(--p101-left-rail-width), var(--p101-left-rail-max))
+    minmax(var(--p101-main-min), 1fr)
+    clamp(var(--p101-right-rail-min), var(--p101-right-rail-width), var(--p101-right-rail-max));
+  grid-template-areas:
+    "header header header"
+    "left   main   right"
+    "status status status";
+}
+
+.p101-app.is-left-collapsed {
+  grid-template-columns:
+    var(--p101-left-rail-collapsed)
+    minmax(var(--p101-main-min), 1fr)
+    clamp(var(--p101-right-rail-min), var(--p101-right-rail-width), var(--p101-right-rail-max));
+}
+
+.p101-app.is-right-collapsed {
+  grid-template-columns:
+    clamp(var(--p101-left-rail-min), var(--p101-left-rail-width), var(--p101-left-rail-max))
+    minmax(var(--p101-main-min), 1fr)
+    0;
+}
+
+.p101-app.is-left-collapsed.is-right-collapsed {
+  grid-template-columns: var(--p101-left-rail-collapsed) minmax(var(--p101-main-min), 1fr) 0;
+}
+
+.p101-header {
+  grid-area: header;
+}
+
+.p101-left-rail {
+  grid-area: left;
+}
+
+.p101-main {
+  grid-area: main;
+}
+
+.p101-right-rail {
+  grid-area: right;
+}
+
+.p101-statusbar,
+.p101-status {
+  grid-area: status;
+}
+
+/* 960-1279px: the right rail becomes a drawer over the main column. */
+@media (max-width: 1279px) {
+  .p101-app,
+  .p101-app.is-right-collapsed {
+    grid-template-columns:
+      clamp(var(--p101-left-rail-min), var(--p101-left-rail-width), var(--p101-left-rail-max))
+      minmax(0, 1fr)
+      0;
+  }
+
+  .p101-app.is-left-collapsed,
+  .p101-app.is-left-collapsed.is-right-collapsed {
+    grid-template-columns: var(--p101-left-rail-collapsed) minmax(0, 1fr) 0;
+  }
+
+  .p101-right-rail {
+    position: fixed;
+    z-index: var(--p101-z-drawer);
+    top: var(--p101-header-height);
+    bottom: var(--p101-statusbar-height);
+    right: 0;
+    width: min(var(--p101-right-rail-width), 92vw);
+    box-shadow: var(--p101-shadow-2);
+  }
+
+  .p101-app.is-right-collapsed .p101-right-rail {
+    display: none;
+  }
+}
+
+/* Under 960px: one column; the left rail collapses to its icon strip. */
+@media (max-width: 959px) {
+  .p101-app,
+  .p101-app.is-left-collapsed,
+  .p101-app.is-right-collapsed,
+  .p101-app.is-left-collapsed.is-right-collapsed {
+    grid-template-columns: var(--p101-left-rail-collapsed) minmax(0, 1fr) 0;
+  }
+
+  .p101-app .p101-left-rail .p101-rail-label {
+    display: none;
+  }
+}
+
+/* ======================================================================= header */
+
+.p101-header {
+  display: flex;
+  align-items: center;
+  gap: var(--p101-space-4);
+  padding: 0 var(--p101-space-4);
+  background: var(--p101-surface);
+  border-bottom: var(--p101-hairline);
+}
+
+.p101-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--p101-space-2);
+  color: var(--p101-text);
+  font-size: var(--p101-text-xl);
+  font-weight: var(--p101-weight-bold);
+  text-decoration: none;
+  letter-spacing: -0.01em;
+}
+
+.p101-brand-mark {
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+
+.p101-brand-num {
+  color: var(--p101-accent);
+}
+
+/* Engine picker: "parsec-traced 3.1.18.0 · String". A button that opens a menu. */
+.p101-engine {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--p101-space-2);
+  height: 30px;
+  padding: 0 var(--p101-space-3);
+  border: var(--p101-border-width) solid var(--p101-border);
+  border-radius: var(--p101-radius-md);
+  background: var(--p101-surface-2);
+  font-family: var(--p101-font-mono);
+  font-size: var(--p101-text-sm);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.p101-engine:hover {
+  border-color: var(--p101-border-strong);
+}
+
+.p101-engine-label {
+  color: var(--p101-text-muted);
+  font-family: var(--p101-font-ui);
+}
+
+.p101-header-spacer {
+  flex: 1;
+}
+
+.p101-header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--p101-space-2);
+  white-space: nowrap;
+}
+
+@media (max-width: 1279px) {
+  .p101-header .p101-hint {
+    display: none;
+  }
+}
+
+/* ======================================================================== rails */
+
+.p101-rail,
+.p101-left-rail,
+.p101-right-rail {
+  min-height: 0;
+  overflow: auto;
+  background: var(--p101-surface-2);
+}
+
+.p101-left-rail {
+  border-right: var(--p101-hairline);
+  padding: var(--p101-space-3) 0;
+}
+
+.p101-right-rail {
+  border-left: var(--p101-hairline);
+}
+
+/* A stacked, collapsible section. Header is a <button aria-expanded> inside .p101-rail-section. */
+.p101-rail-section + .p101-rail-section {
+  border-top: var(--p101-hairline);
+}
+
+.p101-rail-header {
+  display: flex;
+  align-items: center;
+  gap: var(--p101-space-2);
+  width: 100%;
+  min-height: 34px;
+  padding: var(--p101-space-2) var(--p101-space-4);
+  border: 0;
+  background: transparent;
+  color: var(--p101-text-muted);
+  font-size: var(--p101-text-sm);
+  font-weight: var(--p101-weight-bold);
+  letter-spacing: var(--p101-tracking-caps);
+  text-transform: uppercase;
+  text-align: start;
+  cursor: pointer;
+}
+
+.p101-rail-header:hover {
+  color: var(--p101-text);
+}
+
+/* Disclosure caret: a CSS triangle, rotated when the section is open. */
+.p101-rail-header::before {
+  content: "";
+  flex: none;
+  width: 0;
+  height: 0;
+  border-block: 4px solid transparent;
+  border-inline-start: 5px solid currentcolor;
+  transition: transform var(--p101-duration-fast) var(--p101-ease);
+}
+
+.p101-rail-header[aria-expanded="true"]::before {
+  transform: rotate(90deg);
+}
+
+.p101-rail-header-meta {
+  margin-inline-start: auto;
+  font-weight: var(--p101-weight-regular);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.p101-rail-body {
+  padding: 0 var(--p101-space-4) var(--p101-space-4);
+}
+
+.p101-rail-header[aria-expanded="false"] + .p101-rail-body {
+  display: none;
+}
+
+/* A list of navigable rows: the example gallery, quick-reference categories. */
+.p101-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.p101-list-item {
+  display: flex;
+  align-items: center;
+  gap: var(--p101-space-3);
+  width: 100%;
+  padding: var(--p101-space-2) var(--p101-space-3);
+  border: 0;
+  border-radius: var(--p101-radius-md);
+  background: transparent;
+  color: var(--p101-text);
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.p101-list-item:hover {
+  background: var(--p101-surface-3);
+}
+
+.p101-list-item[aria-current="true"],
+.p101-list-item[aria-selected="true"] {
+  background: var(--p101-accent-soft);
+  color: var(--p101-accent);
+  font-weight: var(--p101-weight-medium);
+}
+
+.p101-list-item-meta {
+  margin-inline-start: auto;
+  color: var(--p101-text-faint);
+  font-size: var(--p101-text-xs);
+}
+
+/* ======================================================================== panels */
+
+.p101-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--p101-space-4);
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--p101-space-4);
+}
+
+.p101-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--p101-surface);
+  border: var(--p101-hairline);
+  border-radius: var(--p101-radius-lg);
+  overflow: hidden;
+}
+
+.p101-panel-header {
+  display: flex;
+  align-items: center;
+  gap: var(--p101-space-3);
+  min-height: 36px;
+  padding: var(--p101-space-1) var(--p101-space-4);
+  background: var(--p101-surface-2);
+  border-bottom: var(--p101-hairline);
+}
+
+.p101-panel-title {
+  margin: 0;
+  font-size: var(--p101-text-sm);
+  font-weight: var(--p101-weight-bold);
+  letter-spacing: var(--p101-tracking-caps);
+  text-transform: uppercase;
+  color: var(--p101-text-muted);
+}
+
+.p101-panel-meta {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--p101-space-3);
+  color: var(--p101-text-muted);
+  font-size: var(--p101-text-sm);
+}
+
+.p101-panel-body {
+  min-height: 0;
+  overflow: auto;
+}
+
+/* Type-signature style label: <name> :: <type>. Used for titles and the span tree. */
+.p101-sig {
+  font-family: var(--p101-font-mono);
+  font-size: var(--p101-text-md);
+  white-space: nowrap;
+}
+
+.p101-sig-name {
+  color: var(--p101-syn-defn);
+  font-weight: var(--p101-weight-bold);
+}
+
+.p101-sig-op {
+  color: var(--p101-syn-operator);
+}
+
+.p101-sig-type {
+  color: var(--p101-syn-type);
+}
+
+/* ======================================================================== controls */
+
+.p101-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--p101-space-2);
+  height: 30px;
+  padding: 0 var(--p101-space-4);
+  border: var(--p101-border-width) solid var(--p101-border-strong);
+  border-radius: var(--p101-radius-md);
+  background: var(--p101-surface);
+  color: var(--p101-text);
+  font-weight: var(--p101-weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--p101-duration-fast) var(--p101-ease);
+}
+
+.p101-btn:hover {
+  background: var(--p101-surface-3);
+}
+
+.p101-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.p101-btn--primary {
+  border-color: var(--p101-accent);
+  background: var(--p101-accent);
+  color: var(--p101-text-on-accent);
+}
+
+.p101-btn--primary:hover {
+  border-color: var(--p101-accent-hover);
+  background: var(--p101-accent-hover);
+}
+
+.p101-btn--ghost {
+  border-color: transparent;
+  background: transparent;
+}
+
+.p101-btn--icon {
+  width: 30px;
+  padding: 0;
+}
+
+.p101-btn--sm {
+  height: 24px;
+  padding: 0 var(--p101-space-3);
+  font-size: var(--p101-text-sm);
+}
+
+.p101-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Mode switch: a row of <button aria-pressed>. */
+.p101-segmented {
+  display: flex;
+  padding: var(--p101-space-0);
+  border: var(--p101-hairline);
+  border-radius: var(--p101-radius-md);
+  background: var(--p101-surface);
+}
+
+.p101-segmented--vertical {
+  flex-direction: column;
+}
+
+.p101-segment {
+  display: flex;
+  align-items: center;
+  gap: var(--p101-space-3);
+  flex: 1;
+  padding: var(--p101-space-2) var(--p101-space-3);
+  border: 0;
+  border-radius: var(--p101-radius-sm);
+  background: transparent;
+  color: var(--p101-text-muted);
+  text-align: start;
+  cursor: pointer;
+}
+
+.p101-segment:hover {
+  color: var(--p101-text);
+}
+
+.p101-segment[aria-pressed="true"] {
+  background: var(--p101-accent-soft);
+  color: var(--p101-accent);
+  font-weight: var(--p101-weight-medium);
+}
+
+.p101-field {
+  display: grid;
+  gap: var(--p101-space-1);
+  margin-bottom: var(--p101-space-4);
+}
+
+.p101-label {
+  color: var(--p101-text-muted);
+  font-size: var(--p101-text-sm);
+}
+
+.p101-hint {
+  color: var(--p101-text-faint);
+  font-size: var(--p101-text-xs);
+}
+
+.p101-input,
+.p101-select {
+  width: 100%;
+  height: 28px;
+  padding: 0 var(--p101-space-3);
+  border: var(--p101-border-width) solid var(--p101-border-strong);
+  border-radius: var(--p101-radius-sm);
+  background: var(--p101-surface);
+}
+
+.p101-input::placeholder {
+  color: var(--p101-text-faint);
+}
+
+.p101-input--mono {
+  font-family: var(--p101-font-mono);
+}
+
+.p101-kbd {
+  display: inline-block;
+  min-width: 1.6em;
+  padding: 0 var(--p101-space-1);
+  border: var(--p101-border-width) solid var(--p101-border);
+  border-bottom-width: 2px;
+  border-radius: var(--p101-radius-sm);
+  background: var(--p101-surface-2);
+  color: var(--p101-text-muted);
+  font-family: var(--p101-font-mono);
+  font-size: var(--p101-text-xs);
+  line-height: 1.6;
+  text-align: center;
+}
+
+/* ========================================================================= badges */
+/* <span class="p101-badge" data-status="fail">fail</span>; without data-status: neutral. */
+
+.p101-badge {
+  --p101-badge-fg: var(--p101-text-muted);
+  --p101-badge-bg: var(--p101-surface-3);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--p101-space-1);
+  height: 18px;
+  padding: 0 var(--p101-space-2);
+  border-radius: var(--p101-radius-sm);
+  background: var(--p101-badge-bg);
+  color: var(--p101-badge-fg);
+  font-size: var(--p101-text-xs);
+  font-weight: var(--p101-weight-bold);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+[data-status="ok"] {
+  --p101-status-fg: var(--p101-ok);
+  --p101-status-bg: var(--p101-ok-soft);
+  --p101-status-line: var(--p101-ok-line);
+}
+
+[data-status="fail"] {
+  --p101-status-fg: var(--p101-fail);
+  --p101-status-bg: var(--p101-fail-soft);
+  --p101-status-line: var(--p101-fail-line);
+}
+
+[data-status="warn"] {
+  --p101-status-fg: var(--p101-warn);
+  --p101-status-bg: var(--p101-warn-soft);
+  --p101-status-line: var(--p101-warn-line);
+}
+
+[data-status="running"] {
+  --p101-status-fg: var(--p101-running);
+  --p101-status-bg: var(--p101-running-soft);
+  --p101-status-line: var(--p101-running-line);
+}
+
+.p101-badge[data-status] {
+  --p101-badge-fg: var(--p101-status-fg);
+  --p101-badge-bg: var(--p101-status-bg);
+}
+
+/* A round count: "3", "128". */
+.p101-count {
+  display: inline-block;
+  min-width: 18px;
+  padding: 0 var(--p101-space-1);
+  border-radius: var(--p101-radius-pill);
+  background: var(--p101-surface-3);
+  color: var(--p101-text-muted);
+  font-size: var(--p101-text-xs);
+  line-height: 18px;
+  text-align: center;
+}
+
+/* Small status dot; pulses while running. */
+.p101-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--p101-status-line, var(--p101-text-faint));
+}
+
+.p101-dot[data-status="running"] {
+  animation: p101-pulse 1.2s var(--p101-ease) infinite;
+}
+
+@keyframes p101-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .p101-dot[data-status="running"] {
+    animation: none;
+  }
+}
+
+/* A message box: the Error section, compile errors, notices. */
+.p101-banner {
+  padding: var(--p101-space-3) var(--p101-space-4);
+  border: var(--p101-border-width) solid var(--p101-status-line, var(--p101-border));
+  border-inline-start-width: 3px;
+  border-radius: var(--p101-radius-md);
+  background: var(--p101-status-bg, var(--p101-surface-2));
+}
+
+.p101-banner-title {
+  display: flex;
+  align-items: center;
+  gap: var(--p101-space-2);
+  margin: 0 0 var(--p101-space-2);
+  color: var(--p101-status-fg, var(--p101-text));
+  font-size: var(--p101-text-md);
+  font-weight: var(--p101-weight-bold);
+}
+
+.p101-banner pre {
+  font-size: var(--p101-text-md);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* =========================================================================== tabs */
+/* Test-string tabs: <div role="tablist" class="p101-tabs"><button role="tab" class="p101-tab" aria-selected> */
+
+.p101-tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--p101-space-1);
+  min-height: var(--p101-tab-height);
+  padding: var(--p101-space-1) var(--p101-space-3) 0;
+  overflow-x: auto;
+  background: var(--p101-surface-2);
+  border-bottom: var(--p101-hairline);
+}
+
+.p101-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--p101-space-2);
+  height: calc(var(--p101-tab-height) - var(--p101-space-1));
+  margin-bottom: -1px;
+  padding: 0 var(--p101-space-4);
+  border: var(--p101-border-width) solid transparent;
+  border-bottom: 0;
+  border-radius: var(--p101-radius-md) var(--p101-radius-md) 0 0;
+  background: transparent;
+  color: var(--p101-text-muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.p101-tab:hover {
+  color: var(--p101-text);
+  background: var(--p101-surface-3);
+}
+
+.p101-tab[aria-selected="true"],
+.p101-tab.is-selected {
+  border-color: var(--p101-border);
+  background: var(--p101-surface);
+  color: var(--p101-text);
+  font-weight: var(--p101-weight-medium);
+  box-shadow: inset 0 2px 0 var(--p101-accent);
+}
+
+.p101-tab-add {
+  align-self: center;
+  margin-inline-start: var(--p101-space-1);
+}
+
+/* ===================================================================== code editor */
+/* The Haskell source: gutter + lines. A real editor may replace the inner markup but keeps these colours. */
+
+.p101-editor {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  font-family: var(--p101-font-mono);
+  font-size: var(--p101-text-md);
+  line-height: var(--p101-leading-code);
+  background: var(--p101-surface);
+  tab-size: 2;
+}
+
+.p101-gutter {
+  padding: var(--p101-space-3) 0;
+  border-inline-end: var(--p101-hairline);
+  background: var(--p101-surface-2);
+  color: var(--p101-text-faint);
+  font-size: var(--p101-text-xs);
+  line-height: calc(var(--p101-text-md) * var(--p101-leading-code));
+  text-align: end;
+  user-select: none;
+}
+
+.p101-gutter-line {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--p101-space-1);
+  height: calc(var(--p101-text-md) * var(--p101-leading-code));
+  padding: 0 var(--p101-space-3) 0 var(--p101-space-2);
+}
+
+/* Diagnostic marker in the gutter: <span class="p101-gutter-mark" data-status="fail" title="..."> */
+.p101-gutter-mark {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--p101-status-line);
+}
+
+.p101-gutter-line[data-status] {
+  background: var(--p101-status-bg);
+  color: var(--p101-status-fg);
+}
+
+.p101-code {
+  min-width: 0;
+  padding: var(--p101-space-3) var(--p101-space-4);
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.p101-code-line {
+  display: block;
+  min-height: calc(var(--p101-text-md) * var(--p101-leading-code));
+}
+
+.p101-code-line[data-status] {
+  background: var(--p101-status-bg);
+}
+
+/* Squiggle under the exact range a diagnostic points at. */
+.p101-diag-range {
+  text-decoration: underline wavy var(--p101-status-line, var(--p101-fail-line));
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
+}
+
+/* The message, shown on the line below the one it belongs to. */
+.p101-diag-message {
+  display: block;
+  margin: var(--p101-space-0) 0 var(--p101-space-1);
+  padding: var(--p101-space-1) var(--p101-space-3);
+  border-inline-start: 3px solid var(--p101-status-line);
+  border-radius: 0 var(--p101-radius-sm) var(--p101-radius-sm) 0;
+  background: var(--p101-status-bg);
+  color: var(--p101-status-fg);
+  font-family: var(--p101-font-ui);
+  font-size: var(--p101-text-sm);
+  white-space: pre-wrap;
+}
+
+/* Haskell tokens. */
+.p101-tok-kw { color: var(--p101-syn-keyword); }
+.p101-tok-ty { color: var(--p101-syn-type); }
+.p101-tok-str { color: var(--p101-syn-string); }
+.p101-tok-num { color: var(--p101-syn-number); }
+.p101-tok-com { color: var(--p101-syn-comment); font-style: italic; }
+.p101-tok-op { color: var(--p101-syn-operator); }
+.p101-tok-def { color: var(--p101-syn-defn); font-weight: var(--p101-weight-bold); }
+
+/* =================================================================== test string */
+/*
+ * The test string editor. Text and highlights are laid out by the same rules, so a
+ * transparent <textarea> can sit exactly over a .p101-teststring-layer:
+ *   <div class="p101-teststring">
+ *     <div class="p101-teststring-layer" dir="auto" aria-hidden="true">…spans…</div>
+ *     <textarea class="p101-teststring-input" dir="auto"></textarea>
+ *   </div>
+ * Both children share one grid cell, font, padding and wrapping. Each line takes its own
+ * direction from its first strong character (unicode-bidi: plaintext).
+ */
+
+.p101-teststring {
+  display: grid;
+  background: var(--p101-surface);
+}
+
+/* The main test string editor keeps room for three lines. */
+.p101-teststring--editor {
+  min-height: calc(var(--p101-text-lg) * var(--p101-leading-code) * 3 + 2 * var(--p101-space-4));
+}
+
+.p101-teststring-layer,
+.p101-teststring-input {
+  grid-area: 1 / 1;
+  margin: 0;
+  padding: var(--p101-space-4) var(--p101-space-5);
+  border: 0;
+  font-family: var(--p101-font-mono);
+  font-size: var(--p101-text-lg);
+  line-height: var(--p101-leading-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+  tab-size: 4;
+}
+
+.p101-teststring-input {
+  resize: none;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--p101-text);
+  outline: none;
+  overflow: hidden;
+}
+
+.p101-teststring-layer {
+  color: var(--p101-text);
+  pointer-events: none;
+}
+
+/* The layer receives pointer events when the textarea is not focused, for span hover. */
+.p101-teststring.is-inspecting .p101-teststring-layer {
+  pointer-events: auto;
+}
+
+/* ================================================================ span highlights */
+/*
+ * <span class="p101-span" data-depth="3" data-label="member">…</span>, nested as the
+ * spans nest. Paint only: no margin, padding or border, so text never moves and the
+ * layer stays aligned with the textarea. Never put dir or unicode-bidi on a span:
+ * that would reorder mixed-direction text differently from the textarea.
+ */
+
+.p101-span {
+  --p101-span-bg: transparent;
+  --p101-span-border: transparent;
+  background: var(--p101-span-bg);
+  box-shadow:
+    inset 0 calc(-1 * var(--p101-span-underline)) 0 var(--p101-span-border),
+    inset 1px 0 0 color-mix(in srgb, var(--p101-span-border) 45%, transparent);
+  border-radius: var(--p101-radius-xs);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+[data-depth="0"] { --p101-span-bg: var(--p101-span-6-bg); --p101-span-border: var(--p101-span-6-border); }
+[data-depth="1"] { --p101-span-bg: var(--p101-span-1-bg); --p101-span-border: var(--p101-span-1-border); }
+[data-depth="2"] { --p101-span-bg: var(--p101-span-2-bg); --p101-span-border: var(--p101-span-2-border); }
+[data-depth="3"] { --p101-span-bg: var(--p101-span-3-bg); --p101-span-border: var(--p101-span-3-border); }
+[data-depth="4"] { --p101-span-bg: var(--p101-span-4-bg); --p101-span-border: var(--p101-span-4-border); }
+[data-depth="5"] { --p101-span-bg: var(--p101-span-5-bg); --p101-span-border: var(--p101-span-5-border); }
+[data-depth="6"] { --p101-span-bg: var(--p101-span-6-bg); --p101-span-border: var(--p101-span-6-border); }
+[data-depth="7"] { --p101-span-bg: var(--p101-span-7-bg); --p101-span-border: var(--p101-span-7-border); }
+[data-depth="8"] { --p101-span-bg: var(--p101-span-8-bg); --p101-span-border: var(--p101-span-8-border); }
+
+/* The innermost span under the pointer (set by script, not :hover, which also matches ancestors). */
+.p101-span.is-hovered {
+  outline: 1px dashed var(--p101-span-hover-ring);
+  outline-offset: 0;
+}
+
+/* The selected span, mirrored in the tree. */
+.p101-span.is-selected {
+  outline: 2px solid var(--p101-span-selected-ring);
+  outline-offset: 1px;
+}
+
+/* While a span is selected, everything outside it fades. Put .has-selection on the layer. */
+.has-selection .p101-span {
+  background: color-mix(in srgb, var(--p101-span-bg) var(--p101-span-dim-mix), transparent);
+  box-shadow: none;
+}
+
+.has-selection .p101-span.is-selected,
+.has-selection .p101-span.is-selected .p101-span {
+  background: var(--p101-span-bg);
+  box-shadow:
+    inset 0 calc(-1 * var(--p101-span-underline)) 0 var(--p101-span-border),
+    inset 1px 0 0 color-mix(in srgb, var(--p101-span-border) 45%, transparent);
+}
+
+/* A span that consumed nothing (start == end): a thin bar of no width. Shown only when asked. */
+.p101-span[data-empty] {
+  background: none;
+  box-shadow: none;
+}
+
+.p101-span[data-empty]::before,
+.p101-error-at::before {
+  content: "";
+  display: inline-block;
+  width: 0;
+  height: 1.1em;
+  margin-inline: -1px;
+  border-inline-start: 2px solid var(--p101-span-border);
+  vertical-align: text-bottom;
+}
+
+/* The parse-error offset in a failed test string: a caret, then a wavy line under the rest. */
+.p101-error-at::before {
+  /* The whole border, not only its colour: --p101-span-border is set only
+     inside .p101-span, and a var() with no value voids the shorthand above. */
+  border-inline-start: 2px solid var(--p101-error-mark);
+}
+
+.p101-error-rest {
+  text-decoration: underline wavy var(--p101-error-mark);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 4px;
+}
+
+/* Hover card for a span: label, range, text. */
+.p101-tooltip {
+  position: absolute;
+  z-index: var(--p101-z-tooltip);
+  display: grid;
+  gap: var(--p101-space-1);
+  max-width: 320px;
+  padding: var(--p101-space-2) var(--p101-space-3);
+  border: var(--p101-hairline);
+  border-radius: var(--p101-radius-md);
+  background: var(--p101-surface);
+  box-shadow: var(--p101-shadow-2);
+  font-size: var(--p101-text-sm);
+  pointer-events: none;
+}
+
+.p101-tooltip-meta {
+  color: var(--p101-text-muted);
+  font-family: var(--p101-font-mono);
+  font-size: var(--p101-text-xs);
+}
+
+/* ====================================================================== span tree */
+/*
+ * <ul class="p101-tree" role="tree"><li role="treeitem" aria-expanded aria-selected>
+ *   <div class="p101-tree-row" style="--p101-tree-level: 2">
+ *     <span class="p101-swatch" data-depth="2"></span><span class="p101-tree-name">member</span>
+ *     <span class="p101-tree-range">1–7</span><span class="p101-tree-text">"a": 1</span>
+ */
+
+.p101-tree,
+.p101-tree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.p101-tree {
+  font-family: var(--p101-font-mono);
+  font-size: var(--p101-text-md);
+}
+
+.p101-tree [aria-expanded="false"] > ul {
+  display: none;
+}
+
+.p101-tree-row {
+  --p101-tree-level: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--p101-space-2);
+  min-height: 24px;
+  padding-block: var(--p101-space-0);
+  padding-inline: calc(var(--p101-space-2) + var(--p101-tree-level) * var(--p101-space-5)) var(--p101-space-2);
+  border-radius: var(--p101-radius-sm);
+  cursor: pointer;
+}
+
+.p101-tree-row:hover {
+  background: var(--p101-surface-3);
+}
+
+[aria-selected="true"] > .p101-tree-row {
+  background: var(--p101-accent-soft);
+  box-shadow: inset 2px 0 0 var(--p101-accent);
+}
+
+.p101-tree-toggle {
+  width: 12px;
+  flex: none;
+  color: var(--p101-text-faint);
+  text-align: center;
+}
+
+.p101-swatch {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border: 2px solid var(--p101-span-border);
+  border-radius: var(--p101-radius-xs);
+  background: var(--p101-span-bg);
+}
+
+.p101-tree-name {
+  color: var(--p101-text);
+  font-weight: var(--p101-weight-medium);
+  white-space: nowrap;
+}
+
+.p101-tree-range {
+  color: var(--p101-text-faint);
+  font-size: var(--p101-text-xs);
+  white-space: nowrap;
+}
+
+.p101-tree-text {
+  min-width: 0;
+  margin-inline-start: auto;
+  overflow: hidden;
+  color: var(--p101-text-muted);
+  text-overflow: ellipsis;
+  white-space: pre;
+  unicode-bidi: isolate;
+}
+
+/* Path from the root to the selected span, under the test string: value › object › array  14–33 */
+.p101-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--p101-space-1);
+  padding: var(--p101-space-2) var(--p101-space-4);
+  border-top: var(--p101-hairline);
+  background: var(--p101-surface-2);
+  font-family: var(--p101-font-mono);
+  font-size: var(--p101-text-sm);
+}
+
+.p101-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--p101-space-1);
+  padding: var(--p101-space-0) var(--p101-space-2);
+  border: 0;
+  border-radius: var(--p101-radius-sm);
+  background: transparent;
+  color: var(--p101-text-muted);
+  cursor: pointer;
+}
+
+.p101-crumb:hover {
+  background: var(--p101-surface-3);
+  color: var(--p101-text);
+}
+
+.p101-crumb[aria-current="true"] {
+  color: var(--p101-text);
+  font-weight: var(--p101-weight-bold);
+}
+
+.p101-crumb-sep {
+  color: var(--p101-text-faint);
+}
+
+.p101-crumbs-range {
+  margin-inline-start: auto;
+  color: var(--p101-text-faint);
+}
+
+/* A source token linked to the selected span (its <?> label): drawn as a span of the same depth. */
+.p101-span.is-linked {
+  outline: 2px solid var(--p101-span-border);
+  outline-offset: 0;
+}
+
+/* The parsed value (show output), wrapped and selectable. */
+.p101-value {
+  padding: var(--p101-space-3);
+  border: var(--p101-hairline);
+  border-radius: var(--p101-radius-md);
+  background: var(--p101-surface);
+  font-family: var(--p101-font-mono);
+  font-size: var(--p101-text-md);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Key/value facts: consumed, spans, attempts. */
+.p101-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--p101-space-1) var(--p101-space-4);
+  margin: 0;
+  font-size: var(--p101-text-sm);
+}
+
+.p101-facts dt {
+  color: var(--p101-text-muted);
+}
+
+.p101-facts dd {
+  margin: 0;
+  font-family: var(--p101-font-mono);
+}
+
+.p101-subhead {
+  margin: var(--p101-space-4) 0 var(--p101-space-2);
+  color: var(--p101-text-muted);
+  font-size: var(--p101-text-xs);
+  font-weight: var(--p101-weight-bold);
+  letter-spacing: var(--p101-tracking-caps);
+  text-transform: uppercase;
+}
+
+/* ================================================================ quick reference */
+
+.p101-ref-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--p101-space-1);
+  margin: var(--p101-space-3) 0;
+}
+
+.p101-chip {
+  padding: var(--p101-space-0) var(--p101-space-3);
+  border: var(--p101-hairline);
+  border-radius: var(--p101-radius-pill);
+  background: var(--p101-surface);
+  color: var(--p101-text-muted);
+  font-size: var(--p101-text-sm);
+  cursor: pointer;
+}
+
+.p101-chip[aria-pressed="true"] {
+  border-color: var(--p101-accent);
+  background: var(--p101-accent-soft);
+  color: var(--p101-accent);
+}
+
+.p101-ref-item {
+  padding: var(--p101-space-3) 0;
+  border-top: var(--p101-hairline);
+}
+
+.p101-ref-item .p101-sig {
+  white-space: normal;
+}
+
+.p101-ref-doc {
+  margin: var(--p101-space-1) 0 0;
+  color: var(--p101-text-muted);
+  font-size: var(--p101-text-sm);
+  line-height: 1.45;
+}
+
+.p101-ref-example {
+  margin-top: var(--p101-space-2);
+  padding: var(--p101-space-2) var(--p101-space-3);
+  border-radius: var(--p101-radius-sm);
+  background: var(--p101-surface-2);
+  font-family: var(--p101-font-mono);
+  font-size: var(--p101-text-sm);
+  white-space: pre-wrap;
+}
+
+/* ===================================================================== status bar */
+/* One line: <footer class="p101-statusbar" data-status="ok"><span class="p101-dot"></span> ok · 12 spans · … */
+
+.p101-statusbar,
+.p101-status {
+  display: flex;
+  align-items: center;
+  gap: var(--p101-space-4);
+  padding: 0 var(--p101-space-4);
+  border-top: var(--p101-hairline);
+  background: var(--p101-surface-2);
+  color: var(--p101-text-muted);
+  font-family: var(--p101-font-mono);
+  font-size: var(--p101-text-sm);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.p101-statusbar-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--p101-space-2);
+  color: var(--p101-status-fg, var(--p101-text));
+  font-weight: var(--p101-weight-bold);
+}
+
+.p101-statusbar-sep {
+  color: var(--p101-border-strong);
+}
+
+.p101-statusbar-end {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--p101-space-4);
+}
+
+/* ===================================================================== empty state */
+
+.p101-empty {
+  padding: var(--p101-space-6) var(--p101-space-4);
+  color: var(--p101-text-faint);
+  text-align: center;
+}
+
+.p101-empty-title {
+  margin: 0 0 var(--p101-space-2);
+  color: var(--p101-text-muted);
+  font-size: var(--p101-text-lg);
+}
+
+/* ======================================================= agent B shell additions */
+/* Folded left rail, splitters, the rail foot, the test-string bar, diagnostics list, table. */
+
+.p101-left-rail {
+  display: flex;
+  flex-direction: column;
+}
+
+.p101-rail-foot {
+  margin-top: auto;
+  padding: var(--p101-space-2) var(--p101-space-3) 0;
+}
+
+.p101-rail-foot .p101-btn {
+  color: var(--p101-text-muted);
+}
+
+/* The folded left rail (and the narrow screen): icons only. */
+.p101-app.is-left-collapsed .p101-left-rail .p101-rail-label {
+  display: none;
+}
+
+.p101-app.is-left-collapsed .p101-left-rail .p101-rail-header,
+.p101-app.is-left-collapsed .p101-left-rail .p101-rail-section:not([data-panel="mode"]) {
+  display: none;
+}
+
+.p101-app.is-left-collapsed .p101-left-rail .p101-segment,
+.p101-app.is-left-collapsed .p101-rail-foot .p101-btn {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+.p101-app.is-left-collapsed .p101-rail-foot {
+  padding-inline: var(--p101-space-2);
+  text-align: center;
+}
+
+@media (max-width: 959px) {
+  .p101-left-rail .p101-rail-header,
+  .p101-left-rail .p101-rail-section:not([data-panel="mode"]),
+  .p101-rail-foot {
+    display: none;
+  }
+
+  .p101-left-rail .p101-segment {
+    justify-content: center;
+    padding-inline: 0;
+  }
+}
+
+/* Splitters: a thin handle that shows the accent on hover, focus and drag. */
+.p101-splitter {
+  position: relative;
+  z-index: 2;
+  background: transparent;
+  touch-action: none;
+  outline: none;
+}
+
+.p101-splitter[hidden] {
+  display: none;
+}
+
+.p101-splitter::after {
+  content: "";
+  position: absolute;
+  border-radius: var(--p101-radius-pill, 999px);
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+
+.p101-splitter:hover::after,
+.p101-splitter:focus-visible::after,
+.p101-splitter.is-dragging::after {
+  background: var(--p101-accent);
+}
+
+.p101-splitter--left,
+.p101-splitter--right {
+  width: 7px;
+  cursor: col-resize;
+}
+
+.p101-splitter--left::after,
+.p101-splitter--right::after {
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 3px;
+}
+
+.p101-splitter--left {
+  grid-area: left;
+  justify-self: end;
+  margin-right: -4px;
+}
+
+.p101-splitter--right {
+  grid-area: right;
+  justify-self: start;
+  margin-left: -4px;
+}
+
+/* The grammar / test string split sits in the main column's gap. */
+.p101-splitter--split {
+  flex: none;
+  height: var(--p101-space-4);
+  margin: calc(-1 * var(--p101-space-4)) 0;
+  cursor: row-resize;
+}
+
+.p101-splitter--split::after {
+  left: 40%;
+  right: 40%;
+  top: calc(50% - 1.5px);
+  height: 3px;
+}
+
+@media (max-width: 1279px) {
+  .p101-splitter--right {
+    display: none;
+  }
+}
+
+@media (max-width: 959px) {
+  .p101-splitter--left {
+    display: none;
+  }
+}
+
+/* The grammar's problems, under its editor. */
+.p101-source-body {
+  flex: 1 1 auto;
+}
+
+.p101-diag-list {
+  flex: none;
+  max-height: 40%;
+  overflow: auto;
+  padding: var(--p101-space-2) var(--p101-space-3);
+  border-top: var(--p101-hairline);
+  background: var(--p101-surface);
+}
+
+.p101-diag-list .p101-diag-message {
+  font-family: var(--p101-font-mono);
+}
+
+.p101-diag-place {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-family: var(--p101-font-ui);
+  font-weight: var(--p101-weight-bold);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+/* Results for an older state of the editors (state.stale): dimmed until the next trace. */
+.p101-right-rail[data-stale] .p101-rail-body,
+.p101-teststring[data-stale] .p101-span,
+[data-stale] .p101-tab .p101-dot,
+[data-stale] .p101-verdict {
+  opacity: 0.55;
+  transition: opacity 120ms ease;
+}
+
+/* Test-string tabs: a snippet, a verdict mark and a remove button. */
+.p101-tab-snippet {
+  max-width: 12ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--p101-text-faint);
+  font-family: var(--p101-font-mono);
+  font-size: var(--p101-text-sm);
+}
+
+.p101-tab-snippet:empty {
+  display: none;
+}
+
+.p101-tab-close {
+  display: inline-flex;
+  margin-inline-end: calc(-1 * var(--p101-space-2));
+  padding: 1px;
+  border-radius: var(--p101-radius-sm);
+  color: var(--p101-text-faint);
+  opacity: 0;
+}
+
+.p101-tab:hover .p101-tab-close,
+.p101-tab[aria-selected="true"] .p101-tab-close {
+  opacity: 1;
+}
+
+.p101-tab-close:hover {
+  background: var(--p101-surface-3);
+  color: var(--p101-text);
+}
+
+.p101-tab-close .p101-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.p101-tests-count[data-status] {
+  align-self: center;
+  margin-inline-end: var(--p101-space-1);
+  background: var(--p101-status-bg);
+  color: var(--p101-status-fg);
+  font-weight: var(--p101-weight-bold);
+}
+
+.p101-tabs .p101-header-spacer {
+  flex: 1;
+}
+
+/* A verdict: ✓ ✗ ? in its status colour; with words in the bar and the table. */
+.p101-verdict[data-status] {
+  color: var(--p101-status-fg);
+  font-weight: var(--p101-weight-bold);
+}
+
+.p101-verdict--words {
+  font-size: var(--p101-text-sm);
+}
+
+/* The bar above the test string: the result chip, the expectation, the verdict. */
+.p101-testbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--p101-space-3);
+  padding: var(--p101-space-2) var(--p101-space-4);
+  border-bottom: var(--p101-hairline);
+  background: var(--p101-surface);
+}
+
+.p101-expect {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--p101-space-2);
+  min-width: 0;
+}
+
+.p101-select--auto {
+  width: auto;
+}
+
+.p101-expect-value {
+  width: min(28ch, 40vw);
+}
+
+/* Inside the test string editor the CodeMirror view fills the box. */
+.p101-teststring--editor > * {
+  min-height: inherit;
+}
+
+/* The unit tests table. */
+.p101-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--p101-text-sm);
+}
+
+.p101-table th {
+  padding: var(--p101-space-2) var(--p101-space-3);
+  border-bottom: var(--p101-hairline);
+  color: var(--p101-text-muted);
+  font-weight: var(--p101-weight-bold);
+  text-align: start;
+}
+
+.p101-table td {
+  padding: var(--p101-space-1) var(--p101-space-3);
+  border-bottom: var(--p101-hairline);
+  vertical-align: middle;
+}
+
+.p101-table tr[aria-selected="true"] td {
+  background: var(--p101-surface-2);
+}
+
+.p101-table-text {
+  max-width: 30ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--p101-font-mono);
+}
+
+.p101-diff {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0 var(--p101-space-2);
+  margin: var(--p101-space-1) 0 0;
+  font-family: var(--p101-font-mono);
+  font-size: var(--p101-text-xs);
+}
+
+.p101-diff dt {
+  color: var(--p101-text-faint);
+}
+
+.p101-diff dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.p101-diff mark {
+  background: var(--p101-fail-soft);
+  color: var(--p101-fail);
+}
+
+/* The tab strip scrolls; the add button and the pass count stay in view. */
+.p101-tabs-bar {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.p101-tabs-bar > .p101-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  scrollbar-width: thin;
+}
+
+.p101-tabs-end {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--p101-space-2);
+  padding: 0 var(--p101-space-3) 0 var(--p101-space-1);
+  background: var(--p101-surface-2);
+  border-bottom: var(--p101-hairline);
+}
+
+.p101-tabs-end .p101-tab-add {
+  margin: 0;
+}
+
+.p101-tabs .p101-tab {
+  flex: 0 0 auto;
+}
+
+.p101-table .p101-verdict--words {
+  white-space: nowrap;
+}

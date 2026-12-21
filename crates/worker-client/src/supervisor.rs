@@ -154,8 +154,8 @@ pub enum Answer {
     Done {
         /// What the worker reported.
         outcome: Outcome,
-        /// The worker's timings in milliseconds, by name (`compileMs`,
-        /// `runMs`, ... as `docs/runtime-protocol.md` lists them).
+        /// The worker's timings in milliseconds, by name (`write`,
+        /// `compile`, `run`, `total`, as `docs/runtime-protocol.md` lists them).
         timings: serde_json::Map<String, serde_json::Value>,
     },
     /// Cancelled with [`Supervisor::cancel`].

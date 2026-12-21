@@ -11,3 +11,6 @@ target/
 
 # cabal build output (parsec-traced)
 dist-newstyle/
+
+# trunk output (ui)
+ui/dist/

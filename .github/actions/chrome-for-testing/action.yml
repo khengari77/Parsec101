@@ -1,0 +1,56 @@
+# Chrome for Testing at the version and sha256 pinned in spike/toolchain.env,
+# unzipped into DIR/chrome-linux64. The zip is cached, and checked against its
+# sha256 every run before it is unzipped. Only `save: true` on main writes the
+# cache. Used by the MicroHs job and the App job.
+name: Chrome for Testing
+description: Chrome for Testing from the cache or the download, checked against its pinned sha256
+inputs:
+  dir:
+    description: Where the zip and the browser go (absolute, no '..')
+    required: true
+  save:
+    description: "'true': save the zip to the cache on main after a miss"
+    default: "false"
+outputs:
+  chrome:
+    description: The browser's binary
+    value: ${{ inputs.dir }}/chrome-linux64/chrome
+runs:
+  using: composite
+  steps:
+    - name: Chrome version
+      id: keys
+      shell: bash
+      run: |
+        source spike/toolchain.env
+        echo "chrome=$CHROME_FOR_TESTING_VERSION" >> "$GITHUB_OUTPUT"
+    - name: Restore Chrome for Testing
+      id: chrome
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.dir }}/chrome.zip
+        key: chrome-for-testing-zip-${{ steps.keys.outputs.chrome }}
+    - name: Download Chrome for Testing ${{ steps.keys.outputs.chrome }}
+      if: steps.chrome.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        CHROME_DIR: ${{ inputs.dir }}
+        CHROME_VERSION: ${{ steps.keys.outputs.chrome }}
+      run: |
+        mkdir -p "$CHROME_DIR"
+        curl -sSfL --retry 3 -o "$CHROME_DIR/chrome.zip" \
+          "https://storage.googleapis.com/chrome-for-testing-public/$CHROME_VERSION/linux64/chrome-linux64.zip"
+    - name: Check and unzip Chrome for Testing
+      shell: bash
+      env:
+        CHROME_DIR: ${{ inputs.dir }}
+      run: |
+        source spike/toolchain.env
+        echo "$CHROME_FOR_TESTING_SHA256  $CHROME_DIR/chrome.zip" | sha256sum -c --quiet
+        unzip -q -o "$CHROME_DIR/chrome.zip" -d "$CHROME_DIR"
+    - name: Save Chrome for Testing
+      if: inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.chrome.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.dir }}/chrome.zip
+        key: chrome-for-testing-zip-${{ steps.keys.outputs.chrome }}

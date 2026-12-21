@@ -1,0 +1,317 @@
+// Smoke test of the built app (trunk's dist/) in headless Chrome, against
+// the real MicroHs worker:
+//   1. the page boots and the default grammar gives a result, with span marks;
+//   2. typing into the test string runs it again and the marks change;
+//   3. a syntax error in the source shows a diagnostic, and undoing it clears it;
+//   4. hovering a span mark shows its hover card;
+//   5. Share gives a link, and the link in a fresh page restores the source
+//      and the test string;
+// and, with no worker, that every ?fixture=<name> renders. Any page error,
+// console error or failed request (status 400 and up) fails the test.
+//
+//   node ui/e2e/smoke.cjs DIST_DIR [CHROME] [--base /sub/path/] [--only worker|fixtures] [--shots DIR]
+//
+// DIST_DIR is the release site (ui/scripts/dev.sh build --release, or CI's
+// trunk build). It is served from a small server in this script, at --base
+// (default /), which must equal the build's --public-url. CHROME is the
+// browser's binary (CI: Chrome for Testing); without it Playwright's own.
+// --shots DIR saves a screenshot of the page at each failure.
+// Timeouts are generous: a run that doesn't recompile takes about 4 s on a
+// slow laptop, 1 s on CI.
+'use strict';
+/* global document, MutationObserver -- used only in the functions that run in the page */
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const { chromium } = require('playwright');
+
+const args = process.argv.slice(2);
+/** @param {string} name */
+function flag(name) {
+  const i = args.indexOf(name);
+  if (i < 0) return undefined;
+  const v = args[i + 1];
+  args.splice(i, 2);
+  return v;
+}
+const base = flag('--base') || '/';
+const only = flag('--only');
+const shots = flag('--shots');
+const [distDir, chromePath] = args;
+if (!distDir || !base.startsWith('/') || !base.endsWith('/') || (only && !['worker', 'fixtures'].includes(only))) {
+  console.error('usage: node ui/e2e/smoke.cjs DIST_DIR [CHROME] [--base /sub/path/] [--only worker|fixtures] [--shots DIR]');
+  process.exit(2);
+}
+
+const BOOT_MS = 240000; // first load: fetch and start MicroHs, compile, run
+const RUN_MS = 120000; // one edit: maybe a compile, then a run
+const QUIET_MS = 2500; // longer than the longest debounce (crates/edit-timing)
+const FIXTURES = ['json', 'date', 'expr', 'ints', 'choice', 'capped', 'unicode'];
+
+let failed = 0;
+/** @type {import('playwright').Page | null} */
+let current = null;
+/**
+ * @param {string} name
+ * @param {boolean} ok
+ * @param {unknown} [detail]
+ */
+async function check(name, ok, detail) {
+  const more = detail === undefined ? '' : `: ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`.slice(0, 600);
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${more}`);
+  if (ok) return;
+  failed++;
+  if (shots && current) {
+    fs.mkdirSync(shots, { recursive: true });
+    const file = path.join(shots, `${failed}-${name.replace(/[^a-z0-9]+/gi, '-').slice(0, 60)}.png`);
+    await current.screenshot({ path: file, fullPage: true }).catch(() => {});
+  }
+}
+
+// A static server for the site at `base`, with the types a browser insists on.
+/** @type {Record<string, string>} */
+const TYPES = {
+  '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm',
+  '.css': 'text/css', '.json': 'application/json', '.txt': 'text/plain', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2',
+};
+/** @returns {Promise<http.Server>} */
+function serve() {
+  const root = path.resolve(distDir);
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url || '/', 'http://x');
+    if (!url.pathname.startsWith(base)) { res.writeHead(404).end(); return; }
+    let rel;
+    try { rel = decodeURIComponent(url.pathname.slice(base.length)); } catch { res.writeHead(400).end(); return; }
+    if (rel === '' || rel.endsWith('/')) rel += 'index.html';
+    const file = path.resolve(root, rel);
+    if (!file.startsWith(root + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });
+    fs.createReadStream(file).pipe(res);
+  });
+  return new Promise((resolve) => { server.listen(0, '127.0.0.1', () => resolve(server)); });
+}
+
+/**
+ * A page that records its errors into `errors`, and counts the runs that
+ * ended (`window.__p101runs`).
+ * @param {import('playwright').BrowserContext} context
+ * @param {string[]} errors
+ * @param {string} label
+ */
+async function newPage(context, errors, label) {
+  const page = await context.newPage();
+  page.on('pageerror', (e) => errors.push(`${label}: page error: ${e}`));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(`${label}: console error: ${m.text()}`); });
+  page.on('response', (r) => { if (r.status() >= 400) errors.push(`${label}: HTTP ${r.status()} ${r.url()}`); });
+  page.on('requestfailed', (r) => errors.push(`${label}: request failed: ${r.url()} ${r.failure()?.errorText}`));
+  await page.addInitScript(() => {
+    const w = /** @type {any} */ (globalThis);
+    w.__p101runs = 0;
+    // A run ends when the status bar's data-status leaves "running". (It
+    // can be "running" from the start, so entering it isn't counted.)
+    new MutationObserver((records) => {
+      for (const r of records) {
+        const el = /** @type {Element} */ (r.target);
+        if (r.oldValue === 'running' && el.matches('[data-panel="status"]') && el.getAttribute('data-status') !== 'running') w.__p101runs++;
+      }
+    }).observe(document, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ['data-status'] });
+  });
+  current = page;
+  return page;
+}
+
+/** @param {import('playwright').Page} page */
+const runs = (page) => page.evaluate(() => /** @type {any} */ (globalThis).__p101runs);
+/** @param {import('playwright').Page} page */
+const word = (page) => page.locator('[data-testid="run-word"]').innerText().then((t) => t.trim());
+/** @param {import('playwright').Page} page */
+const statusText = (page) => page.locator('[data-panel="status"]').innerText().then((t) => t.replace(/\s+/g, ' ').trim());
+
+/**
+ * Waits until more than `before` runs have ended, and no other ends for
+ * QUIET_MS (so a debounced rerun can't land after it).
+ * @param {import('playwright').Page} page
+ * @param {number} before
+ * @param {number} timeout
+ */
+async function settle(page, before, timeout) {
+  const t0 = Date.now();
+  await page.waitForFunction((n) => {
+    const w = /** @type {any} */ (globalThis);
+    const bar = document.querySelector('[data-panel="status"]');
+    return w.__p101runs > n && bar !== null && bar.getAttribute('data-status') !== 'running';
+  }, before, { timeout, polling: 100 });
+  for (;;) {
+    const n = await runs(page);
+    await page.waitForTimeout(QUIET_MS);
+    const still = await page.evaluate(() => document.querySelector('[data-panel="status"]')?.getAttribute('data-status'));
+    if (still !== 'running' && (await runs(page)) === n) break;
+    if (Date.now() - t0 > timeout) throw new Error(`no quiet moment in ${timeout} ms`);
+    await page.waitForFunction(() => document.querySelector('[data-panel="status"]')?.getAttribute('data-status') !== 'running', null, { timeout, polling: 100 });
+  }
+  return Date.now() - t0;
+}
+
+/** The span marks in the test string, as `data-span=text` pairs. @param {import('playwright').Page} page */
+const marks = (page) => page.locator('[data-panel="tests"] .cm-content [data-span]')
+  .evaluateAll((els) => els.map((e) => `${e.getAttribute('data-span')}=${e.textContent}`));
+/**
+ * An editor's whole text, copied with the keyboard. (CodeMirror draws only
+ * the lines in view, so the DOM may not hold all of it.) The page's context
+ * needs the clipboard permissions.
+ * @param {import('playwright').Page} page @param {string} panel
+ */
+async function editorText(page, panel) {
+  await page.locator(`[data-panel="${panel}"] .cm-content`).first().click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('ControlOrMeta+c');
+  const text = await page.evaluate(() => navigator.clipboard.readText());
+  await page.keyboard.press('ControlOrMeta+Home');
+  return text;
+}
+/** @param {import('playwright').Page} page */
+const diagnostics = (page) => page.locator('.p101-diag-message').allInnerTexts();
+
+/** @param {import('playwright').Browser} browser @param {string} origin */
+async function worker(browser, origin) {
+  const errors = /** @type {string[]} */ ([]);
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+  const page = await newPage(context, errors, 'worker');
+  const site = origin + base;
+
+  // 1. Boot, and the default grammar's result.
+  await page.goto(site);
+  let ms = await settle(page, 0, BOOT_MS);
+  let w = await word(page);
+  await page.locator('[data-panel="tests"] .cm-content [data-span]').first().waitFor({ timeout: 30000 }).catch(() => {});
+  const first = await marks(page);
+  await check(`boot: the default grammar runs (${ms} ms)`, w === 'ok', await statusText(page));
+  await check('boot: span marks in the test string', first.length > 0, first.length);
+
+  // 2. A new test string: it runs again, and the marks follow it.
+  const tests = page.locator('[data-panel="tests"] .cm-content').first();
+  let before = await runs(page);
+  await tests.click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.insertText('[1, {"k": [true, null]}]');
+  ms = await settle(page, before, RUN_MS);
+  w = await word(page);
+  const second = await marks(page);
+  await check(`test string: a new run (${ms} ms)`, w === 'ok', await statusText(page));
+  await check('test string: the marks changed', second.length > 0 && second.join('\n') !== first.join('\n'), second.slice(0, 8));
+  await check('test string: the marks cover the new text', second.some((m) => m.endsWith('=true')) && second.some((m) => m.endsWith('=null')), second.slice(0, 12));
+
+  // 3. A syntax error in the source, then undo it.
+  const source = page.locator('[data-panel="source"] .cm-content').first();
+  before = await runs(page);
+  await source.click();
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.insertText('\nbroken = = 1\n');
+  ms = await settle(page, before, RUN_MS);
+  w = await word(page);
+  let diags = await diagnostics(page);
+  await check(`syntax error: compile error (${ms} ms)`, w === 'compile error', await statusText(page));
+  await check('syntax error: a diagnostic in the source', diags.length > 0, diags);
+  before = await runs(page);
+  await page.keyboard.press('ControlOrMeta+z');
+  ms = await settle(page, before, RUN_MS);
+  w = await word(page);
+  diags = await diagnostics(page);
+  await check(`syntax error fixed: ok again (${ms} ms)`, w === 'ok', await statusText(page));
+  await check('syntax error fixed: no diagnostic', diags.length === 0, diags);
+
+  // 4. The hover card of a span mark.
+  const mark = page.locator('[data-panel="tests"] .cm-content [data-span]').first();
+  await mark.hover();
+  const card = page.locator('.p101-tooltip-card');
+  const shown = await card.first().waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false);
+  await check('hover: a span mark shows its card', shown, shown ? await card.first().innerText() : 'no .p101-tooltip-card');
+  await page.mouse.move(0, 0);
+
+  // 5. Share, then open the link in a fresh page.
+  before = await runs(page);
+  await source.click();
+  await page.keyboard.press('ControlOrMeta+Home');
+  await page.keyboard.insertText('-- shared by the smoke test\n');
+  await settle(page, before, RUN_MS);
+  const sharedSource = await editorText(page, 'source');
+  const sharedTest = await editorText(page, 'tests');
+  await page.locator('[data-panel="share"]').click();
+  await page.locator('[data-panel="share"]').filter({ hasText: /Link copied|Link in address bar/ }).waitFor({ timeout: 10000 });
+  const copied = await page.evaluate(() => navigator.clipboard.readText()).catch(() => '');
+  const link = copied || page.url();
+  await check('share: a link with a fragment', link.startsWith(site) && link.includes('#') && link.length > site.length + 20, link.slice(0, 120));
+  await check('share: the clipboard holds the link in the address bar', copied === page.url(), { copied: copied.slice(0, 80), url: page.url().slice(0, 80) });
+
+  const fresh = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  await fresh.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+  const page2 = await newPage(fresh, errors, 'shared link');
+  await page2.goto(link);
+  ms = await settle(page2, 0, BOOT_MS);
+  await check(`share: the link runs in a fresh page (${ms} ms)`, (await word(page2)) === 'ok', await statusText(page2));
+  const gotSource = await editorText(page2, 'source');
+  const gotTest = await editorText(page2, 'tests');
+  await check('share: the source is restored', gotSource === sharedSource && gotSource.startsWith('-- shared by the smoke test'),
+    { lines: gotSource.split('\n').length, want: sharedSource.split('\n').length, head: gotSource.slice(0, 60) });
+  await check('share: the test string is restored', gotTest === sharedTest, { got: gotTest, want: sharedTest });
+
+  await check('worker: no page errors, console errors or failed requests', errors.length === 0, errors);
+  await fresh.close();
+  await context.close();
+}
+
+/** @param {import('playwright').Browser} browser @param {string} origin */
+async function fixtures(browser, origin) {
+  const errors = /** @type {string[]} */ ([]);
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+  for (const name of FIXTURES) {
+    const page = await newPage(context, errors, `fixture ${name}`);
+    // No worker in fixture mode: a request for it is an error.
+    page.on('request', (r) => { if (/\/worker\/|mhs-embed/.test(r.url())) errors.push(`fixture ${name}: fetched ${r.url()}`); });
+    await page.goto(`${origin}${base}?fixture=${name}`);
+    // The page starts idle, whose status is also "ok": wait for the trace's
+    // own line ("N of M examples parse"). Only the capped fixture truncates.
+    const want = name === 'capped' ? ['warn'] : ['ok', 'fail'];
+    const done = await page.waitForFunction((statuses) => {
+      const bar = document.querySelector('[data-panel="status"]');
+      const s = bar && bar.getAttribute('data-status');
+      return !!bar && /examples parse/.test(bar.textContent || '') && statuses.includes(s || '');
+    }, want, { timeout: RUN_MS, polling: 100 }).then(() => true, () => false);
+    // The marks are drawn a moment after the status line.
+    const drawn = await page.locator('[data-panel="tests"] .cm-content [data-span], [data-panel="tests"] .cm-content .p101-caret')
+      .first().waitFor({ timeout: 30000 }).then(() => true, () => false);
+    const src = await editorText(page, 'source').catch((e) => String(e));
+    await check(`fixture ${name}: renders`, done && src.includes('module UserParser'), `${await statusText(page)} | ${src.split('\n')[0]}`);
+    await check(`fixture ${name}: span marks or an error caret in the test string`, drawn, (await marks(page)).length);
+    await page.close();
+  }
+  await check('fixtures: no page errors, console errors or failed requests', errors.length === 0, errors);
+  await context.close();
+}
+
+(async () => {
+  const server = await serve();
+  const address = /** @type {import('node:net').AddressInfo} */ (server.address());
+  const origin = `http://127.0.0.1:${address.port}`;
+  const browser = await chromium.launch({
+    executablePath: chromePath || undefined,
+    args: ['--disable-background-networking', '--disable-component-update', '--no-first-run'],
+  });
+  try {
+    if (only !== 'worker') await fixtures(browser, origin);
+    if (only !== 'fixtures') await worker(browser, origin);
+  } catch (e) {
+    await check('the test ran to the end', false, String(e && /** @type {Error} */ (e).stack || e));
+  } finally {
+    await browser.close();
+    server.close();
+  }
+  console.log(failed ? `${failed} check(s) failed` : 'all checks passed');
+  process.exit(failed ? 1 : 0);
+})();

@@ -1,0 +1,141 @@
+# Builds the release site for a sub-path and keeps it as a workflow artifact,
+# then deploys it to GitHub Pages if the repository variable P101_PAGES is
+# 'true'. Without that variable the deploy job is skipped, and the run still
+# passes: the site is in the artifact. Run by hand only. See docs/ci.md.
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      public-url:
+        description: "The path the site is served under, with slashes at both ends; empty means /<repository name>/"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  RUST_TOOLCHAIN: "1.100.1"
+  NODE_VERSION: "22.24.0"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: Build the release site, check it, keep it as an artifact
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      RUSTFLAGS: -D warnings
+      # As in ci.yml, so this job reads the MicroHs and Chrome caches main wrote.
+      DEPS: /home/runner/p101/deps
+      BUILD: /home/runner/p101/build
+      CHROME_DIR: /home/runner/p101/chrome
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: url
+        name: The sub-path
+        env:
+          INPUT: ${{ inputs.public-url }}
+          REPO: ${{ github.event.repository.name }}
+        run: |
+          url="${INPUT:-/$REPO/}"
+          if ! [[ "$url" =~ ^/([A-Za-z0-9._-]+/)*$ ]]; then
+            echo "::error::public-url must look like /path/ (slashes at both ends, no spaces), got: $url"
+            exit 1
+          fi
+          echo "public-url=$url" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: ui/e2e/package-lock.json
+      - name: Rust ${{ env.RUST_TOOLCHAIN }} with wasm32
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$RUST_TOOLCHAIN"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+          key: app
+      - name: Install trunk and wasm-bindgen (pinned, checksums verified)
+        run: ci/install-tools.sh trunk wasm-bindgen
+      - name: MicroHs web build, from the cache or the pins
+        id: mhs
+        uses: ./.github/actions/microhs-web
+        with:
+          deps: ${{ env.DEPS }}
+          build: ${{ env.BUILD }}
+      - name: trunk build --release for ${{ steps.url.outputs.public-url }}, then check the bundle
+        env:
+          P101_BUILD_DIR: ${{ steps.mhs.outputs.dir }}
+          PUBLIC_URL: ${{ steps.url.outputs.public-url }}
+        run: |
+          source ci/budgets.env
+          (cd ui && trunk build --release --locked --public-url "$PUBLIC_URL" --dist "$RUNNER_TEMP/site")
+          # trunk 0.22 leaves its build lock in the dist; it is not part of the site.
+          rm -f "$RUNNER_TEMP/site/.trunk-lock"
+          for f in mhs-embed.js mhs-embed.wasm; do
+            [ -f "$RUNNER_TEMP/site/build/$f" ] || { echo "::error::the bundle has no build/$f"; exit 1; }
+          done
+          ci/check-static-bundle.sh "$RUNNER_TEMP/site" "$APP_BUNDLE_BROTLI_MAX"
+      - name: Chrome for Testing, cached zip checked against its sha256
+        id: chrome
+        uses: ./.github/actions/chrome-for-testing
+        with:
+          dir: ${{ env.CHROME_DIR }}
+      - name: Smoke test in headless Chrome, served under the sub-path
+        env:
+          CHROME: ${{ steps.chrome.outputs.chrome }}
+          PUBLIC_URL: ${{ steps.url.outputs.public-url }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libnss3 libgbm1 libasound2t64 > /dev/null
+          npm ci --prefix ui/e2e --no-audit --no-fund
+          node ui/e2e/smoke.cjs "$RUNNER_TEMP/site" "$CHROME" --base "$PUBLIC_URL" --shots "$RUNNER_TEMP/shots"
+      - name: Keep the site
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: parsec101-site
+          path: ${{ runner.temp }}/site
+          if-no-files-found: error
+          retention-days: 30
+      - name: Keep the site for Pages
+        if: vars.P101_PAGES == 'true'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: ${{ runner.temp }}/site
+      - name: Keep the screenshots of failed checks
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deploy-smoke-shots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
+          retention-days: 14
+
+  pages:
+    name: Deploy to GitHub Pages (only if the variable P101_PAGES is 'true')
+    needs: build
+    # Skipped, not failed, when Pages is not set up: the repository is private
+    # and its plan has no Pages. Turning it on is the owner's decision. Only
+    # main is deployed; a run on another branch still builds the artifact.
+    if: vars.P101_PAGES == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

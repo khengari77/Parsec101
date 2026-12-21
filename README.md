@@ -2,7 +2,7 @@
 
 A regex101-style playground for Haskell's `Text.Parsec`: paste a parser and some test strings, and see what matched, a tree of named spans, and why a failure happened. Everything runs in the browser. MicroHs, compiled to WebAssembly, compiles and runs the user's code in a Web Worker against a traced fork of parsec.
 
-Status: Phase 0 (feasibility) is done, Phase 1 (the traced parsec engine) is built, and Phase 2 (the browser runtime) is merged. The UI (Phase 3, with a first cut of Phase 4) is in progress; see the roadmap.
+Status: Phase 0 (feasibility) is done, Phase 1 (the traced parsec engine) is built, and Phase 2 (the browser runtime) is merged. The UI (Phase 3, with a first cut of Phase 4) is built as an MVP and not yet checked against its gates; see the roadmap.
 
 - [Build plan](docs/build-plan.md): goals, architecture, trace contract, interface, risks.
 - [Roadmap](docs/roadmap.md): phases, exit gates, status, order of work and open decisions. Progress is tracked in issue #21.

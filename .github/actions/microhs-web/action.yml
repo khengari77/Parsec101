@@ -1,0 +1,93 @@
+# The MicroHs web build (parsec variant, 512 MB cap) in BUILD/parsec: from
+# the cache when its inputs are unchanged, else built from the pins. Both the
+# MicroHs job and the App job use it, so they agree on the cache keys.
+# Two small caches (about 15 MB together) instead of the 1.6 GB emsdk: native
+# mhs with the installed packages, and the finished web build. On a miss both
+# are rebuilt from the pins in about 3 to 4 minutes. Only `save: true` on main
+# writes them.
+name: MicroHs web build
+description: Restore the MicroHs web build from the cache, or build it from the pins
+inputs:
+  deps:
+    description: Where the toolchain goes (absolute, no '..')
+    required: true
+  build:
+    description: The web build goes in BUILD/parsec (absolute, no '..')
+    required: true
+  fresh:
+    description: "'true': ignore the caches and build from the pins (the weekly deep run)"
+    default: "false"
+  save:
+    description: "'true': save the caches on main after a miss"
+    default: "false"
+outputs:
+  dir:
+    description: The web build's folder, with mhs-embed.js and mhs-embed.wasm
+    value: ${{ inputs.build }}/parsec
+  built:
+    description: "'true' when this run built it, 'false' when it came from the cache"
+    value: ${{ steps.web.outputs.cache-hit != 'true' }}
+runs:
+  using: composite
+  steps:
+    - name: Cache keys
+      id: keys
+      shell: bash
+      env:
+        # The native toolchain depends on the pins, the setup scripts and the fork
+        # they install; the web build also on the build script and the header it
+        # force-includes. build-web.sh puts spike/hs on mhs's search path.
+        NATIVE_HASH: ${{ hashFiles('spike/toolchain.env', 'spike/scripts/setup-native.sh', 'spike/scripts/install-fork.sh', 'parsec-traced/**') }}
+        WEB_HASH: ${{ hashFiles('spike/toolchain.env', 'spike/scripts/setup-native.sh', 'spike/scripts/install-fork.sh', 'parsec-traced/**', 'spike/scripts/build-web.sh', 'spike/web/emcc-compat.h', 'spike/hs/**') }}
+      run: |
+        {
+          echo "native=mhs-native-v1-$NATIVE_HASH"
+          echo "web=mhs-web-v1-$WEB_HASH"
+        } >> "$GITHUB_OUTPUT"
+    - name: Restore native MicroHs (~/.mcabal) and the Hackage sources
+      id: native
+      if: inputs.fresh != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.mcabal
+          ${{ inputs.deps }}/hackage
+        key: ${{ steps.keys.outputs.native }}
+    - name: Restore the MicroHs web build
+      id: web
+      if: inputs.fresh != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.build }}/parsec
+        key: ${{ steps.keys.outputs.web }}
+    - name: Build the toolchain from the pins (MicroHs, Hackage packages, emsdk)
+      if: steps.native.outputs.cache-hit != 'true' || steps.web.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        DEPS: ${{ inputs.deps }}
+      run: spike/scripts/setup-native.sh "$DEPS"
+    - name: Build MicroHs for the browser (parsec variant, 512 MB cap)
+      if: steps.web.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        DEPS: ${{ inputs.deps }}
+        BUILD: ${{ inputs.build }}
+      run: |
+        if ! command -v brotli > /dev/null; then
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends brotli
+        fi
+        spike/scripts/build-web.sh "$DEPS" "$BUILD" parsec 512MB
+    - name: Save native MicroHs
+      if: inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.native.outputs.cache-hit != 'true' && inputs.fresh != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.mcabal
+          ${{ inputs.deps }}/hackage
+        key: ${{ steps.keys.outputs.native }}
+    - name: Save the web build
+      if: inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.web.outputs.cache-hit != 'true' && inputs.fresh != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.build }}/parsec
+        key: ${{ steps.keys.outputs.web }}
