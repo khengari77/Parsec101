@@ -3,7 +3,7 @@
 //! agent B.
 
 use crate::derive::SpanId;
-use trace_contract::{Span, SpanIndex};
+use trace_contract::{Example, Span, SpanIndex};
 
 /// `UserParser.hs:12:5` (or `UserParser.hs:12:`) in a runtime message.
 pub fn location_in(message: &str) -> Option<(u32, Option<u32>)> {
@@ -44,6 +44,21 @@ pub fn lineage(spans: &[Span], id: SpanId) -> Option<Vec<(SpanId, &Span)>> {
     (!ids.is_empty()).then(|| ids.into_iter().map(|i| (i, &spans[i])).collect())
 }
 
+/// The trace's entry for tab `id`, in a trace run on the tabs `ids` (in
+/// order). A tab removed or added since has none. An entry for other text
+/// than the tab's counts only while a run is pending (`stale`), when the
+/// panels show it dimmed as the last run's.
+pub fn entry_for<'a>(
+    examples: &'a [Example],
+    ids: &[u32],
+    id: u32,
+    text: &str,
+    stale: bool,
+) -> Option<&'a Example> {
+    let at = ids.iter().position(|&x| x == id)?;
+    examples.get(at).filter(|e| stale || e.input == text)
+}
+
 /// The text the editor must take, if it differs from what it shows: the
 /// selected example's text (`None` when nothing is selected).
 #[must_use]
@@ -65,6 +80,30 @@ pub fn snippet(text: &str, n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ex(input: &str) -> Example {
+        serde_json::from_value(serde_json::json!({
+            "input": input, "status": "ok", "value": "()", "consumed": 0, "spans": [], "attempts": [],
+            "error": null, "truncated": false
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_tab_gets_its_own_entry_after_another_is_removed() {
+        // Run on tabs 0, 1, 2; tab 1 was removed while the run was in flight.
+        let trace = [ex("a"), ex("b"), ex("c")];
+        let ids = [0, 1, 2];
+        assert_eq!(entry_for(&trace, &ids, 2, "c", true).map(|e| e.input.as_str()), Some("c"));
+        assert_eq!(entry_for(&trace, &ids, 0, "a", true).map(|e| e.input.as_str()), Some("a"));
+        // A tab added since has none, even if its position had one.
+        assert_eq!(entry_for(&trace, &ids, 3, "b", true), None);
+        // Edited: dimmed while stale, gone once the trace is current.
+        assert_eq!(entry_for(&trace, &ids, 2, "cc", true).map(|e| e.input.as_str()), Some("c"));
+        assert_eq!(entry_for(&trace, &ids, 2, "cc", false), None);
+        // A trace with fewer entries than tabs (it cannot happen, but no panic).
+        assert_eq!(entry_for(&trace[..1], &ids, 2, "c", true), None);
+    }
 
     fn span(name: &str, start: u64, end: u64, depth: u32) -> Span {
         Span { name: name.into(), start, end, depth }

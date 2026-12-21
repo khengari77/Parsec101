@@ -373,7 +373,7 @@ The tests tab checks that every test string still does what it should, in the wa
 
 ### 4.2 Assertions and evaluation
 
-`ExampleInput.expect` holds the assertion for each test string. All fields come from the example in `last_trace.examples[i]`.
+`ExampleInput.expect` holds the assertion for each test string. All fields come from the tab's own entry in `last_trace` (found by its id, and only while its input is the tab's text).
 
 | expect | Pass when | Otherwise shows |
 | --- | --- | --- |
@@ -384,7 +384,7 @@ The tests tab checks that every test string still does what it should, in the wa
 
 An example of status `exception` fails every expectation, with "threw an exception". "Fill from current results" leaves its expectation as it was.
 
-**Cut values**: the worker cuts `value` to the run's `limit` (default 200) and appends `...`. When `value` ends with `...`, is at least `limit` code points long, and `s` starts with `value` without the `...`, the verdict is **unknown**: "the value was cut at the run's limit (N); raise the limit". It is not a failure.
+**Cut values**: the worker keeps the first `limit` code points of a longer `value` and appends `...` (default 200; 0 cuts nothing). When `value` ends with `...`, is longer than the limit of the run that made it (not the one set now), and `s` starts with `value` without the `...`, the verdict is **unknown**: "the value was cut at the run's limit (N); raise the limit". It is not a failure.
 
 **Diff**: the first differing code point index k, then about 12 code points before k and 12 from k of each side, with the differing part marked:
 

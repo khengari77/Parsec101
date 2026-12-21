@@ -40,6 +40,7 @@ One `AppState`, provided through Leptos context (`use_context::<AppState>()`). A
   - `Done(Result)`, where `Result` is `Trace(TraceDoc)`, `Compile(Vec<Diagnostic>)`, `Runtime(String)`, `Rejected(Vec<Diagnostic>)`, `TimedOut`, `Crashed(String)` or `Broken(String)`.
   - `run` also carries `timings` and the run id.
 - `last_trace: RwSignal<Option<TraceDoc>>`: the last good trace. Panels keep showing it while a new run is under way, dimmed.
+- `trace_run: RwSignal<TraceRun>`: what `last_trace` was run on: the tabs' ids in the trace's order, and the run's value limit and event cap. Set with `last_trace`, just before it.
 - `selected_span: RwSignal<Option<SpanId>>`, where `SpanId` is a `usize`: the span's index in the example's `spans`, a flat list in document order (`trace_contract::SpanIndex` gives parents and children).
 - `hovered_span: RwSignal<Option<SpanId>>`.
 - `debug_step: RwSignal<Option<usize>>`: an index into `attempts`.
@@ -48,13 +49,13 @@ One `AppState`, provided through Leptos context (`use_context::<AppState>()`). A
 - `mode: RwSignal<Mode>`: `Match` or `Debugger` (`UnitTests` comes later).
 - `theme: RwSignal<Theme>`: `Light`, `Dark` or `System`.
 
-Panels read and write only these signals and never call each other. C alone writes `run` and `last_trace`, as the result of running.
+Panels read and write only these signals and never call each other. C alone writes `run`, `last_trace` and `trace_run`, as the result of running.
 
 ## Data flow
 
 1. A change to `source`, `examples` or `options` triggers C's debounced run. The waits come from `crates/edit-timing`: a code edit waits longer than an example edit.
 2. C builds a `worker_client::Request` with every example's text and sets `run`. On `Answer::Done { outcome: Run { json } }`, it parses `TraceDoc` from the JSON and sets `last_trace`.
-3. Each panel derives its view from `last_trace` and the example selected in `selected_example`. The trace's `examples[i]` lines up with `examples[i]` in the state, in order.
+3. Each panel derives its view from `last_trace` and the example selected in `selected_example`. The trace's `examples[i]` belongs to the tab whose id is `trace_run.ids[i]` (`shell::entry_for`), not to the tab now at position `i`: a tab added or removed since the run has moved the others. An entry for other text than its tab's is shown only while the trace is stale, dimmed.
 
 ## Offsets
 

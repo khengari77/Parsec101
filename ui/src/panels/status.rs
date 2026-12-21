@@ -7,6 +7,7 @@
 
 use crate::layout::RailSection;
 use crate::runtime::{RawAnswer, RunClock, RunControl};
+use crate::shell;
 use crate::state::{AppState, RunPhase, RunResult, RunState, use_app_state};
 use leptos::prelude::*;
 use trace_contract::{Example, Status, TraceDoc};
@@ -119,10 +120,13 @@ fn trace_line(state: AppState, doc: &TraceDoc) -> Line {
     };
     let selected = state.selected_example.get();
     let index = state.examples.with(|ex| ex.iter().position(|e| e.id == selected)).unwrap_or(0);
-    let input = state.examples.with(|ex| ex.get(index).map(|e| e.text.clone()));
-    let example = doc.examples.get(index).filter(|e| Some(&e.input) == input.as_ref());
+    let tab = state.examples.with(|ex| ex.get(index).map(|e| (e.id, e.text.clone())));
+    let example = tab.and_then(|(id, text)| {
+        state.trace_run.with(|run| shell::entry_for(&doc.examples, &run.ids, id, &text, false).cloned())
+    });
+    let example = example.as_ref();
     if let Some(t) = doc.examples.iter().position(|e| e.truncated) {
-        let cap = state.options.with(|o| o.cap).unwrap_or(DEFAULT_CAP);
+        let cap = state.trace_run.with(|r| r.cap).unwrap_or(DEFAULT_CAP);
         return Line {
             status: "warn",
             word: "truncated".into(),

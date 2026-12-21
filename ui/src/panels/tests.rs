@@ -15,7 +15,7 @@
 
 use crate::bridge::codemirror::{CodeEditor, MarkEvent, Variant};
 use crate::layout::Icon;
-use crate::shell::{lineage, parse_span, snippet, sync_text};
+use crate::shell::{entry_for, lineage, parse_span, snippet, sync_text};
 use crate::state::{AppState, ExampleInput, Expect, use_app_state};
 use crate::verdict::{self, Verdict, Want};
 use leptos::prelude::*;
@@ -39,27 +39,29 @@ fn expect_of(want: Want<'_>) -> Expect {
     }
 }
 
-/// The trace's result for example `i`, if it was run on this very text.
+/// The trace's result for example `i`, if it was run on this very tab and text.
 fn result_for(state: AppState, i: usize) -> Option<Example> {
-    let text = state.examples.with(|ex| ex.get(i).map(|e| e.text.clone()))?;
-    state.last_trace.with(|doc| doc.as_ref()?.examples.get(i).filter(|e| e.input == text).cloned())
+    let (id, text) = state.examples.with(|ex| ex.get(i).map(|e| (e.id, e.text.clone())))?;
+    state.trace_run.with(|run| {
+        state.last_trace.with(|doc| entry_for(&doc.as_ref()?.examples, &run.ids, id, &text, false).cloned())
+    })
 }
 
 /// Every example's verdict, `None` where there is no expectation or no
 /// result for its text.
 fn verdicts(state: AppState) -> Memo<Vec<Option<Verdict>>> {
     Memo::new(move |_| {
-        let limit = state.options.with(|o| o.limit);
-        state.examples.with(|ex| {
-            state.last_trace.with(|doc| {
-                ex.iter()
-                    .enumerate()
-                    .map(|(i, e)| {
-                        let w = want(&e.expect)?;
-                        let r = doc.as_ref()?.examples.get(i).filter(|r| r.input == e.text)?;
-                        Some(verdict::evaluate(w, r, limit))
-                    })
-                    .collect()
+        state.trace_run.with(|run| {
+            state.examples.with(|ex| {
+                state.last_trace.with(|doc| {
+                    ex.iter()
+                        .map(|e| {
+                            let w = want(&e.expect)?;
+                            let r = entry_for(&doc.as_ref()?.examples, &run.ids, e.id, &e.text, false)?;
+                            Some(verdict::evaluate(w, r, run.limit))
+                        })
+                        .collect()
+                })
             })
         })
     })
@@ -495,7 +497,7 @@ pub fn UnitTestsPanel() -> impl IntoView {
         }
     };
     let fill = move |_| {
-        let limit = state.options.with_untracked(|o| o.limit);
+        let limit = state.trace_run.with_untracked(|r| r.limit);
         let results: Vec<Option<Expect>> = state.examples.with_untracked(|ex| {
             (0..ex.len())
                 .map(|i| result_for(state, i).and_then(|r| verdict::fill(&r, limit).map(expect_of)))

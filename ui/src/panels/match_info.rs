@@ -7,6 +7,7 @@ use super::analysis::{Current, StaleDim, current};
 use crate::derive::{self, FlatSpan, SpanId};
 use crate::layout::RailSection;
 use crate::state::{AppState, RunPhase, RunResult, use_app_state};
+use crate::verdict;
 use leptos::prelude::*;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -54,9 +55,9 @@ fn body(state: AppState, c: Arc<Current>) -> impl IntoView {
     let s = derive::summary(e);
     let ok = s.status == Status::Ok;
     let flat = derive::flatten_spans(&e.spans);
-    let limit = state.options.with_untracked(|o| o.limit).unwrap_or(200);
+    let limit = state.trace_run.with_untracked(|r| r.limit).unwrap_or(verdict::DEFAULT_LIMIT);
     let value = e.value.clone().unwrap_or_default();
-    let cut = ok && derive::value_is_cut(&value, limit);
+    let cut = ok && verdict::is_cut(&value, Some(limit));
     let stopped = ok && e.consumed < s.length;
     let consumed = e.consumed;
     let value_view = if ok {

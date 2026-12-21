@@ -125,12 +125,14 @@ pub fn evaluate(want: Want<'_>, example: &Example, limit: Option<u64>) -> Verdic
     }
 }
 
-/// Whether `value` was cut at `limit` (`None`: the engine default): it
-/// ends in `...` and is at least `limit` code points long.
+/// Whether `value` was cut at the run's `limit` (`None`: the engine
+/// default; 0: no limit). The engine keeps `limit` code points and adds
+/// `...`, so a cut value ends in `...` and is longer than `limit`; one that
+/// fits is never cut, whatever it ends in.
 #[must_use]
 pub fn is_cut(value: &str, limit: Option<u64>) -> bool {
     let limit = limit.unwrap_or(DEFAULT_LIMIT);
-    value.ends_with("...") && u64::try_from(value.chars().count()).unwrap_or(u64::MAX) >= limit
+    limit > 0 && value.ends_with("...") && u64::try_from(value.chars().count()).unwrap_or(u64::MAX) > limit
 }
 
 /// The expectation that "Fill from current results" writes (4.3): a failure
@@ -192,6 +194,24 @@ mod tests {
     }
 
     #[test]
+    fn a_value_is_cut_only_past_the_limit() {
+        // The engine keeps `limit` code points and adds "...".
+        assert!(is_cut(&format!("{}...", "x".repeat(5)), Some(5)));
+        // Exactly `limit` code points that happen to end in "...": not cut.
+        assert!(!is_cut("ab...", Some(5)));
+        // 0 is no limit: nothing is cut.
+        assert!(!is_cut("abc...", Some(0)));
+        assert!(!is_cut(&format!("{}...", "x".repeat(300)), Some(0)));
+        assert_eq!(
+            evaluate(Want::Shows("abcdefgh"), &ok("abc..."), Some(0)),
+            Verdict::Fail(Reason::Different(diff("abcdefgh", "abc...")))
+        );
+        // None: the engine default.
+        assert!(is_cut(&format!("{}...", "x".repeat(200)), None));
+        assert!(!is_cut(&format!("{}...", "x".repeat(197)), None));
+    }
+
+    #[test]
     fn parses_and_fails() {
         assert_eq!(evaluate(Want::Parses, &ok("1"), None), Verdict::Pass);
         assert_eq!(evaluate(Want::Parses, &fail(3), None), Verdict::Fail(Reason::FailedAt(3)));
@@ -217,7 +237,8 @@ mod tests {
     #[test]
     fn a_cut_value_is_unknown() {
         let long: String = "a".repeat(20);
-        let cut = format!("{}...", &long[..7]);
+        // What the engine prints at limit 10: 10 code points, then "...".
+        let cut = format!("{}...", &long[..10]);
         assert_eq!(evaluate(Want::Shows(&long), &ok(&cut), Some(10)), Verdict::Unknown { limit: 10 });
         // Shorter than the limit: a real difference.
         assert!(matches!(evaluate(Want::Shows(&long), &ok(&cut), Some(50)), Verdict::Fail(_)));
@@ -237,7 +258,7 @@ mod tests {
     fn fill_takes_the_results() {
         assert_eq!(fill(&fail(1), None), Some(Want::Fails));
         assert_eq!(fill(&ok("JNull"), None), Some(Want::Shows("JNull")));
-        let cut = format!("{}...", "a".repeat(7));
+        let cut = format!("{}...", "a".repeat(10));
         assert_eq!(fill(&ok(&cut), Some(10)), Some(Want::Parses));
         assert_eq!(fill(&threw(), None), None, "an exception keeps the expectation");
     }

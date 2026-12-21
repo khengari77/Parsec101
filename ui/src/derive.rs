@@ -1160,7 +1160,8 @@ pub fn plain_text(parts: &[Part]) -> String {
 pub struct ExplainCtx<'a> {
     /// Choice runs over the run, for the "elsewhere" hint.
     pub runs: Option<&'a ChoiceRuns>,
-    /// The run's value limit.
+    /// The run's value limit (0: none); `None` when it is not known, and
+    /// then no value is said to be cut.
     pub limit: Option<u64>,
 }
 
@@ -1329,7 +1330,7 @@ pub fn explain(example: &Example, tree: &AttemptTree, ctx: ExplainCtx<'_>) -> Ve
     };
     if example.status == Status::Ok {
         let value = example.value.clone().unwrap_or_default();
-        let cut = ctx.limit.is_some_and(|l| l > 0 && value_is_cut(&value, l));
+        let cut = ctx.limit.is_some_and(|l| crate::verdict::is_cut(&value, Some(l)));
         if example.consumed == len {
             p.s(format!("The parser succeeded on the whole input ({len} code points) and returned "))
                 .c(&value)
@@ -1875,14 +1876,6 @@ pub fn overlay_caret(example: &Example, tree: Option<&AttemptTree>, overlay: &Ov
         return example.error.as_ref().map(|e| error_caret(&example.input, e));
     }
     None
-}
-
-/// Whether a value was cut at the run's limit: it ends in `...` and is at
-/// least `limit` code points long. A unit test on such a value counts as
-/// unknown, not as a failure.
-#[must_use]
-pub fn value_is_cut(value: &str, limit: u64) -> bool {
-    value.ends_with("...") && value.chars().count() as u64 >= limit
 }
 
 #[cfg(test)]

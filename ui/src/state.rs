@@ -44,6 +44,17 @@ pub struct Options {
     pub tokens: bool,
 }
 
+/// What `last_trace` was run on.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct TraceRun {
+    /// The tabs' ids, in the order of the trace's examples.
+    pub ids: Vec<u32>,
+    /// The run's value limit (`None`: the engine default).
+    pub limit: Option<u64>,
+    /// The run's event cap (`None`: the engine default).
+    pub cap: Option<u64>,
+}
+
 /// How a run ended, for the panels.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunResult {
@@ -139,6 +150,10 @@ pub struct AppState {
     pub run: RwSignal<RunState>,
     /// The last good trace. Written only by the runtime (runtime.rs) and the fixture loader.
     pub last_trace: RwSignal<Option<TraceDoc>>,
+    /// What `last_trace` was run on: a tab's entry is found by its id, and a
+    /// value is cut by the run's limit, not by the tabs and options now.
+    /// Written with `last_trace`, just before it.
+    pub trace_run: RwSignal<TraceRun>,
     /// `last_trace` is for an older state of the editors (an edit is
     /// waiting for its run, or its run is in flight): draw it dimmed.
     /// Written only by the runtime.
@@ -178,6 +193,7 @@ impl AppState {
             options: RwSignal::new(Options::default()),
             run: RwSignal::new(RunState::default()),
             last_trace: RwSignal::new(None),
+            trace_run: RwSignal::new(TraceRun::default()),
             stale: RwSignal::new(false),
             problem: RwSignal::new(None),
             run_now: Trigger::new(),

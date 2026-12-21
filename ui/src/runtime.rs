@@ -18,7 +18,7 @@
 //! queue a microtask, so nothing here is re-entered while it holds the
 //! runtime's `RefCell`.
 
-use crate::state::{AppState, Options, RunPhase, RunResult, RunState};
+use crate::state::{AppState, Options, RunPhase, RunResult, RunState, TraceRun};
 use edit_timing::{
     Edit, Millis, Outcome as Ended, RunKind, Scheduler, Snapshot, StartRun, SyntaxHint, Timing,
 };
@@ -173,6 +173,8 @@ struct Flight {
     compiled: Option<f64>,
     /// A cancel was sent for it.
     cancelling: bool,
+    /// The tabs and limit it was sent.
+    on: TraceRun,
 }
 
 /// A run that ended, kept while the scheduler shows it.
@@ -181,6 +183,7 @@ struct Finished {
     cid: Option<worker_client::protocol::RunId>,
     result: RunResult,
     timings: serde_json::Map<String, serde_json::Value>,
+    on: TraceRun,
 }
 
 /// What `state.run` shows, cheap to compare, so the signal is written only
@@ -336,6 +339,11 @@ fn launch(rt: &Rt, start: StartRun, now: f64) {
             sent: None,
             compiled: None,
             cancelling: false,
+            on: TraceRun {
+                ids: r.state.examples.with_untracked(|ex| ex.iter().map(|e| e.id).collect()),
+                limit: r.state.options.with_untracked(|o| o.limit),
+                cap: r.state.options.with_untracked(|o| o.cap),
+            },
         });
         (r.client.clone(), request(r.state))
     };
@@ -455,7 +463,7 @@ fn done(rt: &Rt, sid: edit_timing::RunId, answer: Answer) {
         }
         let (ended, result) = classify(answer);
         r.sched.finished(sid, ended);
-        let fin = Finished { sid, cid: f.cid, result, timings };
+        let fin = Finished { sid, cid: f.cid, result, timings, on: f.on };
         if ended == Ended::Ran {
             r.results = Some(fin);
             r.problem = None;
@@ -531,7 +539,8 @@ fn render(rt: &Rt, now: f64) {
     }
     if trace_id.is_some() && trace_id != r.trace_id {
         r.trace_id = trace_id;
-        if let Some(Finished { result: RunResult::Trace(doc), .. }) = &r.results {
+        if let Some(Finished { result: RunResult::Trace(doc), on, .. }) = &r.results {
+            state.trace_run.set(on.clone());
             state.last_trace.set(Some(doc.clone()));
         }
     }
