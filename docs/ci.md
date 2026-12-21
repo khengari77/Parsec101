@@ -26,7 +26,7 @@ Inside a job, every check runs even when an earlier one failed, so one run lists
 | Rust | Every `Cargo.toml` in the root workspace; rustfmt; clippy with warnings as errors, with and without features; extra lints on library code (truncating casts, since `usize` is 32 bits on wasm32, `dbg!`, `todo!`, printing, `mem::forget`, unsafe blocks without a `SAFETY:` comment); rustdoc with warnings as errors; cargo-deny; tests in release with debug assertions and overflow checks; the wasm32 build of `parse-check` against its size budget |
 | Haskell | builds `parsec-traced/` and runs its upstream test suites (tasty); then hlint (every hint fails) and GHC 9.4 `-Wall -Wcompat` and more, as errors, as Haskell2010 (the modules must also build under MicroHs), against `parsec-traced/`, on every module GHC can compile |
 | MicroHs | The web build from the pins; size budgets; the build is static files only; the native smoke test (mhs and GHC print the same JSON); the session tests in Node; headless Chrome: each grammar's output equals GHC's, 1k and 100k inputs parse, the four runaway programs are stopped and the next run works; QuickCheck of the browser build against GHC |
-| App | Exactly one app; `trunk build --release`; the bundle is static files only and fits its size budget |
+| App | Exactly one app; `trunk build --release --locked` with the MicroHs web build staged in (the job fails if `build/mhs-embed.js` or `.wasm` is missing); the bundle is static files only and fits its size budget; clippy for wasm32, where the app builds; the smoke test `ui/e2e/smoke.cjs` in headless Chrome: with the real worker, the default grammar runs and marks the test string, a new test string reruns it, a syntax error gives a diagnostic and undoing it clears that, a span mark's hover card shows, and a Share link restores the source and test string in a fresh page; every fixture renders with no worker; no page errors, console errors or failed requests |
 
 All Rust builds use `--locked`, so a stale `Cargo.lock` fails. Rust is pinned to `RUST_TOOLCHAIN` and Node to `NODE_VERSION` in the workflow; GHC, QuickCheck and hlint are the Ubuntu 24.04 packages (GHC 9.4.7), as in `spike/toolchain.env`.
 
@@ -55,9 +55,10 @@ The repository is private, so runs use the account's Actions minutes. The build 
 
 The caches first fill when the first push to `main` runs the MicroHs, Haskell and Rust jobs, that is, when the Phase 0 code merges. Until then a push to `main` only runs Lint and saves nothing.
 
-- **Reuse of passing results.** For the Rust, Haskell and MicroHs jobs, `detect` hashes everything the job reads (its part's files, `ci/` and the workflow; for Rust every `*.rs` and `Cargo.toml` anywhere plus the Cargo, toolchain and lint config; for Haskell and MicroHs also `parsec-traced/`). A job that starts reading a new file must add it to its hash in the `keys` step. After a job passes on `main`, that hash is recorded. A pull request whose inputs for that job are byte-for-byte the same doesn't run the job again; the run's summary says which jobs were reused. Pushes to `main` and the weekly run always run everything.
+- **Reuse of passing results.** For the Rust, Haskell, MicroHs and App jobs, `detect` hashes everything the job reads (its part's files, `ci/` and the workflow; for Rust every `*.rs` and `Cargo.toml` anywhere plus the Cargo, toolchain and lint config, and the `spike/` files the tests `include_str!`; for Haskell and MicroHs also `parsec-traced/`; for App `ui/`, the crates, `runtime/worker/`, `spike/`, `parsec-traced/` and `.github/actions/`). A job that starts reading a new file must add it to its hash in the `keys` step. After a job passes on `main`, that hash is recorded. A pull request whose inputs for that job are byte-for-byte the same doesn't run the job again; the run's summary says which jobs were reused. Pushes to `main` and the weekly run always run everything.
 - The MicroHs job caches native `mhs` with its packages and the finished web build (about 15 MB), keyed on the pins, the build scripts and `parsec-traced/`. On a miss it rebuilds both from the pins (about 3 minutes).
-- Chrome for Testing is cached as the downloaded zip, which is checked against its sha256 every run before it is unzipped.
+- **How the App job gets the MicroHs build.** The MicroHs and App jobs both use the composite action `.github/actions/microhs-web`, which holds the cache keys: it restores the web build from the cache `main` wrote, or builds it from the pins on a miss. An artifact from the MicroHs job would not do: that job is skipped on a pull request whose inputs equal a passing run on `main`, and the App job would wait the MicroHs job's 12 minutes when it does run. Building the app inside the MicroHs job would rerun its Haskell and browser tests on every `ui/` change. The cost: a pull request that changes the web build's inputs builds MicroHs twice, about 3 to 4 minutes more.
+- Chrome for Testing is cached as the downloaded zip, which is checked against its sha256 every run before it is unzipped (`.github/actions/chrome-for-testing`, used by the MicroHs and App jobs and the deploy workflow).
 - Rust builds are cached with `Swatinem/rust-cache`.
 
 Every Sunday, and on request, the workflow builds MicroHs fresh with no caches and runs the deep QuickCheck counts. A weekly run for a commit whose deep run already passed is skipped, so a quiet week costs almost nothing.
@@ -77,12 +78,13 @@ To stop the weekly run, delete the `schedule:` lines in the workflow.
 
 ## Supply chain
 
-Every action is pinned to a full commit hash. The CI's own tools (actionlint, lychee, cargo-deny, trunk) are downloaded at pinned versions and checked against their sha256 in `ci/install-tools.sh`; the JavaScript tools are pinned in `ci/js/package-lock.json`, and Playwright in `spike/bench/package-lock.json`. The workflow's token can only read the repository.
+Every action is pinned to a full commit hash. The CI's own tools (actionlint, lychee, cargo-deny, trunk, wasm-bindgen) are downloaded at pinned versions and checked against their sha256 in `ci/install-tools.sh`; the JavaScript tools are pinned in `ci/js/package-lock.json`, and Playwright in `spike/bench/package-lock.json`, `runtime/e2e/package-lock.json` and `ui/e2e/package-lock.json`. The workflow's token can only read the repository.
 
 ## Known gaps
 
 - `spike/hs/P101Driver.hs` uses MicroHs internals, so GHC skips it (`ci/ghc-skip.txt`), and CI only builds the `parsec` web variant, so nothing compiles it.
-- The App job has not run yet (there is no `Trunk.toml`). trunk downloads `wasm-bindgen` and `wasm-opt` itself; pin their versions in `Trunk.toml` when the app lands.
+- `ui/index.html` doesn't ask for `wasm-opt` (no `data-wasm-opt`), so the app's wasm is not run through it. Turning it on would make trunk download `wasm-opt` unless one is on `PATH`; pin it in `Trunk.toml` (`[tools] wasm_opt`) and in `ci/install-tools.sh` first.
+- The smoke test runs only in Chrome. The worker's own browser tests (MicroHs job) also cover Firefox.
 - A pull request runs its own copy of the workflow, so a pull request can loosen its own gate. Read every change under `.github/`, `ci/` and `deny.toml` as closely as code.
 
 ## Running the checks locally
@@ -103,3 +105,21 @@ ci/haskell-check.sh   # needs ghc with QuickCheck, tasty and tasty-hunit, and hl
 ```
 
 The MicroHs job's steps are the commands in `spike/README.md`, plus `node ci/check-browser.cjs` on the benchmark output.
+
+The App job's steps, with the MicroHs web build in `~/p101-throwaway/build/parsec` (see `ui/README.md`):
+
+```sh
+ui/scripts/dev.sh build --release --dist ~/p101-throwaway/dist
+rm -f ~/p101-throwaway/dist/.trunk-lock
+(source ci/budgets.env && ci/check-static-bundle.sh ~/p101-throwaway/dist "$APP_BUNDLE_BROTLI_MAX")
+npm ci --prefix ui/e2e
+node ui/e2e/smoke.cjs ~/p101-throwaway/dist /path/to/chrome --shots ~/p101-throwaway/shots
+```
+
+`smoke.cjs` takes `--only worker` or `--only fixtures` to run half of it, and `--base /sub/path/` for a site built with `--public-url`. The worker half takes about a minute here and four on a slow laptop; its timeouts allow for that.
+
+## Deploy
+
+`.github/workflows/deploy.yml` runs only by hand (Actions, Deploy, Run workflow). Its build job builds the release site for a sub-path, `/<repository name>/` unless the `public-url` input says otherwise, checks it as the App job does, runs the smoke test against it under that sub-path, and keeps it as the workflow artifact `parsec101-site` for 30 days. Download it and serve it from any static host at that path.
+
+Its second job deploys the site to GitHub Pages, and runs only if the repository variable `P101_PAGES` is `true`; without it the job is skipped and the run still passes. This private repository's plan has no Pages, so the variable is unset. To use Pages, the owner makes the repository public or moves to a plan with private Pages, sets Pages' source to GitHub Actions, and sets `P101_PAGES` to `true` (Settings, Secrets and variables, Actions, Variables). Only that job can write to Pages (`pages: write`, `id-token: write`); the build job's token only reads the repository.

@@ -49,7 +49,20 @@ ui/scripts/dev.sh build --release                       # into ui/dist/
 ui/scripts/dev.sh build --release --public-url /parsec101/   # for a sub-path (GitHub Pages)
 ```
 
-`ui/dist/` is a static site: serve it with any file server. It holds the MicroHs build (about 3 MB), the worker scripts and the fixtures.
+`ui/dist/` is a static site: serve it with any file server. It holds the MicroHs build (about 3 MB), the worker scripts and the fixtures. trunk 0.22 leaves its build lock `.trunk-lock` in it: delete that before you upload the site.
+
+### Local demo
+
+```sh
+ui/scripts/demo.sh                                   # build, then serve on http://127.0.0.1:8102/
+P101_PUBLIC_URL=/parsec101/ ui/scripts/demo.sh       # the same under a sub-path, as on GitHub Pages
+```
+
+`demo.sh` builds the release site into `~/p101-throwaway/demo` (`P101_DEMO_DIR`) and serves it with `python3 -m http.server`, so you see what a static host serves. By hand, it is the release build above and then any file server, for example `python3 -m http.server --bind 127.0.0.1 --directory ui/dist 8102`.
+
+### Deploy
+
+`.github/workflows/deploy.yml`, run by hand, builds the site for `/<repository name>/`, smoke-tests it and keeps it as the workflow artifact `parsec101-site`. It deploys to GitHub Pages only if the repository variable `P101_PAGES` is `true`; see [docs/ci.md](../docs/ci.md#deploy).
 
 ## How the site is put together
 
@@ -64,9 +77,9 @@ ui/scripts/dev.sh build --release --public-url /parsec101/   # for a sub-path (G
 | `fixtures/grammars/<name>/` | `spike/grammars/`, `parsec-traced/golden/grammars/` | the same; `UserParser.hs` gets a `.txt` suffix, and `cap` and `tokens` become `options.json` |
 | `style/` | `ui/style/` (agent A), linked from `index.html` | the same |
 
-Every file is copied, never linked, and has an extension a static host serves. CI's App bundle job runs `ci/check-static-bundle.sh` on the release dist: it refuses symlinks, executables, other file types (`.hs`, no extension) and more than 6,000,000 bytes after brotli.
+Every file is copied, never linked, and has an extension a static host serves. CI's App job runs `ci/check-static-bundle.sh` on the release dist: it refuses symlinks, executables, other file types (`.hs`, no extension) and more than 6,000,000 bytes after brotli.
 
-The release dist needs the MicroHs build, so CI must build or download it first and point `P101_BUILD_DIR` at it. Without it `stage-build.sh` warns, the site still loads, and fixture mode works, but no real runs.
+The release dist needs the MicroHs build. CI's App job gets it from the MicroHs job's cache, or builds it from the pins (`.github/actions/microhs-web`), and points `P101_BUILD_DIR` at it. Without it `stage-build.sh` warns, the site still loads, and fixture mode works, but no real runs.
 
 The CodeMirror bundle `ui/js/dist/p101-codemirror.js` is committed. That way `cargo check` and `cargo clippy` work without npm. After you change `ui/js/codemirror.js`, run `node ui/js/build.mjs` and commit the bundle. Trunk does this on every build anyway, and it rewrites the file only when the bundle changes. Without `ui/js/node_modules`, as in CI, `build.mjs` keeps the committed bundle.
 
@@ -78,7 +91,17 @@ cargo clippy -p ui --target wasm32-unknown-unknown -- -D warnings
 cargo test -p ui                  # native: derive.rs and bridge/marks.rs, the pure parts
 ```
 
-A browser smoke test, against a running `dev.sh serve`, checks that `?fixture=json` renders with marks, and that the worker returns a v1 trace for the JSON grammar:
+The smoke test CI runs, `ui/e2e/smoke.cjs`, serves a built site itself and drives Chrome. With the real worker it checks that the default grammar runs and marks the test string, that a new test string reruns it, that a syntax error shows a diagnostic and undo clears it, that a span mark's hover card shows, and that a Share link restores the source and test string in a fresh page. It also renders every fixture with no worker, and fails on any page error, console error or failed request:
+
+```sh
+ui/scripts/dev.sh build --release --dist ~/p101-throwaway/dist
+npm ci --prefix ui/e2e            # Playwright 1.63.0
+node ui/e2e/smoke.cjs ~/p101-throwaway/dist /path/to/chrome [--base /sub/path/] [--only worker|fixtures] [--shots DIR]
+```
+
+It takes about four minutes on a slow laptop, and its timeouts allow for that. `--shots` saves a screenshot of each failed check.
+
+An older quick check, against a running `dev.sh serve`, checks that `?fixture=json` renders with marks, and that the worker returns a v1 trace for the JSON grammar:
 
 ```sh
 npm ci --prefix runtime/e2e       # Playwright; or set P101_PLAYWRIGHT=/path/to/node_modules/playwright
