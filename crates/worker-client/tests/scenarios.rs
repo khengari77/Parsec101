@@ -108,7 +108,7 @@ fn a_run_waits_for_the_boot_and_is_answered_once() {
     assert_eq!(posted_runs(&out), vec![(1, r)]);
     assert_eq!(s.status(), Status::Running);
     let out = s.message(900, 1, FromWorker::Compiled { run_id: r, ok: true, cached: false });
-    assert_eq!(out, vec![Command::Compiled { run: r, ok: true }]);
+    assert_eq!(out, vec![Command::Compiled { run: r, ok: true, cached: false }]);
     let out = s.message(1500, 1, result(r));
     assert_eq!(
         finished(&out),
@@ -144,7 +144,7 @@ fn cancel_policy_cancels_the_run_in_flight_and_keeps_the_worker() {
     // A compiled message for a cancelled run is passed on: the worker keeps
     // the module through the cancel.
     let out = s.message(40, 1, FromWorker::Compiled { run_id: a, ok: true, cached: false });
-    assert_eq!(out, vec![Command::Compiled { run: a, ok: true }]);
+    assert_eq!(out, vec![Command::Compiled { run: a, ok: true, cached: false }]);
     let out = s.message(60, 1, cancelled(a));
     assert_eq!(finished(&out), vec![(a, Answer::Superseded)]);
     assert_eq!(posted_runs(&out), vec![(1, b)]);
@@ -438,7 +438,7 @@ fn a_skipped_import_is_not_counted_as_a_compile() {
     let mut s = booted(Config { recycle_after: Some(1), ..config(Supersede::Cancel, Spare::None) });
     let (a, _) = s.run(20, req("a"));
     let out = s.message(30, 1, FromWorker::Compiled { run_id: a, ok: true, cached: true });
-    assert_eq!(out, vec![Command::Compiled { run: a, ok: true }]);
+    assert_eq!(out, vec![Command::Compiled { run: a, ok: true, cached: true }]);
     let out = s.message(40, 1, result(a));
     assert!(terminated(&out).is_empty());
 }

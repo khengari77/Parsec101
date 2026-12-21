@@ -243,6 +243,8 @@ pub enum Command {
         run: RunId,
         /// Whether it compiled.
         ok: bool,
+        /// The worker already held the module and skipped the import.
+        cached: bool,
     },
     /// The run's one answer.
     Finished {
@@ -545,7 +547,7 @@ impl Supervisor {
                     // Passed on also when a cancel is pending: the worker
                     // keeps a module it compiled through a cancel, and the
                     // scheduler must know it has it.
-                    out.push(Command::Compiled { run: run_id, ok });
+                    out.push(Command::Compiled { run: run_id, ok, cached });
                 }
             }
             FromWorker::Result { run_id, outcome, timings } => {
