@@ -15,6 +15,18 @@ const { lineKind, errorKind } = require('../worker/crash.js');
 
 const DEFAULT_HARNESS = path.join(__dirname, '..', '..', 'spike', 'hs', 'Harness.hs');
 
+// The modules emscripten's Node glue may load. Not node:child_process: the
+// glue's system() runs a shell with it, and MicroHs calls system() for the
+// C preprocessor, so a module with {-# LANGUAGE CPP #-} that got past the
+// guard would run a program on the machine running the tests.
+const GLUE_MODULES = new Set(['node:fs', 'node:crypto']);
+
+/** @param {string} name */
+function glueRequire(name) {
+  if (GLUE_MODULES.has(name)) return require(name);
+  throw new Error('the test host does not give the MicroHs runtime ' + name);
+}
+
 /**
  * @param {{ build: string, heap?: string, stack?: string, harness?: string }} opts
  * @returns {Promise<{ runtime: any, driver: any, bootMs: number, memoryBytes: number, crash: Promise<{ kind: string, reason: string }> }>}
@@ -28,7 +40,7 @@ async function boot({ build, heap = '32M', stack, harness = DEFAULT_HARNESS }) {
   const crash = new Promise((resolve) => { onCrash = resolve; });
   /** @type {any} */
   const g = globalThis;
-  g.require = require;
+  g.require = glueRequire;
   g.__dirname = buildDir;
   g.__filename = path.join(buildDir, 'mhs-embed.js');
   g.Module = Object.assign({
@@ -59,4 +71,4 @@ async function boot({ build, heap = '32M', stack, harness = DEFAULT_HARNESS }) {
   return { runtime, driver, bootMs: performance.now() - t0, memoryBytes, crash };
 }
 
-module.exports = { boot, DEFAULT_HARNESS };
+module.exports = { boot, glueRequire, DEFAULT_HARNESS };

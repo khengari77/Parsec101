@@ -92,7 +92,9 @@ else (async () => {
   const type = await run(head + 'parser :: Parsec String () Int\nparser = many1 digit\n', ['1']);
   check('type error -> compile, line 6 column 10', type.phase === 'compile' && type.diagnostics[0].line === 6 && type.diagnostics[0].column === 10, type);
   const missing = await run(head + 'import Nowhere.At.All\nparser = many1 digit\n', ['1']);
-  check('missing module -> compile', missing.phase === 'compile' && /Module not found/.test(missing.diagnostics[0].message), missing);
+  // The guard allows only the modules it knows, so an unknown one never gets
+  // as far as the compiler.
+  check('missing module -> rejected at its name', missing.phase === 'rejected' && missing.diagnostics.length === 1 && missing.diagnostics[0].line === 5 && missing.diagnostics[0].column === 8 && /^importing `Nowhere\.At\.All`/.test(missing.diagnostics[0].message), missing);
   // A parser that throws: the example's row says so, with the message, and
   // the other examples keep theirs.
   /** @param {any} r @returns {any[]} */

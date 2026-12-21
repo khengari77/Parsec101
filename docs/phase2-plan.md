@@ -89,7 +89,7 @@ UI (Leptos, Phase 3)
             ▼
 worker (JavaScript: runtime/worker/)
   ├─ worker.js      handshake, message loop, crash detection
-  ├─ guard.js       rejects source that could reach stdin or the FFI
+  ├─ guard.js       rejects source that could reach IO: MicroHs's tokens, an import allowlist
   ├─ repl-driver.js the MicroHs REPL driver, from spike/web/mhs-session.js
   └─ engine-v0.js   how to talk to the v0 harness (files in, marked JSON out)
        ▼
@@ -158,7 +158,7 @@ Three sources, all ending in one `crash` with a kind: emscripten's `onAbort` (a 
 
 ### stdin and the guard (#18)
 
-User code shares stdin with the REPL, so code that reads stdin would swallow the REPL's next command. A parser of type `Parsec String () a` is pure, so it can only reach stdin through `unsafePerformIO` and friends, which the build plan already rejects for safety. The guard runs in the worker before compiling and returns `rejected`, with a line and column, for `foreign import`, `unsafePerformIO`, `unsafeDupablePerformIO`, `unsafeInterleaveIO`, `unsafeIOToST`, and imports of `System.IO.Unsafe`, `GHC.IO`, `GHC.IO.Unsafe` and `Foreign`. It scans tokens with comments and strings removed, so `-- unsafePerformIO` in a comment doesn't trip it. It is a filter against accidents and permalinks, not a sandbox: the sandbox is the worker itself, which has no DOM, and the CSP in Phase 5.
+User code shares stdin with the REPL, so code that reads stdin would swallow the REPL's next command, and code that reads the runtime's files could forge a result. A parser of type `Parsec String () a` is pure, so it can only reach IO through an escape hatch: `unsafePerformIO` and friends, MicroHs's `_primitive`, the FFI, the `ST` constructor, or the C preprocessor, which MicroHs runs through the shell. The guard (`runtime/worker/guard.js`) runs in the worker before compiling and returns `rejected`, with a line and column. It cuts the module into tokens exactly as MicroHs's lexer does (`src/MicroHs/Lex.hs` at the pinned commit), so a comment, string or operator ends where MicroHs says it ends. It then refuses `foreign`, `_primitive` and the unsafe names wherever they are tokens, including inside `s"..."` interpolations. It also refuses `{-# LANGUAGE CPP #-}` where MicroHs would see it. Imports are checked against an allowlist (`ALLOWED` in the guard) of modules that export no way into IO: the Prelude, the pure `Control.*`, `Data.*` and `Text.*` modules, and Parsec's public modules. Anything else is refused at the module's name, including modules that don't exist; MicroHs would only have said "not found" for those. Where MicroHs would stop with a lexical error the check stops too, because the compile fails there. Two things the port can't know are refused instead: a character this browser's Unicode tables don't have (MicroHs's might call it a symbol), and `(#` nested so deeply that MicroHs's look-ahead for `#)` would take too long to check. It is a filter against accidents and permalinks, not a sandbox: the sandbox is the worker itself, which has no DOM, and the CSP in Phase 5. In Node, the test host (`runtime/node/host.cjs`) gives emscripten's glue only `node:fs` and `node:crypto`, so a module that got past the guard still can't run a program through `system()`.
 
 This moves the guard from Phase 5 into Phase 2, because it closes #18's stdin item.
 

@@ -12,7 +12,7 @@ its protocol. The plan is `docs/phase2-plan.md`; the protocol reference is
 | `worker/runtime.js` | One MicroHs instance's runs: guard, files, compile, harness, cancel |
 | `worker/repl-driver.js` | Types commands into the MicroHs REPL and reads what it prints |
 | `worker/diagnostics.js` | MicroHs compile errors as `{ line, column, message }` |
-| `worker/guard.js` | Refuses modules that could reach stdin, the FFI or the runtime's files |
+| `worker/guard.js` | Refuses modules that could reach stdin, the FFI or the runtime's files: lexes them as MicroHs does and allows imports only from a list |
 | `worker/crash.js` | What a crash is, from a stderr line or a JavaScript error; shared with `node/host.cjs` |
 | `worker/engine-v1.js` | Harness I/O version 1 (the trace): the files a run writes, and its marked result |
 | `worker/protocol.js` | Protocol v1 checks, shared by the worker and the tests |
