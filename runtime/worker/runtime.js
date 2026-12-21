@@ -158,7 +158,10 @@
      * @param {string} nonce
      */
     async harnessMain(run, nonce) {
-      const RUN = '@@RUN' + nonce + '@@', END = '@@END' + nonce + '@@';
+      // The RUN line is typed into the REPL, which saves every line it reads
+      // to ~/.mhsi, so it gets a token of its own: the nonce is never typed
+      // (#32). END is only printed, by the harness.
+      const RUN = '@@RUN' + newNonce() + '@@', END = '@@END' + nonce + '@@';
       let inUserCode = false;
       const fire = () => {
         inUserCode = false;

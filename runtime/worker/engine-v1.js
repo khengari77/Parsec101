@@ -33,9 +33,10 @@
    * The harness prints @@BEGIN<nonce>@@<json>@@END<nonce>@@ on one line and
    * escapes every '@' inside the JSON, so neither the JSON nor anything the
    * parser prints itself (Debug.Trace) can contain this run's markers. The
-   * harness empties ex/nonce before the parser runs, so even a parser that
-   * gets IO past the guard can't read the nonce (files() writes it again
-   * for every run). The result is the last line that ends with the end
+   * harness empties ex/nonce before the parser runs (files() writes it again
+   * for every run), and the nonce is never typed into the REPL, whose
+   * history file a parser could read (runtime.js, harnessMain), so a parser
+   * that gets IO past the guard can't learn it either. The result is the last line that ends with the end
    * marker, from its last begin marker. A line with the begin marker and no
    * end marker means the parser threw while the harness printed: a runtime
    * error, never a partial result.
