@@ -93,15 +93,15 @@ function serve() {
   /** @param {number} ms */
   const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
-  // The decided defaults; a 3 s timeout keeps the runaway checks short.
-  const t0 = Date.now();
-  await page.evaluate(() => /** @type {any} */ (globalThis).p101.make('main', { runTimeout: 3000, recycleAfter: false }));
-
   // The corpus: each grammar equals GHC. The first run includes the boot.
+  // These runs check answers, not speed, so they get the UI's 20 s timeout: a
+  // slow runner timed the expression grammar out at 3 s on main.
+  const t0 = Date.now();
+  await page.evaluate(() => /** @type {any} */ (globalThis).p101.make('corpus', { runTimeout: 20000, recycleAfter: false }));
   /** @type {Record<string, number>} */
   const firstMs = {};
   for (const g of ['date', 'json', 'expr']) {
-    const r = await run('main', read(`grammars/${g}/UserParser.hs`), JSON.parse(read(`grammars/${g}/examples.json`)));
+    const r = await run('corpus', read(`grammars/${g}/UserParser.hs`), JSON.parse(read(`grammars/${g}/examples.json`)));
     firstMs[g] = r.ms;
     const want = fs.readFileSync(path.join(smokeDir, g, 'ghc.out'), 'utf8').trim().replace(/^@@BEGIN@@/, '').replace(/@@END@@$/, '');
     check(`${g}: the JSON equals GHC's`, r.answer.answer === 'done' && r.answer.outcome.phase === 'run' && r.answer.outcome.json === want, r.answer);
@@ -109,6 +109,10 @@ function serve() {
   }
   record('coldToFirstMs', firstMs.date);
   record('bootAndFirstRunWallMs', Date.now() - t0);
+  await drop('corpus');
+
+  // The decided defaults, but a 3 s timeout keeps the runaway checks short.
+  await page.evaluate(() => /** @type {any} */ (globalThis).p101.make('main', { runTimeout: 3000, recycleAfter: false }));
 
   // Errors.
   const syntax = await run('main', head + 'parser = (\n', ['1']);
