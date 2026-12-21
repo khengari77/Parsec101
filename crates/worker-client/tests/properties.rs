@@ -415,8 +415,18 @@ fn simulate(session: &Session) -> Check {
     } else {
         Some(u32::try_from(session.seed % 5).expect("small") + 1)
     };
-    let mut config =
-        Config { supersede: session.supersede, spare: session.spare, recycle_after, ..Config::new(engine()) };
+    let recycle_after_runs = if session.seed.is_multiple_of(2) {
+        None
+    } else {
+        Some(u32::try_from(session.seed % 7).expect("small") + 2)
+    };
+    let mut config = Config {
+        supersede: session.supersede,
+        spare: session.spare,
+        recycle_after,
+        recycle_after_runs,
+        ..Config::new(engine())
+    };
     let (s, out) = Supervisor::new(config.clone(), 0);
     let mut sim = Sim {
         s,

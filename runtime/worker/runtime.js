@@ -98,9 +98,12 @@
           this.compiledSource = null;
           const out = await this.driver.command('import Harness');
           timings.compile = now() - t1;
-          if (run.cancelled) return done(await this.cancelled(run));
+          // Said even when a cancel came during the import: the import ran
+          // to its end, and the client counts compiles to recycle a REPL
+          // that grows with each one.
           const verdict = this.compileVerdict(out);
           if (onCompiled) onCompiled(verdict.ok);
+          if (run.cancelled) return done(await this.cancelled(run));
           if (!verdict.ok) return done({ phase: 'compile', diagnostics: verdict.diagnostics, output: out });
           this.compiledSource = req.source;
         }

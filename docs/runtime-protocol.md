@@ -26,7 +26,7 @@ The messages between the worker client (main thread, `crates/worker-client`) and
 | `type` | Fields | Meaning |
 | --- | --- | --- |
 | `ready` | `bootMs`, `engine` (`id`, `harnessVersion`), `heap`, `stack` (if `init` set one), `memoryBytes` | Booted and takes runs. `memoryBytes` is the wasm memory's size. |
-| `compiled` | `runId`, `ok` | Compiling ended. Not sent when only the examples changed (the module isn't recompiled then). |
+| `compiled` | `runId`, `ok` | Compiling ended. Not sent when only the examples changed (the module isn't recompiled then). Sent also when a cancel came during the compile, before the run's `cancelled` result: the compile ran to its end. |
 | `result` | `runId`, `phase`, the phase's fields, `timings` | The run's answer. |
 | `crash` | `kind`, `reason` | The runtime is gone. The client terminates and replaces this worker. |
 
@@ -69,7 +69,7 @@ A run is answered `cancelled` even if it finished first. The client terminates a
 
 ## Recycling
 
-MicroHs's REPL gets slower with every module it compiles (about 14 ms more per later edit on the test VM, from both the import and the harness compile), and `:clear` breaks it. So the client replaces a worker once it has compiled 20 modules (`recycle_after`), at its first moment with no run in flight and none waiting. The next run waits for the new worker's boot.
+MicroHs's REPL gets slower with every module it compiles (about 14 ms more per later edit on the test VM, from both the import and the harness compile), and `:clear` breaks it. Each run of the harness is an expression the REPL compiles, and that grows it too, by about 3 ms a run (1.14 s rising to 1.51 s over 120 runs that changed only the examples, on the release build in Node). So the client replaces a worker once it has compiled 20 modules (`recycle_after`) or answered 100 runs (`recycle_after_runs`), whichever comes first, at its first moment with no run in flight and none waiting. The next run waits for the new worker's boot.
 
 ## Harness I/O, version 1
 

@@ -187,6 +187,19 @@ test('a cancel that comes before the harness starts sends no Ctrl-C into the com
   assert.ok(!log.includes('Harness.main'), 'the harness is never started');
 });
 
+test('a compile that a cancel catches still says it compiled, so the client counts it for recycling', async () => {
+  // The import runs to the end whatever the cancel; the REPL has grown by
+  // a module either way.
+  const { runtime } = setup();
+  /** @type {boolean[]} */
+  const compiled = [];
+  const p = runtime.run({ runId: 1, source: GOOD + '-- SLOW\n', examples: ['1'] }, (/** @type {boolean} */ ok) => compiled.push(ok));
+  assert.strictEqual(runtime.cancel(1), true);
+  const r = await p;
+  assert.strictEqual(r.phase, 'cancelled');
+  assert.deepStrictEqual(compiled, [true]);
+});
+
 test('the harness output given to the engine leaves out the start line', async () => {
   const { runtime } = setup();
   const { r } = await run(runtime, { runId: 1, source: GOOD + '-- THROW\n', examples: ['1'] });

@@ -41,7 +41,12 @@
 //!   [`Config::recycle_after`] compiles, the active worker is replaced at the
 //!   next moment it is idle with nothing waiting, by the spare or a new
 //!   worker. That costs a boot (while the user reads the result) and one cold
-//!   compile, instead of an ever slower worker.
+//!   compile, instead of an ever slower worker. Each run of the harness is
+//!   an expression the REPL compiles, and it grows the REPL too (about 3 ms
+//!   a run, measured on the release build: 1.14 s rising to 1.51 s over 120
+//!   runs that changed only the examples), so the worker is also replaced
+//!   after [`Config::recycle_after_runs`] runs, whichever comes first. A
+//!   compile that a cancel caught still counts: the import runs to its end.
 //! - **Stale messages.** A message from a worker that was replaced, or about
 //!   a run that already has its answer, changes nothing.
 
@@ -107,13 +112,17 @@ pub struct Config {
     /// Replace the active worker once it has compiled this many modules,
     /// at its next idle moment; `None` never does.
     pub recycle_after: Option<u32>,
+    /// Replace the active worker once it has answered this many runs (each
+    /// one counts, compiled or not, cancelled or not), at its next idle
+    /// moment; `None` never does.
+    pub recycle_after_runs: Option<u32>,
 }
 
 impl Config {
     /// The decided defaults (`docs/phase2-plan.md`): a 32M heap, a 4M
     /// stack, no spare, soft cancel, a 5 s run timeout, a 3 s cancel grace,
     /// a 60 s boot timeout, 3 boots (retried after 1 s, then 3 s), and a new
-    /// worker after 20 compiles.
+    /// worker after 20 compiles or 100 runs (about the same growth).
     #[must_use]
     pub fn new(engine: Engine) -> Self {
         Self {
@@ -128,6 +137,7 @@ impl Config {
             max_boot_failures: 3,
             boot_backoff: 1_000,
             recycle_after: Some(20),
+            recycle_after_runs: Some(100),
         }
     }
 }
@@ -288,6 +298,8 @@ struct Worker {
     state: State,
     /// Modules it has compiled (its `compiled` messages).
     compiles: u32,
+    /// Runs it has answered.
+    runs: u32,
     /// Whether a run was ever sent to it.
     used: bool,
     /// Its `ready` message, once booted.
@@ -522,6 +534,7 @@ impl Supervisor {
                     out.push(Command::Finished { run: run_id, answer });
                     if let Some(w) = self.active.as_mut() {
                         w.state = State::Idle;
+                        w.runs = w.runs.saturating_add(1);
                     }
                     self.active_answered = true;
                     self.maybe_spawn_spare(now, &mut out);
@@ -650,16 +663,21 @@ impl Supervisor {
             id,
             state: State::Booting { until: now.saturating_add(self.config.boot_timeout) },
             compiles: 0,
+            runs: 0,
             used: false,
             info: None,
         }
     }
 
-    // Replaces a worker that has compiled enough, if it is idle and no run
-    // waits.
+    // Replaces a worker that has compiled or run enough, if it is idle and
+    // no run waits.
     fn maybe_recycle(&mut self, now: Millis, out: &mut Vec<Command>) {
-        let Some(limit) = self.config.recycle_after else { return };
-        let due = self.active.as_ref().is_some_and(|w| w.state == State::Idle && w.compiles >= limit);
+        let reached = |limit: Option<u32>, n: u32| limit.is_some_and(|l| n >= l);
+        let due = self.active.as_ref().is_some_and(|w| {
+            w.state == State::Idle
+                && (reached(self.config.recycle_after, w.compiles)
+                    || reached(self.config.recycle_after_runs, w.runs))
+        });
         if due && self.waiting.is_none() && self.broken.is_none() {
             self.replace_active(now, out);
         }

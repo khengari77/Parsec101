@@ -103,7 +103,7 @@ function serve() {
   // against hangs only. Their times are recorded, with a warning past the
   // runtime's default run timeout (5 s), what a user gets.
   const t0 = Date.now();
-  await page.evaluate(() => /** @type {any} */ (globalThis).p101.make('corpus', { runTimeout: 20000, recycleAfter: false }));
+  await page.evaluate(() => /** @type {any} */ (globalThis).p101.make('corpus', { runTimeout: 20000, recycleAfter: false, recycleAfterRuns: false }));
   /** @type {Record<string, number>} */
   const firstMs = {};
   for (const g of ['date', 'json', 'expr']) {
@@ -122,7 +122,7 @@ function serve() {
 
   // The defaults, but a 3 s run timeout keeps the runaway checks short, and no
   // recycling (tested on 'rc' below).
-  await page.evaluate((t) => /** @type {any} */ (globalThis).p101.make('main', { runTimeout: t, recycleAfter: false }), RUN_TIMEOUT);
+  await page.evaluate((t) => /** @type {any} */ (globalThis).p101.make('main', { runTimeout: t, recycleAfter: false, recycleAfterRuns: false }), RUN_TIMEOUT);
 
   // Errors.
   const syntax = await run('main', head + 'parser = (\n', ['1']);

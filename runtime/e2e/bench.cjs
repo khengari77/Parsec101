@@ -8,7 +8,8 @@
 //   node runtime/e2e/bench.cjs SITE_DIR chromium|firefox [CHROME] RESULTS.json [EDITS] [HEAP] [RECYCLE]
 //
 // RECYCLE is the number of compiles after which a worker is replaced (the
-// default, 20, so the numbers include those boots), or 'off'.
+// default, 20, so the numbers include those boots), or 'off' (no recycling
+// at all, after compiles or after runs).
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -59,7 +60,7 @@ function stats(xs) {
   /** @param {string} src @param {string[]} ex */
   const run = (src, ex) => page.evaluate(([s, e]) => /** @type {any} */ (globalThis).p101.run('b', s, e), [src, ex]);
 
-  await page.evaluate(([h, r]) => /** @type {any} */ (globalThis).p101.make('b', { heap: h, runTimeout: 60000, recycleAfter: r }), [heap, recycleAfter]);
+  await page.evaluate(([h, r]) => /** @type {any} */ (globalThis).p101.make('b', { heap: h, runTimeout: 60000, recycleAfter: r, recycleAfterRuns: r === false ? false : undefined }), [heap, recycleAfter]);
   const src = read('grammars/json/UserParser.hs');
   const examples = JSON.parse(read('grammars/json/examples.json'));
   // A type-changing edit: swap the first two constructors of the JSON type,

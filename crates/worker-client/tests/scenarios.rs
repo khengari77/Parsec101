@@ -10,7 +10,7 @@ fn engine() -> Engine {
 }
 
 fn config(supersede: Supersede, spare: Spare) -> Config {
-    Config { supersede, spare, recycle_after: None, ..Config::new(engine()) }
+    Config { supersede, spare, recycle_after: None, recycle_after_runs: None, ..Config::new(engine()) }
 }
 
 fn req(src: &str) -> Request {
@@ -387,6 +387,24 @@ fn switching_the_spare_off_terminates_it() {
     let out = s.set_config(40, config(Supersede::Cancel, Spare::None));
     assert_eq!(terminated(&out), vec![2]);
     assert_eq!(s.workers(), vec![1]);
+}
+
+#[test]
+fn a_worker_that_ran_enough_is_replaced_even_without_compiles() {
+    // Each harness run is an expression the REPL compiles, and it grows the
+    // REPL too (about 3 ms a run, measured on the real build).
+    let mut s = booted(Config { recycle_after_runs: Some(3), ..config(Supersede::Cancel, Spare::None) });
+    for (i, t) in [20, 40].into_iter().enumerate() {
+        let (r, _) = s.run(t, req(&i.to_string()));
+        let out = s.message(t + 10, 1, result(r));
+        assert!(terminated(&out).is_empty(), "{} runs are not enough", i + 1);
+    }
+    // A cancelled run counts: the harness had started.
+    let (c, _) = s.run(60, req("c"));
+    s.cancel(65, c);
+    let out = s.message(70, 1, cancelled(c));
+    assert_eq!(terminated(&out), vec![1]);
+    assert_eq!(spawned(&out), vec![2]);
 }
 
 #[test]
