@@ -216,6 +216,14 @@ pub fn TestsPanel(
                 <div class="p101-panel-meta">
                     <span>{move || code_points(text.with(|t| t.chars().count()))}</span>
                     <span class="p101-hint">"hover a span · click to select"</span>
+                    // The editors and links turn CR and CRLF into a newline
+                    // (`permalink::newlines`), so marks line up.
+                    <span
+                        class="p101-hint"
+                        title="A CR or CRLF you type, paste or open in a link becomes \\n, so the parser never sees \\r here: crlf, and endOfLine on \\r\\n, can't be tried."
+                    >
+                        "line breaks are \\n"
+                    </span>
                 </div>
             </header>
             <div class="p101-tabs-bar">
