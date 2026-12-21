@@ -117,6 +117,13 @@ function serve() {
   record('coldToFirstMs', firstMs.date);
   record('bootAndCorpusWallMs', Date.now() - t0);
   record('corpusFirstRunMs', firstMs);
+  // The reference every later "gives the reference" check compares with,
+  // taken here, with the 20 s timeout: on a slow machine the 3 s 'main'
+  // client's first run times out, and comparing with its missing JSON let
+  // any run that also timed out pass.
+  const refRun = await run('corpus', good, ['123', 'x']);
+  const refJson = refRun.answer.outcome?.json;
+  check('the reference module runs', refRun.answer.answer === 'done' && typeof refJson === 'string' && JSON.parse(refJson).examples[0].value === '[1,2,3]', refRun.answer);
   check('corpus: one worker answered them all', (await workers('corpus')) === 1, await workers('corpus'));
   await drop('corpus');
 
@@ -136,8 +143,7 @@ function serve() {
 
   // A reference, and how fast an unchanged module answers in this browser.
   const ref = await run('main', good, ['123', 'x']);
-  check('reference run', ref.answer.answer === 'done', ref.answer);
-  const refJson = ref.answer.outcome?.json;
+  check('reference run', ref.answer.outcome?.json === refJson, ref.answer);
 
   // Runaways: each times out (soft cancel), and the same worker answers the
   // next run.
