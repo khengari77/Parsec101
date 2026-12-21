@@ -115,7 +115,7 @@ pub fn from_json(value: &Value) -> Result<Link, String> {
     }
     let src = match obj.get("src") {
         None => String::new(),
-        Some(s) => s.as_str().ok_or("src isn't a string")?.to_owned(),
+        Some(s) => newlines(s.as_str().ok_or("src isn't a string")?),
     };
     if src.len() > MAX_SOURCE_BYTES {
         return Err(format!("the source is over {} KiB", MAX_SOURCE_BYTES >> 10));
@@ -157,7 +157,7 @@ pub fn from_json(value: &Value) -> Result<Link, String> {
 
 fn example(entry: &Value) -> Result<LinkExample, String> {
     let parts = entry.as_array().ok_or("not a list")?;
-    let text = parts.first().and_then(Value::as_str).ok_or("no text")?.to_owned();
+    let text = newlines(parts.first().and_then(Value::as_str).ok_or("no text")?);
     let expect = match (parts.get(1).and_then(Value::as_str), parts.len()) {
         (None, 1) => LinkExpect::None,
         (Some("p"), 2) => LinkExpect::Parses,
@@ -166,6 +166,14 @@ fn example(entry: &Value) -> Result<LinkExample, String> {
         _ => return Err("unknown expectation".into()),
     };
     Ok(LinkExample { text, expect })
+}
+
+/// The text with each CR and CRLF made a newline, as CodeMirror makes them.
+/// Text enters the state this way (links, the draft, the gallery), so the
+/// editors, the run and the marks count the same characters.
+#[must_use]
+pub fn newlines(text: &str) -> String {
+    if text.contains('\r') { text.replace("\r\n", "\n").replace('\r', "\n") } else { text.to_owned() }
 }
 
 /// The fragment for a link: deflated JSON in base64url, no `#`.
@@ -549,6 +557,20 @@ mod tests {
         let edge =
             json!({"v": 1, "opt": {"cap": 50_000, "limit": 100_000}, "ex": vec![json!([""]); MAX_EXAMPLES]});
         assert!(from_json(&edge).is_ok());
+    }
+
+    #[test]
+    fn line_breaks_become_newlines() {
+        // The editors turn CR and CRLF into a newline, so the state must
+        // too, or every mark after a line break is drawn one place early per
+        // CR, and the first keystroke changes the text without a word.
+        let v = json!({"v": 1, "src": "a\r\nb\rc\n", "ex": [["[1,\r\n2]"], ["\r\r\n\n"], ["x\r", "s", "\"\\r\""]]});
+        let link = from_json(&v).unwrap();
+        assert_eq!(link.src, "a\nb\nc\n");
+        let texts: Vec<&str> = link.ex.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(texts, ["[1,\n2]", "\n\n\n", "x\n"]);
+        // An expected value is `show` output, which writes a CR as `\r`.
+        assert_eq!(link.ex[2].expect, LinkExpect::Shows("\"\\r\"".into()));
     }
 
     #[test]

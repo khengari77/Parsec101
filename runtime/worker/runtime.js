@@ -29,6 +29,13 @@
     return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
   }
 
+  // The text with each lone surrogate replaced by U+FFFD. Emscripten writes
+  // one as bytes that aren't UTF-8, and MicroHs then fails the whole run
+  // reading the file ("hGetContents: surrogate"). One UTF-16 unit stays one,
+  // so the guard's and the editor's columns don't move.
+  /** @param {string} s */
+  const wellFormed = (s) => s.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
+
   class Runtime {
     /**
      * @param {{ driver: any, engine: Engine, harness: string,
@@ -77,6 +84,7 @@
         // IO if it gets past the guard, and could have overwritten it. The
         // same bytes don't make the REPL recompile (it checks by MD5).
         const files = Object.assign({ 'UserParser.hs': req.source, 'Harness.hs': this.harness, 'ex/cancel': '0' }, this.engine.files(req, nonce));
+        for (const k of Object.keys(files)) files[k] = wellFormed(files[k]);
         this.driver.writeFiles(files);
         const t1 = now();
         timings.write = t1 - t0;

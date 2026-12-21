@@ -192,8 +192,14 @@ impl AppState {
 
     /// Replaces the examples with these texts, ids from 0, and selects the first.
     pub fn set_example_texts(&self, texts: Vec<String>) {
-        let list: Vec<ExampleInput> =
-            (0u32..).zip(texts).map(|(id, text)| ExampleInput { id, text, expect: Expect::None }).collect();
+        let list: Vec<ExampleInput> = (0u32..)
+            .zip(texts)
+            .map(|(id, text)| ExampleInput {
+                id,
+                text: crate::permalink::newlines(&text),
+                expect: Expect::None,
+            })
+            .collect();
         self.examples.set(list);
         self.selected_example.set(0);
     }

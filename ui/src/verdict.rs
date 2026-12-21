@@ -182,7 +182,7 @@ mod tests {
         e.error = Some(ParseError {
             offset,
             line: 1,
-            column: offset + 1,
+            column: i64::try_from(offset).unwrap() + 1,
             rendered: String::new(),
             expected: vec![],
             unexpected: vec![],

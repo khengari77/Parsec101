@@ -52,6 +52,18 @@ test('harness files: options become ex/limit, ex/cap and ex/tokens; unset ones a
   assert.strictEqual(engine.files({ examples: [], options: { tokens: false } }, 'N')['ex/tokens'], '0');
 });
 
+test('a lone surrogate is written as U+FFFD, in the source and in test strings', async () => {
+  // Emscripten writes a lone surrogate as bytes that aren't UTF-8, and
+  // MicroHs then fails the whole run reading the file (hGetContents:
+  // surrogate). A pair is a real character and stays.
+  const { runtime, files } = setup();
+  const source = GOOD + '-- \uD800 \uDC00x \uD83D\uDE00\n';
+  const { r } = await run(runtime, { runId: 1, source, examples: ['a\uD800b', '\uDFFF', '\uD83D\uDE00'] });
+  assert.strictEqual(r.phase, 'run');
+  assert.strictEqual(files['UserParser.hs'], GOOD + '-- \uFFFD \uFFFDx \uD83D\uDE00\n');
+  assert.deepStrictEqual([files['ex/0'], files['ex/1'], files['ex/2']], ['a\uFFFDb', '\uFFFD', '\uD83D\uDE00']);
+});
+
 test('a result of another harness version is a runtime-error', () => {
   const r = engine.result(['@@BEGINN@@{"version":0,"examples":[]}@@ENDN@@'], 'N');
   assert.strictEqual(r.phase, 'runtime-error');

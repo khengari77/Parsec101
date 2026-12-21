@@ -403,11 +403,12 @@ impl Event {
 pub struct ParseError {
     /// Code points before the error.
     pub offset: u64,
-    /// parsec's line, from 1.
-    pub line: u64,
+    /// parsec's line, from 1. Signed: a parser can set any `Int` with
+    /// `setPosition`, 0 and negative ones too.
+    pub line: i64,
     /// parsec's column, from 1 (a tab moves it to the next multiple of 8,
-    /// plus 1).
-    pub column: u64,
+    /// plus 1). Signed, as `line` is.
+    pub column: i64,
     /// What was found, as parsec would print after "unexpected"; at most
     /// one entry unless `unexpected` was called more than once.
     pub unexpected: Vec<String>,

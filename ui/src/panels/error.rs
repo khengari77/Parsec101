@@ -134,7 +134,7 @@ fn body(state: AppState, c: Arc<Current>, said: Memo<Vec<Sentence>>) -> AnyView 
 
 /// The line holding the error, the caret before the character at the
 /// offset and a wavy line under the rest of the line.
-fn caret_line(cps: &[char], off: u64, line: u64) -> AnyView {
+fn caret_line(cps: &[char], off: u64, line: i64) -> AnyView {
     let len = cps.len();
     let o = usize::try_from(off).unwrap_or(len).min(len);
     let start = cps[..o].iter().rposition(|&c| c == '\n').map_or(0, |p| p + 1);

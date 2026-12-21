@@ -18,7 +18,7 @@ The messages between the worker client (main thread, `crates/worker-client`) and
 | `type` | Fields | Meaning |
 | --- | --- | --- |
 | `init` | `heap` (string, `+RTS -H` syntax: `32M`), `stack` (optional, `+RTS -K` syntax: `4M`), `engine` (`id`, `buildUrl`, `harnessUrl`, `harnessVersion`) | Sent once, first. The worker loads MicroHs only after it. |
-| `run` | `runId`, `source`, `examples` (list of strings), `options` (object, optional) | Compile the source if it changed since the last good compile, then run the harness on the examples. `options` goes to the engine. For harness version 1: `limit` (characters of each `show`n value to keep, 0 for all, default 200), `cap` (the trace's event cap, default 2000) and `tokens` (`true` for token events, default `false`). |
+| `run` | `runId`, `source`, `examples` (list of strings), `options` (object, optional) | Compile the source if it changed since the last good compile, then run the harness on the examples. A lone surrogate in `source` or an example is written to the file as U+FFFD, since MicroHs can't read one back. `options` goes to the engine. For harness version 1: `limit` (characters of each `show`n value to keep, 0 for all, default 200), `cap` (the trace's event cap, default 2000) and `tokens` (`true` for token events, default `false`). |
 | `cancel` | `runId` | Stop that run if it is still going. Ignored for any other run. |
 
 ## Worker to main thread

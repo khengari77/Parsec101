@@ -141,6 +141,7 @@ An example whose parse or value throws (`error`, `undefined`, a `many` of a pars
 **Rules**
 
 - Offsets are code points from the start of the input; `end` is exclusive.
+- `line` and `column` are parsec's own, from 1, and can be 0 or negative: a parser can set any position with `setPosition`. Offsets are counted by the harness and never negative.
 - Spans nest by containment; siblings are in input order. They come as one flat list in document order (a span before the spans inside it), each with its `depth` (0 at the top); a span's parent is the nearest span before it with a smaller depth. The list is flat, not nested, so no reader recurses however deep the parse went. Only committed spans appear: those on the path the parse finally took. A failed parse has none.
 - `attempts` lists every event in order, backtracked ones included. `ev` is one of these:
   - `enter`;
@@ -219,7 +220,7 @@ The layout follows regex101: settings on the left, source on top, test strings b
 - Rust with Leptos in client-side rendering mode, built with trunk.
 - CodeMirror 6 through a small JS module bound with wasm-bindgen. Pure-Rust editors are not mature enough for highlighting and lint markers.
 - The worker client in Rust through web-sys. The worker itself is the emscripten JS loader plus the driver.
-- Permalinks: source, examples and options compressed and base64url-encoded in the URL fragment, so nothing is sent to a server.
+- Permalinks: source, examples and options compressed and base64url-encoded in the URL fragment, so nothing is sent to a server. A link's CR and CRLF become newlines when it is read, as the editors make them, so a test string's marks and `consumed` count the characters the editor shows. A test string can't hold a CR; `endOfLine` and `crlf` still work inside the parser's own `parse` calls.
 - Hosting on any static host, such as GitHub Pages.
 
 ## Roadmap

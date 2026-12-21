@@ -200,3 +200,17 @@ fn other_versions_and_missing_keys_are_refused() {
         assert!(serde_json::from_str::<TraceDoc>(&missing).is_err(), "accepted without {key}");
     }
 }
+
+/// A parser can move its position anywhere with `setPosition`, so parsec's
+/// line and column are any `Int`. This is what the web build printed for
+/// `setPosition (setSourceLine (setSourceColumn p (-5)) (-3)) >> char 'x'`
+/// on `y`.
+#[test]
+fn a_negative_line_and_column_decode() {
+    let doc = r#"{"version":1,"phase":"run","examples":[{"input":"y","status":"fail","value":null,"consumed":0,"spans":[],"attempts":[{"ev":"enter","label":"\"x\"","at":0,"depth":0},{"ev":"fail-empty","label":"\"x\"","at":0,"end":0,"depth":0}],"error":{"offset":0,"line":-3,"column":-5,"unexpected":["\"y\""],"expected":["\"x\""],"messages":[],"rendered":"(line -3, column -5):\nunexpected \"y\"\nexpecting \"x\""},"truncated":false}]}"#;
+    let d: TraceDoc = serde_json::from_str(doc).unwrap();
+    let e = d.examples[0].error.as_ref().unwrap();
+    assert_eq!((e.line, e.column), (-3, -5));
+    let back = serde_json::to_value(&d).unwrap();
+    assert_eq!(back, serde_json::from_str::<serde_json::Value>(doc).unwrap());
+}
