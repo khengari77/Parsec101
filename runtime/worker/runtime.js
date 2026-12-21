@@ -104,9 +104,11 @@
           // that grows with each one.
           const verdict = this.compileVerdict(out);
           if (onCompiled) onCompiled(verdict.ok);
-          if (verdict.ok) this.compiledSource = req.source;
-          if (run.cancelled) return done(await this.cancelled(run));
+          // A failed compile is the answer even under a cancel: the client
+          // has heard compiled(false) and won't ask for this module again.
           if (!verdict.ok) return done({ phase: 'compile', diagnostics: verdict.diagnostics, output: out });
+          this.compiledSource = req.source;
+          if (run.cancelled) return done(await this.cancelled(run));
         } else if (onCompiled) {
           // Said here too, so the client always knows when the harness
           // starts: it may not know the module was kept (after a cancel

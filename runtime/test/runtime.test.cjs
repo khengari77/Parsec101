@@ -225,6 +225,20 @@ test('a compile that a cancel catches still says it compiled, so the client coun
   assert.deepStrictEqual(compiled, [true]);
 });
 
+test('a cancel during a compile that fails still answers with the diagnostics', async () => {
+  // The client has heard compiled(false) and won't run the module again, so
+  // a bare cancelled would leave the user with no errors to look at.
+  const { runtime } = setup();
+  /** @type {boolean[]} */
+  const compiled = [];
+  const p = runtime.run({ runId: 1, source: GOOD + 'BROKEN\n', examples: ['1'] }, (/** @type {boolean} */ ok) => compiled.push(ok));
+  assert.strictEqual(runtime.cancel(1), true);
+  const r = await p;
+  assert.strictEqual(r.phase, 'compile');
+  assert.deepStrictEqual(r.diagnostics, [{ line: 3, column: 1, message: 'syntax\n    found:    ;' }]);
+  assert.deepStrictEqual(compiled, [false]);
+});
+
 test('the harness output given to the engine leaves out the start line', async () => {
   const { runtime } = setup();
   const { r } = await run(runtime, { runId: 1, source: GOOD + '-- THROW\n', examples: ['1'] });
