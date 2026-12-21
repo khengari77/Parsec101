@@ -62,6 +62,7 @@ fn badge(run: &RunState) -> Option<(&'static str, String)> {
             RunResult::Compile(ds) => ("fail", plural(ds.len(), "compile error")),
             RunResult::Rejected(_) => ("fail", "refused".to_string()),
             RunResult::Runtime(_) => ("fail", "runtime error".to_string()),
+            RunResult::Internal(_) => ("fail", "internal error".to_string()),
             RunResult::TimedOut => ("warn", "timed out".to_string()),
             RunResult::Crashed(_) => ("fail", "crashed".to_string()),
             RunResult::Broken(_) => ("fail", "unavailable".to_string()),

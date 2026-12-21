@@ -133,7 +133,7 @@ renderExampleS o p input = obj
     , ("status", str (either (const "\"fail\"") (const "\"ok\"") res))
     , ("value", either (const (str "null")) (jstrS . maybe id cut (runLimit o) . show) res)
     , ("consumed", shows (traceConsumed tr))
-    , ("spans", arr (map spanJ (spanTree (traceSpans tr))))
+    , ("spans", arr (map spanJ (spanRows (spanTree (traceSpans tr)))))
     , ("attempts", arr (map eventJ (traceEvents tr)))
     , ("error", either errorJ (const (str "null")) res)
     , ("truncated", str (if traceTruncated tr then "true" else "false"))
@@ -147,7 +147,7 @@ cut n s = case splitAt n s of
     (a, _)  -> a ++ "..."
 
 ------------------------------------------------------------------------------
--- Spans as a tree
+-- Spans
 
 data Tree = Node Span [Tree]
 
@@ -163,12 +163,21 @@ spanTree = go []
         let (kids, others) = span (\(Node k _) -> spanDepth k > spanDepth s) pending
         in go (Node s (reverse kids) : others) rest
 
-spanJ :: Tree -> ShowS
-spanJ (Node s kids) = obj
+-- | The forest as rows in input order, each span before the spans inside
+-- it, with its depth in the forest: 0 at the top, one more than its
+-- parent's below. The JSON is this flat list and not nested objects, so
+-- that a reader never has to recurse as deep as the labels nest.
+spanRows :: [Tree] -> [(Int, Span)]
+spanRows = foldr (row 0) []
+  where
+    row d (Node s kids) rest = (d, s) : foldr (row (d + 1)) rest kids
+
+spanJ :: (Int, Span) -> ShowS
+spanJ (d, s) = obj
     [ ("name", jstrS (spanName s))
     , ("start", shows (spanStart s))
     , ("end", shows (spanEnd s))
-    , ("children", arr (map spanJ kids))
+    , ("depth", shows d)
     ]
 
 ------------------------------------------------------------------------------

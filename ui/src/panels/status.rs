@@ -9,7 +9,7 @@ use crate::layout::RailSection;
 use crate::runtime::{RawAnswer, RunClock, RunControl};
 use crate::state::{AppState, RunPhase, RunResult, RunState, use_app_state};
 use leptos::prelude::*;
-use trace_contract::{Example, Span, Status, TraceDoc};
+use trace_contract::{Example, Status, TraceDoc};
 use worker_client::protocol::Diagnostic;
 
 /// The engine's event cap when the options leave it out.
@@ -29,10 +29,6 @@ struct Line {
 
 fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
-}
-
-fn count_spans(spans: &[Span]) -> usize {
-    spans.iter().map(|s| 1 + count_spans(&s.children)).sum()
 }
 
 /// The first line of a compiler message, which can run over several.
@@ -103,7 +99,7 @@ fn example_detail(i: usize, e: &Example) -> String {
         _ => format!(
             "#{} · {} · {attempts} · consumed {}/{len}",
             i + 1,
-            plural(count_spans(&e.spans), "span", "spans"),
+            plural(e.spans.len(), "span", "spans"),
             e.consumed
         ),
     }
@@ -162,6 +158,11 @@ fn line(state: AppState, run: &RunState) -> Line {
         RunPhase::Done(RunResult::Runtime(m)) => {
             l("fail", "runtime error", format!("the parser threw an exception: {}", exception_summary(m)))
         }
+        RunPhase::Done(RunResult::Internal(m)) => l(
+            "fail",
+            "internal error",
+            format!("Parsec101 failed, not your parser: {m}; please report it, with the share link"),
+        ),
         RunPhase::Done(RunResult::TimedOut) => l(
             "warn",
             "timed out",
@@ -192,9 +193,9 @@ fn full_message(state: AppState) -> Option<String> {
                 .collect::<Vec<_>>()
                 .join("\n\n"),
         ),
-        RunPhase::Done(RunResult::Runtime(m) | RunResult::Crashed(m) | RunResult::Broken(m)) => {
-            Some(m.clone())
-        }
+        RunPhase::Done(
+            RunResult::Runtime(m) | RunResult::Internal(m) | RunResult::Crashed(m) | RunResult::Broken(m),
+        ) => Some(m.clone()),
         _ => None,
     })
 }

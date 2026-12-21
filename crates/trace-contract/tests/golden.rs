@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use std::collections::HashSet;
 
-use trace_contract::{Attempt, Event, Example, Span, Status, TraceDoc};
+use trace_contract::{Attempt, Event, Example, Span, SpanIndex, Status, TraceDoc};
 
 fn golden_files() -> Vec<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../parsec-traced/golden");
@@ -19,16 +19,33 @@ fn golden_files() -> Vec<PathBuf> {
     files
 }
 
-fn spans_ok(spans: &[Span], lo: u64, hi: u64, at: &str) {
-    let mut prev = lo;
-    for s in spans {
-        assert!(
-            prev <= s.start && s.start <= s.end && s.end <= hi,
-            "{at}: span {s:?} outside [{prev}, {hi}]"
-        );
-        spans_ok(&s.children, s.start, s.end, at);
-        prev = s.end;
+/// The flat spans are a forest in input order: a span's depth is the
+/// number of spans around it, siblings don't overlap, and children lie
+/// within their parent.
+fn spans_ok(spans: &[Span], hi: u64, at: &str) {
+    let index = SpanIndex::new(spans);
+    let depths = index.depths();
+    let mut seen = 0;
+    // (the siblings, the range they must lie in)
+    let mut todo: Vec<(Vec<usize>, u64, u64)> = vec![(index.roots().collect(), 0, hi)];
+    while let Some((sibs, lo, hi)) = todo.pop() {
+        let mut prev = lo;
+        for i in sibs {
+            let s = &spans[i];
+            seen += 1;
+            assert_eq!(
+                s.depth as usize, depths[i],
+                "{at}: span {i} {s:?}: depth is not the number of spans around it"
+            );
+            assert!(
+                prev <= s.start && s.start <= s.end && s.end <= hi,
+                "{at}: span {s:?} outside [{prev}, {hi}]"
+            );
+            todo.push((index.children(i).collect(), s.start, s.end));
+            prev = s.end;
+        }
     }
+    assert_eq!(seen, spans.len(), "{at}: the tree doesn't hold every span once");
 }
 
 fn example_ok(e: &Example, at: &str) {
@@ -46,7 +63,7 @@ fn example_ok(e: &Example, at: &str) {
     if e.status == Status::Fail {
         assert!(e.spans.is_empty(), "{at}: spans on a failed parse");
     }
-    spans_ok(&e.spans, 0, e.consumed, at);
+    spans_ok(&e.spans, e.consumed, at);
     for a in &e.attempts {
         assert_eq!(a.end.is_some(), a.ev.has_end(), "{at}: {a:?}");
         if let Some(end) = a.end {

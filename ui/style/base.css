@@ -722,6 +722,19 @@ textarea {
   font-weight: var(--p101-weight-bold);
 }
 
+/* The app stopped (index.html): over everything, at the top. */
+.p101-fatal {
+  position: fixed;
+  inset-block-start: var(--p101-space-3);
+  inset-inline: var(--p101-space-3);
+  z-index: 1000;
+  box-shadow: var(--p101-shadow-2);
+}
+
+.p101-fatal p {
+  margin: 0;
+}
+
 .p101-banner pre {
   font-size: var(--p101-text-md);
   line-height: 1.5;
@@ -1036,26 +1049,20 @@ textarea {
 
 /* ====================================================================== span tree */
 /*
- * <ul class="p101-tree" role="tree"><li role="treeitem" aria-expanded aria-selected>
+ * One flat list, nesting shown by aria-level and the row's indent; a
+ * collapsed row's descendants carry `hidden`.
+ * <ul class="p101-tree" role="tree"><li role="treeitem" aria-level="3" aria-expanded aria-selected>
  *   <div class="p101-tree-row" style="--p101-tree-level: 2">
  *     <span class="p101-swatch" data-depth="2"></span><span class="p101-tree-name">member</span>
  *     <span class="p101-tree-range">1–7</span><span class="p101-tree-text">"a": 1</span>
  */
 
-.p101-tree,
-.p101-tree ul {
+.p101-tree {
   margin: 0;
   padding: 0;
   list-style: none;
-}
-
-.p101-tree {
   font-family: var(--p101-font-mono);
   font-size: var(--p101-text-md);
-}
-
-.p101-tree [aria-expanded="false"] > ul {
-  display: none;
 }
 
 .p101-tree-row {

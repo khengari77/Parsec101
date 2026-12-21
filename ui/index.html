@@ -12,6 +12,51 @@
         if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
       })();
     </script>
+    <script>
+      // The app stopped: a Rust panic or a stack overflow in the wasm app
+      // surfaces as an uncaught WebAssembly.RuntimeError (or, for a deep
+      // call chain, a RangeError). The app's state may be half-updated after
+      // one, so this says so with plain DOM, not through the app: a banner,
+      // and the status bar no longer claims a run is under way.
+      (function () {
+        var shown = false;
+        function fatal(err) {
+          var wasm = typeof WebAssembly === "object" && err instanceof WebAssembly.RuntimeError;
+          var deep = err instanceof RangeError && /call stack/i.test(String(err.message));
+          if (shown || !(wasm || deep)) return;
+          shown = true;
+          var detail = String((err && err.message) || err);
+          var box = document.createElement("div");
+          box.className = "p101-banner p101-fatal";
+          box.dataset.status = "fail";
+          box.dataset.testid = "fatal";
+          box.setAttribute("role", "alert");
+          var title = document.createElement("p");
+          title.className = "p101-banner-title";
+          title.textContent = "Parsec101 stopped because of an internal error (a bug in Parsec101, not in your parser).";
+          var what = document.createElement("p");
+          what.textContent = "Reload the page to continue. Details: " + detail;
+          box.append(title, what);
+          (document.body || document.documentElement).prepend(box);
+          var bar = document.querySelector('[data-panel="status"]');
+          if (bar) {
+            bar.dataset.status = "fail";
+            bar.querySelectorAll('[data-status]').forEach(function (d) { d.dataset.status = "fail"; });
+            var word = bar.querySelector('[data-testid="run-word"]');
+            var line = bar.querySelector('[data-testid="run-status"]');
+            if (word) {
+              Array.from(word.childNodes).forEach(function (n) {
+                if (!(n.classList && n.classList.contains("p101-dot"))) n.remove();
+              });
+              word.append("stopped");
+            }
+            if (line) line.textContent = "internal error; reload the page";
+          }
+        }
+        addEventListener("error", function (e) { fatal(e.error); });
+        addEventListener("unhandledrejection", function (e) { fatal(e.reason); });
+      })();
+    </script>
     <!-- The design (agent A): tokens, then classes. Trunk copies and hashes them. -->
     <link data-trunk rel="css" href="style/theme.css" />
     <link data-trunk rel="css" href="style/base.css" />

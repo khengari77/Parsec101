@@ -81,9 +81,10 @@ pub struct Example {
     /// failure, how far it got.
     pub consumed: u64,
     /// The committed spans: labelled parsers that succeeded on the path the
-    /// parse finally took. Siblings are in input order, children lie
-    /// within their parent. Spans of abandoned branches are not here, and
-    /// on failure there are none.
+    /// parse finally took, as a flat list in input order, each span before
+    /// the spans inside it (see [`Span::depth`]). Children lie within
+    /// their parent. Spans of abandoned branches are not here, and on
+    /// failure there are none.
     pub spans: Vec<Span>,
     /// Every attempt, in the order it happened, backtracked ones included.
     pub attempts: Vec<Attempt>,
@@ -116,6 +117,12 @@ pub enum Status {
 }
 
 /// A labelled parser that succeeded, as `[start, end)` in code points.
+///
+/// The spans of an example are one flat list in input order, each span
+/// before the spans inside it, and `depth` says how they nest. They are not
+/// nested objects, so that reading, copying, comparing and dropping a trace
+/// never recurses as deep as the labels nest: a grammar nests them as deep
+/// as its input does. [`SpanIndex`] gives the tree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Span {
@@ -125,8 +132,189 @@ pub struct Span {
     pub start: u64,
     /// Where it ended; equal to `start` when it consumed nothing.
     pub end: u64,
-    /// Labelled parsers that succeeded inside it, in input order.
-    pub children: Vec<Span>,
+    /// 0 for a span at the top, one more than its parent's otherwise. A
+    /// span's parent is the nearest span before it with a smaller depth.
+    pub depth: u32,
+}
+
+/// The tree over an example's flat spans: for each span, its parent and
+/// where its subtree ends. Built in one pass with no recursion, and
+/// defined for any list: the spans inside span `i` are the ones after it,
+/// up to the next whose depth is not greater than `i`'s.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SpanIndex {
+    /// `parent[i]`: the span around span `i`; `None` at the top.
+    parent: Vec<Option<usize>>,
+    /// `end[i]`: one past the last span inside span `i`.
+    end: Vec<usize>,
+}
+
+impl SpanIndex {
+    /// The index of `spans`.
+    ///
+    /// # Why it is right, for every length
+    ///
+    /// The loop reads the spans in order and keeps `open`: the spans whose
+    /// subtree hasn't ended yet. After it has read spans `0..i`:
+    ///
+    /// 1. `open` holds exactly the spans `k < i` that every span in
+    ///    `k + 1..i` is deeper than, in increasing order;
+    /// 2. so along `open` the depths strictly increase too (each one's
+    ///    successor came later, so is deeper than it);
+    /// 3. every `k < i` has its parent: the nearest span before it with a
+    ///    smaller depth;
+    /// 4. every `k < i` not in `open` has its end: the first span after it
+    ///    whose depth is not greater; one still in `open` has `n`.
+    ///
+    /// *Base*, `i = 0`: nothing read, `open` empty, every end `n`.
+    ///
+    /// *Step*, reading span `i` of depth `d`. The loop pops from the top
+    /// while the top's depth is `>= d`; by (2) that removes exactly the
+    /// open spans with depth `>= d`.
+    ///
+    /// - Ends: a popped `k` has every span in `k + 1..i` deeper than it, by
+    ///   (1), and `i` is not, so `i` is its end (4). The other ends don't
+    ///   change.
+    /// - Parent: let `p` be the nearest span before `i` with depth `< d`.
+    ///   Every span in `p + 1..i` has depth `>= d > depth(p)`, so `p` is
+    ///   open (1) and stays. Every open span after `p` lies in `p + 1..i`,
+    ///   so has depth `>= d` and was popped. So `p` is the new top, and
+    ///   `parent[i] = p` (3). With no such `p`, every span before `i` has
+    ///   depth `>= d`, everything is popped, and `parent[i] = None`.
+    /// - Open: after pushing `i`, `open` is the spans `k <= i` with every
+    ///   span in `k + 1..=i` deeper: the `k < i` that stayed (open, and
+    ///   `i` deeper than them), then `i` itself on top. That is (1).
+    ///
+    /// *End*, `i = n`: every parent is right (3). A span still open has no
+    /// later span that isn't deeper, so its end is `n` by definition, which
+    /// it has; the others are right by (4). [`Self::children`] and
+    /// [`Self::roots`] jump from sibling to sibling by `end`, and
+    /// [`Self::lineage`] climbs by `parent`, so they are right when those
+    /// are.
+    ///
+    /// Each span is pushed once and popped at most once, so it is O(n),
+    /// and nothing recurses. `src/proofs.rs` checks all of this with Kani
+    /// for up to four spans; a unit test checks (1) to (4) after every
+    /// span of long lists.
+    #[must_use]
+    pub fn new(spans: &[Span]) -> Self {
+        Self::build(spans, |_, _, _, _| {})
+    }
+
+    /// [`Self::new`]'s loop, calling `step(i, open, parent, end)` before
+    /// the first span and after each, with `i` spans read: a test checks
+    /// the invariant there. `new` passes a `step` that does nothing.
+    fn build(spans: &[Span], mut step: impl FnMut(usize, &[usize], &[Option<usize>], &[usize])) -> Self {
+        let n = spans.len();
+        let mut parent = vec![None; n];
+        let mut end = vec![n; n];
+        // The spans around the current one, outermost first.
+        let mut open: Vec<usize> = Vec::new();
+        step(0, &open, &parent, &end);
+        for (i, s) in spans.iter().enumerate() {
+            while let Some(&top) = open.last() {
+                if spans[top].depth < s.depth {
+                    break;
+                }
+                end[top] = i;
+                open.pop();
+            }
+            parent[i] = open.last().copied();
+            open.push(i);
+            step(i + 1, &open, &parent, &end);
+        }
+        Self { parent, end }
+    }
+
+    /// How many spans it covers.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.end.len()
+    }
+
+    /// Whether it covers no spans.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.end.is_empty()
+    }
+
+    /// The span around span `i`; `None` at the top or when there is no
+    /// span `i`.
+    #[must_use]
+    pub fn parent(&self, i: usize) -> Option<usize> {
+        self.parent.get(i).copied().flatten()
+    }
+
+    /// One past the last span inside span `i` (`i + 1` when it has none).
+    /// For an `i` that is no span, the number of spans.
+    #[must_use]
+    pub fn end(&self, i: usize) -> usize {
+        self.end.get(i).copied().unwrap_or(self.end.len())
+    }
+
+    /// The spans at the top, in input order.
+    #[must_use]
+    pub fn roots(&self) -> Siblings<'_> {
+        Siblings { index: self, next: 0, stop: self.end.len() }
+    }
+
+    /// The spans directly inside span `i`, in input order.
+    #[must_use]
+    pub fn children(&self, i: usize) -> Siblings<'_> {
+        let stop = self.end(i);
+        Siblings { index: self, next: i.saturating_add(1).min(stop), stop }
+    }
+
+    /// Span `i` and the spans around it, outermost first; empty when
+    /// there is no span `i`.
+    #[must_use]
+    pub fn lineage(&self, i: usize) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut at = (i < self.len()).then_some(i);
+        while let Some(k) = at {
+            out.push(k);
+            at = self.parent(k);
+        }
+        out.reverse();
+        out
+    }
+
+    /// How many spans are around span `i`: 0 at the top. This is the
+    /// span's depth in the tree, which is its `depth` field whenever the
+    /// list is what the harness prints.
+    #[must_use]
+    pub fn depths(&self) -> Vec<usize> {
+        let mut out = vec![0; self.len()];
+        for i in 0..self.len() {
+            // A parent comes before its children, so its depth is known.
+            if let Some(p) = self.parent[i] {
+                out[i] = out[p] + 1;
+            }
+        }
+        out
+    }
+}
+
+/// Spans next to each other in the tree: see [`SpanIndex::roots`] and
+/// [`SpanIndex::children`].
+#[derive(Debug, Clone)]
+pub struct Siblings<'a> {
+    index: &'a SpanIndex,
+    next: usize,
+    stop: usize,
+}
+
+impl Iterator for Siblings<'_> {
+    type Item = usize;
+    fn next(&mut self) -> Option<usize> {
+        if self.next >= self.stop {
+            return None;
+        }
+        let i = self.next;
+        // A subtree ends after its own span, so this always moves on.
+        self.next = self.index.end(i).max(i + 1);
+        Some(i)
+    }
 }
 
 /// One event of the attempt log.
@@ -211,3 +399,9 @@ pub struct ParseError {
     /// parsec's own rendering, `show` of the error.
     pub rendered: String,
 }
+
+#[cfg(kani)]
+mod proofs;
+
+#[cfg(test)]
+mod invariant;

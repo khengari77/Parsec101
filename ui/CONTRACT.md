@@ -40,8 +40,8 @@ One `AppState`, provided through Leptos context (`use_context::<AppState>()`). A
   - `Done(Result)`, where `Result` is `Trace(TraceDoc)`, `Compile(Vec<Diagnostic>)`, `Runtime(String)`, `Rejected(Vec<Diagnostic>)`, `TimedOut`, `Crashed(String)` or `Broken(String)`.
   - `run` also carries `timings` and the run id.
 - `last_trace: RwSignal<Option<TraceDoc>>`: the last good trace. Panels keep showing it while a new run is under way, dimmed.
-- `selected_span: RwSignal<Option<SpanPath>>`, where `SpanPath` is a `Vec<usize>` of child indices from the example's top-level spans.
-- `hovered_span: RwSignal<Option<SpanPath>>`.
+- `selected_span: RwSignal<Option<SpanId>>`, where `SpanId` is a `usize`: the span's index in the example's `spans`, a flat list in document order (`trace_contract::SpanIndex` gives parents and children).
+- `hovered_span: RwSignal<Option<SpanId>>`.
 - `debug_step: RwSignal<Option<usize>>`: an index into `attempts`.
 - `hovered_range: RwSignal<Option<(usize, usize, Option<NodeId>)>>`: a code-point range, plus the attempt-tree node it came from. Any view can set it, and every view shows it.
 - Debugger view state (D only): `debug_collapsed`, `debug_filter`, `muted_labels`, `show_token_events`.
@@ -64,9 +64,11 @@ Panels read and write only these signals and never call each other. C alone writ
 
 ## Derived data (`ui/src/derive.rs`, owned by D, used by everyone)
 
-- `flatten_spans(&[Span]) -> Vec<FlatSpan { path, name, start, end, depth }>`, in document order.
+- `flatten_spans(&[Span]) -> Vec<FlatSpan { id, name, start, end, depth, shown, shown_depth }>`, in document order.
+- `tree_rows(&[Span], &[FlatSpan]) -> Vec<TreeRow>` and `hidden_rows`: the span tree's rows (shown spans only, each under its nearest shown ancestor) and which a collapse hides. The tree is one flat list with `aria-level`, built by a loop.
 - `highlight_marks(input, spans, selected, hovered) -> Vec<Mark { from, to, class, title }>`, in UTF-16.
   - The class is `p101-span` plus `data-depth`, where top-level spans have depth 1 and `data-depth = ((depth - 1) mod 8) + 1`, from 1 to 8. The text, the tree swatch and the breadcrumb swatch all use this one mapping. Add `is-selected` or `is-hovered` when they apply.
+  - Marks nest at most `MARK_DEPTH_CAP` (32) shown levels deep, because CodeMirror recurses once per level and thousands overflow the JS stack. The selected and hovered spans are drawn at any depth.
 - `error_caret(input, &ParseError) -> usize`, in UTF-16.
 - `summary(&Example) -> StatusLine { status, spans, attempts, consumed }`.
 - Phase 4 adds `attempt_tree`, `step_view`, `span_node`, `failure_chain`, `alternatives_at` (each alternative carries a `reason`: reported, via, loop-end, replaced, superseded or dropped), `explain` and `error_step`.

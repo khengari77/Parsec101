@@ -2,7 +2,8 @@
 //! `panels/tests.rs`), kept apart so they are tested natively. Owned by
 //! agent B.
 
-use trace_contract::Span;
+use crate::derive::SpanId;
+use trace_contract::{Span, SpanIndex};
 
 /// `UserParser.hs:12:5` (or `UserParser.hs:12:`) in a runtime message.
 pub fn location_in(message: &str) -> Option<(u32, Option<u32>)> {
@@ -23,32 +24,24 @@ pub fn parser_type(source: &str) -> Option<String> {
     })
 }
 
-/// A path as a `data-span` value: `0.2.1`.
+/// A span's `data-span` value: its index in the example's `spans`.
 #[must_use]
-pub fn path_key(path: &[usize]) -> String {
-    path.iter().map(ToString::to_string).collect::<Vec<_>>().join(".")
+pub fn span_key(id: SpanId) -> String {
+    id.to_string()
 }
 
-/// The path in a `data-span` value; `None` for an empty or bad one.
+/// The span index in a `data-span` value; `None` for a bad one.
 #[must_use]
-pub fn parse_path(key: &str) -> Option<Vec<usize>> {
-    if key.is_empty() {
-        return None;
-    }
-    key.split('.').map(|p| p.parse().ok()).collect()
+pub fn parse_span(key: &str) -> Option<SpanId> {
+    key.parse().ok()
 }
 
-/// The span at `path`, with the spans above it, outermost first.
+/// The span `id`, with the spans above it, outermost first; `None` if
+/// there is no such span.
 #[must_use]
-pub fn lineage<'a>(spans: &'a [Span], path: &[usize]) -> Option<Vec<(Vec<usize>, &'a Span)>> {
-    let mut out = Vec::new();
-    let mut level = spans;
-    for (n, &i) in path.iter().enumerate() {
-        let s = level.get(i)?;
-        out.push((path[..=n].to_vec(), s));
-        level = &s.children;
-    }
-    Some(out)
+pub fn lineage(spans: &[Span], id: SpanId) -> Option<Vec<(SpanId, &Span)>> {
+    let ids = SpanIndex::new(spans).lineage(id);
+    (!ids.is_empty()).then(|| ids.into_iter().map(|i| (i, &spans[i])).collect())
 }
 
 /// The text the editor must take, if it differs from what it shows: the
@@ -73,8 +66,8 @@ pub fn snippet(text: &str, n: usize) -> String {
 mod tests {
     use super::*;
 
-    fn span(name: &str, start: u64, end: u64, children: Vec<Span>) -> Span {
-        Span { name: name.into(), start, end, children }
+    fn span(name: &str, start: u64, end: u64, depth: u32) -> Span {
+        Span { name: name.into(), start, end, depth }
     }
 
     #[test]
@@ -93,14 +86,16 @@ mod tests {
     }
 
     #[test]
-    fn paths_round_trip_and_lead_to_spans() {
-        assert_eq!(parse_path("0.12.3"), Some(vec![0, 12, 3]));
-        assert_eq!(parse_path(""), None);
-        assert_eq!(parse_path("0.x"), None);
-        let spans = vec![span("a", 0, 5, vec![span("b", 1, 2, vec![]), span("c", 2, 5, vec![])])];
-        let names: Vec<_> = lineage(&spans, &[0, 1]).unwrap().iter().map(|(_, s)| s.name.clone()).collect();
+    fn keys_round_trip_and_lead_to_spans() {
+        assert_eq!(parse_span(&span_key(12)), Some(12));
+        assert_eq!(parse_span(""), None);
+        assert_eq!(parse_span("0.1"), None);
+        // a [b, c]
+        let spans = vec![span("a", 0, 5, 0), span("b", 1, 2, 1), span("c", 2, 5, 1)];
+        let names: Vec<_> = lineage(&spans, 2).unwrap().iter().map(|(_, s)| s.name.clone()).collect();
         assert_eq!(names, vec!["a", "c"]);
-        assert!(lineage(&spans, &[0, 2]).is_none());
+        assert_eq!(lineage(&spans, 2).unwrap().iter().map(|(i, _)| *i).collect::<Vec<_>>(), vec![0, 2]);
+        assert!(lineage(&spans, 3).is_none());
     }
 
     #[test]

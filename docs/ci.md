@@ -49,6 +49,21 @@ Pull requests and pushes use a fixed seed (`P101_QC_SEED` in the workflow), so a
 
 Pull requests run 40 differential cases per grammar; the weekly run 300. The plain `json` and `expr` generators and the `ints` grammar are left out on purpose: they show the known MicroHs differences (Double rounding, 32-bit `Int`), issue #17. Add them back when that is fixed.
 
+## Kani proofs
+
+`crates/trace-contract/src/proofs.rs` proves, with [Kani](https://model-checking.github.io/kani/), that `SpanIndex` is right for every list of up to four spans with any nesting: building and walking the index doesn't panic or index out of bounds, every loop ends, and parent, subtree end, children, roots and lineage are the tree as the trace contract defines it. One harness per length (`no_spans` to `four_spans`); a single harness over a length the solver doesn't know ran out of memory. For every length there is a written proof by induction in the doc of `SpanIndex::new`, and `src/invariant.rs` checks its invariant after every span of 3,000 short lists and seven long ones (a machine-checked proof for every length is planned, with Creusot). That the index needs no deeper stack for a deeper trace isn't a proof here: it has no recursion, and `tests/spans.rs` runs 100,000 nested spans on a 64 KiB stack.
+
+CI doesn't run them (Kani isn't installed there, and they take about 10 minutes). Run them after changing `SpanIndex`, one harness at a time on a machine with little memory:
+
+```sh
+cargo install --locked kani-verifier && cargo kani setup   # once
+for h in no_spans one_span two_spans three_spans four_spans; do
+  (ulimit -v 3500000; cargo kani -p trace-contract --harness "$h") || break
+done
+```
+
+On a 4-core 2.3 GHz laptop, Kani 0.68: `three_spans` about 3 minutes, `four_spans` about 6, each under 3.5 GB.
+
 ## Caches, reuse and cost
 
 The repository is private, so runs use the account's Actions minutes. The build caches and the records of passing results are written only by `main`; pull requests read them. The one exception is `actions/setup-node`'s npm cache, which a pull request also saves; GitHub scopes it to that pull request, so no other branch can read it.
@@ -84,6 +99,7 @@ Every action is pinned to a full commit hash. The CI's own tools (actionlint, ly
 
 - `spike/hs/P101Driver.hs` uses MicroHs internals, so GHC skips it (`ci/ghc-skip.txt`), and CI only builds the `parsec` web variant, so nothing compiles it.
 - `ui/index.html` doesn't ask for `wasm-opt` (no `data-wasm-opt`), so the app's wasm is not run through it. Turning it on would make trunk download `wasm-opt` unless one is on `PATH`; pin it in `Trunk.toml` (`[tools] wasm_opt`) and in `ci/install-tools.sh` first.
+- CI doesn't run the Kani proofs (see "Kani proofs").
 - The smoke test runs only in Chrome. The worker's own browser tests (MicroHs job) also cover Firefox.
 - A pull request runs its own copy of the workflow, so a pull request can loosen its own gate. Read every change under `.github/`, `ci/` and `deny.toml` as closely as code.
 

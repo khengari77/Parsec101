@@ -15,7 +15,7 @@
 
 use crate::bridge::codemirror::{CodeEditor, MarkEvent, Variant};
 use crate::layout::Icon;
-use crate::shell::{lineage, parse_path, snippet, sync_text};
+use crate::shell::{lineage, parse_span, snippet, sync_text};
 use crate::state::{AppState, ExampleInput, Expect, use_app_state};
 use crate::verdict::{self, Verdict, Want};
 use leptos::prelude::*;
@@ -140,24 +140,21 @@ pub fn TestsPanel(
     // hovered range, shared with the analysis panels. None while the text on
     // screen is not the one the trace was made from.
     let marks = crate::panels::analysis::test_string_marks(state, text.into());
-    let span_range = move |path: &[usize]| {
-        spans.with_untracked(|s| {
-            lineage(s, path).and_then(|l| l.last().map(|(_, s)| (s.start as usize, s.end as usize)))
-        })
-    };
+    let span_range =
+        move |id: usize| spans.with_untracked(|s| s.get(id).map(|s| (s.start as usize, s.end as usize)));
     let on_mark = Callback::new(move |(event, key): (MarkEvent, String)| match event {
         MarkEvent::Hover => {
-            let path = parse_path(&key);
-            state.hovered_range.set(path.as_deref().and_then(span_range).map(|(a, b)| (a, b, None)));
-            state.hovered_span.set(path);
+            let id = parse_span(&key);
+            state.hovered_range.set(id.and_then(span_range).map(|(a, b)| (a, b, None)));
+            state.hovered_span.set(id);
         }
         MarkEvent::Leave => {
             state.hovered_span.set(None);
             state.hovered_range.set(None);
         }
         MarkEvent::Click => {
-            let path = parse_path(&key);
-            state.selected_span.update(|s| *s = if *s == path { None } else { path });
+            let id = parse_span(&key);
+            state.selected_span.update(|s| *s = if *s == id { None } else { id });
         }
     });
     let focus = RwSignal::new(0u32);
@@ -428,15 +425,15 @@ fn ExpectControl(
 fn Crumbs(spans: Memo<Vec<trace_contract::Span>>) -> impl IntoView {
     let state = use_app_state();
     let line = move || {
-        let path = state.selected_span.get()?;
+        let id = state.selected_span.get()?;
         spans.with(|s| {
-            let l = lineage(s, &path)?;
+            let l = lineage(s, id)?;
             let (_, last) = l.last()?;
             let range =
                 format!("{}\u{2013}{} · {}", last.start, last.end, code_points(last.end - last.start));
-            let items: Vec<(Vec<usize>, String, u64, u64)> =
-                l.iter().map(|(p, s)| (p.clone(), s.name.clone(), s.start, s.end)).collect();
-            Some((items, range, path))
+            let items: Vec<(usize, String, u64, u64)> =
+                l.iter().map(|&(i, s)| (i, s.name.clone(), s.start, s.end)).collect();
+            Some((items, range, id))
         })
     };
     move || {
@@ -447,14 +444,13 @@ fn Crumbs(spans: Memo<Vec<trace_contract::Span>>) -> impl IntoView {
                     {items
                         .into_iter()
                         .enumerate()
-                        .map(|(k, (path, name, start, end))| {
-                            let here = path == current;
-                            let p = path.clone();
+                        .map(|(k, (id, name, start, end))| {
+                            let here = id == current;
                             view! {
                                 <button
                                     class="p101-crumb"
                                     aria-current=here.then_some("true")
-                                    on:click=move |_| state.selected_span.set(Some(p.clone()))
+                                    on:click=move |_| state.selected_span.set(Some(id))
                                     on:mouseenter=move |_| {
                                         state.hovered_range.set(Some((start as usize, end as usize, None)))
                                     }

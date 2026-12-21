@@ -52,7 +52,7 @@ Helpers:
 
 ### 1.2 Span to node (`span_node`)
 
-A span is a label that succeeded on the final path, so it has an `ok` event. The mapping goes from a span path (`SpanPath`, e.g. `[0,2,1]`) to the **last** `ok` label node with the same `(name, start, end, depth)`, where depth is the span's depth in the span tree. In a truncated example the depth is ignored, because outer spans were dropped. The reverse map, node to path, comes from the same pass.
+A span is a label that succeeded on the final path, so it has an `ok` event. The mapping goes from a span (`SpanId`, its index in the example's flat `spans`) to the **last** `ok` label node with the same `(name, start, end, depth)`, where depth is the span's depth in the span tree. In a truncated example the depth is ignored, because outer spans were dropped. The reverse map, node to span, comes from the same pass.
 
 All 37 non-truncated golden examples map every span. The truncated `capped` examples map only the spans whose events fell under the cap; an unmapped span simply has no timeline link.
 
@@ -440,11 +440,11 @@ The explanation is plain-language sentences generated from the trace: what match
 
 ```text
 Sentence { rule, level (0 = summary, 1.., indentation), parts, from, to,
-           path?: SpanPath, node?: NodeId }
+           span?: SpanId, node?: NodeId }
 Part = Str | Label(name) | Text{quoted, from, to} | Code(text)
 ```
 
-Views style the parts: labels bold and underlined, quoted input in monospace chips, code in the code colour. They never parse the text. `from`/`to` give the range highlighted on hover. `path` selects a span on click; `node` opens the step in the debugger. The rule id is shown faintly at the right, for debugging and this spec.
+Views style the parts: labels bold and underlined, quoted input in monospace chips, code in the code colour. They never parse the text. `from`/`to` give the range highlighted on hover. `span` selects a span on click; `node` opens the step in the debugger. The rule id is shown faintly at the right, for debugging and this spec.
 
 `explain(example, tree, ctx{runs, limit})` returns the sentences in this order. The text below is the template; `«…»` marks parts, `[…]` an optional piece.
 
@@ -457,7 +457,7 @@ Views style the parts: labels bold and underlined, quoted input in monospace chi
 
 **S6 truncated** (level 0, if `truncated`): "The trace hit its cap, so some spans may be missing (outer ones go first); the result above is complete."
 
-**S2 per span**, depth first, level = span depth + 1; range = the span; path = the span:
+**S2 per span**, depth first, level = span depth + 1; range = the span; span = the span:
 
 ```text
 «label» matched «text s..e» (s–e)  [S3]  [contents]  .

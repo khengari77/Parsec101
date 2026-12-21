@@ -384,7 +384,7 @@ fn classify(answer: Answer) -> (Ended, RunResult) {
         Answer::Done { outcome: Outcome::Run { json }, .. } => {
             match serde_json::from_str::<TraceDoc>(&json) {
                 Ok(doc) => (Ended::Ran, RunResult::Trace(doc)),
-                Err(e) => (Ended::RuntimeError, RunResult::Runtime(format!("the trace didn't decode: {e}"))),
+                Err(e) => (Ended::RuntimeError, RunResult::Internal(format!("the trace didn't decode: {e}"))),
             }
         }
         Answer::Done { outcome: Outcome::Compile { diagnostics, .. }, .. } => {

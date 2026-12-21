@@ -4,13 +4,13 @@
 //! (`hovered_span`) under the pointer; the test string mirrors both.
 
 use super::analysis::{Current, StaleDim, current};
-use crate::derive::{self, FlatSpan, SpanPath};
+use crate::derive::{self, FlatSpan, SpanId};
 use crate::layout::RailSection;
 use crate::state::{AppState, RunPhase, RunResult, use_app_state};
 use leptos::prelude::*;
 use std::collections::HashSet;
 use std::sync::Arc;
-use trace_contract::Status;
+use trace_contract::{Span, Status};
 
 /// Match information.
 #[component]
@@ -118,35 +118,26 @@ fn body(state: AppState, c: Arc<Current>) -> impl IntoView {
         {if shown == 0 {
             view! { <p class="p101-hint">"No labelled span consumed input."</p> }.into_any()
         } else {
-            span_tree(state, &flat, &c.cps).into_any()
+            span_tree(state, &e.spans, &flat, &c.cps).into_any()
         }}
         <h3 class="p101-subhead">"Value"</h3>
         {value_view}
     }
 }
 
-/// The shown spans as a tree; a hidden span's children move up to its parent.
-fn span_tree(state: AppState, flat: &[FlatSpan], cps: &[char]) -> impl IntoView {
-    let items: Vec<&FlatSpan> = flat.iter().filter(|f| f.shown).collect();
-    let mut kids: Vec<Vec<usize>> = vec![Vec::new(); items.len()];
-    let mut roots = Vec::new();
-    let mut stack: Vec<usize> = Vec::new();
-    for (k, f) in items.iter().enumerate() {
-        while let Some(&top) = stack.last() {
-            if f.path.starts_with(&items[top].path) {
-                break;
-            }
-            stack.pop();
-        }
-        match stack.last() {
-            Some(&top) => kids[top].push(k),
-            None => roots.push(k),
-        }
-        stack.push(k);
-    }
-    let collapsed = RwSignal::new(HashSet::<SpanPath>::new());
-    let ctx = TreeCtx { state, items: &items, kids: &kids, cps, collapsed };
-    let rows: Vec<AnyView> = roots.iter().map(|&r| ctx.item(r, 0)).collect();
+/// The shown spans as a tree; a hidden span's children move up to its
+/// parent. The rows are one flat list with `aria-level`, so building it
+/// never recurses however deep the spans go; a collapsed row hides the
+/// rows under it with `hidden`.
+fn span_tree(state: AppState, spans: &[Span], flat: &[FlatSpan], cps: &[char]) -> impl IntoView {
+    let rows = derive::tree_rows(spans, flat);
+    let collapsed = RwSignal::new(HashSet::<SpanId>::new());
+    let hidden = {
+        let rows = rows.clone();
+        Memo::new(move |_| collapsed.with(|c| derive::hidden_rows(&rows, c)))
+    };
+    let items: Vec<AnyView> =
+        rows.iter().enumerate().map(|(k, r)| row(state, &flat[r.id], r, k, hidden, collapsed, cps)).collect();
     view! {
         <ul
             class="p101-tree"
@@ -154,80 +145,76 @@ fn span_tree(state: AppState, flat: &[FlatSpan], cps: &[char]) -> impl IntoView 
             aria-label="Span tree"
             on:mouseleave=move |_| state.hovered_span.set(None)
         >
-            {rows}
+            {items}
         </ul>
     }
 }
 
-struct TreeCtx<'a> {
+fn row(
     state: AppState,
-    items: &'a [&'a FlatSpan],
-    kids: &'a [Vec<usize>],
-    cps: &'a [char],
-    collapsed: RwSignal<HashSet<SpanPath>>,
-}
-
-impl TreeCtx<'_> {
-    fn item(&self, k: usize, level: usize) -> AnyView {
-        let f = self.items[k];
-        let state = self.state;
-        let collapsed = self.collapsed;
-        let has_kids = !self.kids[k].is_empty();
-        let path = f.path.clone();
-        let (p1, p2, p3, p4, p5) = (path.clone(), path.clone(), path.clone(), path.clone(), path.clone());
-        let expanded = move || has_kids.then(|| (!collapsed.with(|c| c.contains(&p1))).to_string());
-        let selected = move || state.selected_span.with(|s| s.as_ref() == Some(&p2)).to_string();
-        let toggle = move |ev: leptos::ev::MouseEvent| {
-            ev.stop_propagation();
-            collapsed.update(|c| {
-                if !c.remove(&p3) {
-                    c.insert(p3.clone());
-                }
-            });
-        };
-        let glyph = move || {
-            if !has_kids {
-                ""
-            } else if collapsed.with(|c| c.contains(&path)) {
-                "\u{25b8}"
-            } else {
-                "\u{25be}"
+    f: &FlatSpan,
+    r: &derive::TreeRow,
+    k: usize,
+    hidden: Memo<Vec<bool>>,
+    collapsed: RwSignal<HashSet<SpanId>>,
+    cps: &[char],
+) -> AnyView {
+    let id = f.id;
+    let has_kids = r.has_kids;
+    let level = r.level;
+    let is_collapsed = move || collapsed.with(|c| c.contains(&id));
+    let expanded = move || has_kids.then(|| (!is_collapsed()).to_string());
+    let selected = move || state.selected_span.with(|s| *s == Some(id)).to_string();
+    let toggle = move |ev: leptos::ev::MouseEvent| {
+        ev.stop_propagation();
+        collapsed.update(|c| {
+            if !c.remove(&id) {
+                c.insert(id);
             }
-        };
-        let select = move |_| {
-            state.selected_span.update(|s| {
-                *s = if s.as_ref() == Some(&p4) { None } else { Some(p4.clone()) };
-            });
-        };
-        let children: Vec<AnyView> = self.kids[k].iter().map(|&c| self.item(c, level + 1)).collect();
-        let range = derive::range_text(f.start, f.end);
-        let title = format!("{} :: {range}", f.name);
-        view! {
-            <li role="treeitem" aria-expanded=expanded aria-selected=selected>
-                <div
-                    class="p101-tree-row"
-                    style=format!("--p101-tree-level: {level}")
-                    title=title
-                    on:click=select
-                    on:mouseenter=move |_| state.hovered_span.set(Some(p5.clone()))
-                >
-                    <span class="p101-tree-toggle" aria-hidden="true" on:click=toggle>
-                        {glyph}
-                    </span>
-                    <span class="p101-swatch" data-depth=derive::depth_attr(f.shown_depth)></span>
-                    <span class="p101-tree-name">
-                        <bdi>{f.name.clone()}</bdi>
-                    </span>
-                    <span class="p101-tree-range">{range}</span>
-                    <span class="p101-tree-text" dir="auto">
-                        {excerpt(self.cps, f.start, f.end)}
-                    </span>
-                </div>
-                {has_kids.then(|| view! { <ul role="group">{children}</ul> })}
-            </li>
+        });
+    };
+    let glyph = move || {
+        if !has_kids {
+            ""
+        } else if is_collapsed() {
+            "\u{25b8}"
+        } else {
+            "\u{25be}"
         }
-        .into_any()
+    };
+    let select = move |_| state.selected_span.update(|s| *s = if *s == Some(id) { None } else { Some(id) });
+    let range = derive::range_text(f.start, f.end);
+    let title = format!("{} :: {range}", f.name);
+    view! {
+        <li
+            role="treeitem"
+            aria-expanded=expanded
+            aria-selected=selected
+            hidden=move || hidden.with(|h| h[k])
+        >
+            <div
+                class="p101-tree-row"
+                style=format!("--p101-tree-level: {level}")
+                title=title
+                on:click=select
+                on:mouseenter=move |_| state.hovered_span.set(Some(id))
+            >
+                <span class="p101-tree-toggle" aria-hidden="true" on:click=toggle>
+                    {glyph}
+                </span>
+                <span class="p101-swatch" data-depth=derive::depth_attr(f.shown_depth)></span>
+                <span class="p101-tree-name">
+                    <bdi>{f.name.clone()}</bdi>
+                </span>
+                <span class="p101-tree-range">{range}</span>
+                <span class="p101-tree-text" dir="auto">
+                    {excerpt(cps, f.start, f.end)}
+                </span>
+            </div>
+        </li>
     }
+    .add_any_attr(crate::panels::aria_level(level as u64))
+    .into_any()
 }
 
 /// A span's text for its tree row: as written, control characters shown

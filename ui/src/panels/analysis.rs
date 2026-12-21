@@ -170,8 +170,7 @@ pub fn test_string_marks(state: AppState, text: Signal<String>) -> Signal<Vec<Ma
         }
         let selected = state.selected_span.get();
         let hovered = state.hovered_span.get();
-        let mut marks =
-            derive::highlight_marks(&c.example.input, &c.example.spans, selected.as_ref(), hovered.as_ref());
+        let mut marks = derive::highlight_marks(&c.example.input, &c.example.spans, selected, hovered);
         let debugging = state.mode.get() == Mode::Debugger;
         let overlay = Overlay {
             debug_step: if debugging { state.debug_step.get() } else { None },

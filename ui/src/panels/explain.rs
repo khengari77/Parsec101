@@ -67,12 +67,12 @@ fn body(state: AppState, c: &Arc<Current>, lines: &[Sentence]) -> AnyView {
 fn sentence(state: AppState, c: &Arc<Current>, s: &Sentence) -> AnyView {
     let range = (s.from, s.to);
     let node = s.node;
-    let path = s.path.clone();
+    let span = s.span;
     let level = s.level;
-    let acts = path.is_some() || node.is_some();
+    let acts = span.is_some() || node.is_some();
     let c2 = Arc::clone(c);
     let activate = move || {
-        if let Some(p) = path.clone() {
+        if let Some(p) = span {
             state.selected_span.set(Some(p));
         } else if let Some(id) = node {
             open_node(state, &c2, id, false);

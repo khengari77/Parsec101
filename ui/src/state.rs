@@ -53,6 +53,9 @@ pub enum RunResult {
     Compile(Vec<Diagnostic>),
     /// The parser threw while running.
     Runtime(String),
+    /// Parsec101 itself failed (the trace didn't decode): a bug of ours,
+    /// not the user's.
+    Internal(String),
     /// The source guard refused the module.
     Rejected(Vec<Diagnostic>),
     /// The run took too long.
@@ -95,9 +98,7 @@ pub struct RunState {
     pub timings: serde_json::Map<String, serde_json::Value>,
 }
 
-/// A node of the attempt tree (Phase 4, `derive::attempt_tree`). A
-/// placeholder until agent D's type lands.
-pub type NodeId = usize;
+pub use crate::derive::{NodeId, SpanId};
 
 /// The page's mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -122,9 +123,6 @@ pub enum Theme {
     #[default]
     System,
 }
-
-/// A span, as child indices from the example's top-level spans.
-pub type SpanPath = Vec<usize>;
 
 /// Every signal the panels share.
 #[derive(Clone, Copy)]
@@ -155,9 +153,9 @@ pub struct AppState {
     /// (Ctrl+Enter): `state.run_now.notify()`.
     pub run_now: Trigger,
     /// The selected span.
-    pub selected_span: RwSignal<Option<SpanPath>>,
+    pub selected_span: RwSignal<Option<SpanId>>,
     /// The span under the pointer.
-    pub hovered_span: RwSignal<Option<SpanPath>>,
+    pub hovered_span: RwSignal<Option<SpanId>>,
     /// A hovered code-point range, and the attempt-tree node it came from.
     /// Any view can set it, and every view shows it.
     pub hovered_range: RwSignal<Option<(usize, usize, Option<NodeId>)>>,

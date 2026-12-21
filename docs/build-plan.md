@@ -103,10 +103,10 @@ A successful example:
       "value": "Date 2026 12 19",
       "consumed": 10,
       "spans": [
-        { "name": "date", "start": 0, "end": 10, "children": [
-          { "name": "year",  "start": 0, "end": 4,  "children": [] },
-          { "name": "month", "start": 5, "end": 7,  "children": [] },
-          { "name": "day",   "start": 8, "end": 10, "children": [] } ] }
+        { "name": "date",  "start": 0, "end": 10, "depth": 0 },
+        { "name": "year",  "start": 0, "end": 4,  "depth": 1 },
+        { "name": "month", "start": 5, "end": 7,  "depth": 1 },
+        { "name": "day",   "start": 8, "end": 10, "depth": 1 }
       ],
       "attempts": [
         { "ev": "enter", "label": "date", "at": 0, "depth": 0 },
@@ -134,7 +134,7 @@ A failed example has `"status": "fail"`, `"value": null` and an error object. `m
 **Rules**
 
 - Offsets are code points from the start of the input; `end` is exclusive.
-- Spans nest by containment; siblings are in input order. Only committed spans appear: those on the path the parse finally took. A failed parse has none.
+- Spans nest by containment; siblings are in input order. They come as one flat list in document order (a span before the spans inside it), each with its `depth` (0 at the top); a span's parent is the nearest span before it with a smaller depth. The list is flat, not nested, so no reader recurses however deep the parse went. Only committed spans appear: those on the path the parse finally took. A failed parse has none.
 - `attempts` lists every event in order, backtracked ones included. `ev` is one of these:
   - `enter`;
   - `ok`, `fail-empty` or `fail-consumed`;
