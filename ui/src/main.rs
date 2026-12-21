@@ -17,6 +17,8 @@ mod content;
 mod derive;
 #[cfg(target_arch = "wasm32")]
 mod fixture;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod keys;
 #[cfg(target_arch = "wasm32")]
 mod layout;
 #[cfg(target_arch = "wasm32")]
