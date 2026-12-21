@@ -21,8 +21,8 @@
 //   * `{-# LANGUAGE CPP #-}` is refused where MicroHs would see it (it runs
 //     cpphs through the shell before lexing, so nothing after it can be
 //     checked).
-// Where MicroHs would stop with a lexical error, the check stops too: the
-// compile fails, so nothing after it can run.
+// Where MicroHs would stop with a lexical error, the module is refused
+// there: nothing after it is checked, so it must not reach the compiler.
 //
 // Two things the lexer port cannot know are refused instead:
 //   * a character this JavaScript engine does not know (general category
@@ -132,7 +132,10 @@
     constructor(at, message) { this.at = at; this.message = message; }
   }
   // MicroHs fails here (an error thrown while lexing): the compile fails.
-  const FATAL = { fatal: true };
+  class Fatal {
+    /** @param {number} at @param {string} why */
+    constructor(at, why) { this.at = at; this.why = why; }
+  }
 
   /**
    * @typedef {{ id: number, cp: number[], src: number[] | null, last: number }} Text
@@ -156,7 +159,6 @@
 
   /** @param {string} v @returns {Token} */
   const virtual = (v) => ({ k: 'spec', v, qs: [], up: false, s: -1, e: -1, key: '', l: 0, c: 0 });
-  const FATAL_TOKEN = { ...virtual(''), k: 'fatal' };
   const TOO_MANY_INTERPS = 'there are too many `${` here for the playground to check the module';
 
   class Context {
@@ -300,9 +302,9 @@
         try {
           t = s.next();
         } catch (e) {
-          if (e !== FATAL) throw e;
+          if (!(e instanceof Fatal)) throw e;
           toks.pop();
-          toks.push(FATAL_TOKEN);
+          toks.push({ ...virtual(e.why), k: 'fatal', s: e.at });
           break;
         }
         if (t.k === 'end' || t.k === 'error') break;
@@ -367,7 +369,7 @@
       } else {
         t = this.lex();
       }
-      if (t.k === 'fatal') throw FATAL;
+      if (t.k === 'fatal') throw new Fatal(t.s, t.v);
       const top = this.closes;
       if (top !== null && t.k === 'id' && t.key === top.key) {
         // The `#` and `)` that close the innermost `(#`.
@@ -453,7 +455,7 @@
           return this.litStr(i, i + 1, 1, 1, DQ, false);
         }
         if (ch === SQ) return this.litStr(i, i + 1, 1, 1, SQ, false);
-        return this.tok('error', i, i + 1);
+        return this.tok('error', i, i + 1, 'Unrecognized input');
       }
     }
 
@@ -619,7 +621,7 @@
       // skipNest from the # (or the comment's first character), depth 1.
       let d = 1;
       while (d > 0) {
-        if (j >= n) { this.i = j; this.l = l; this.c = c; return this.tok('error', i, j); }
+        if (j >= n) { this.i = j; this.l = l; this.c = c; return this.tok('error', i, j, 'Unclosed {- comment'); }
         const x = cp[j], y = cp[j + 1];
         if (x === LBRACE && y === DASH) { c += 2; j += 2; d++; }
         else if (x === DASH && y === RBRACE) { c += 2; j += 2; d--; }
@@ -678,13 +680,13 @@
             else if (g === TAB) { c = tabCol(c); j++; }
             else if (g === CR) j++;
             else if (g === SP) { c++; j++; }
-            else { this.i = j; return this.tok('fatal', i, j); } // bad string gap
+            else { this.i = j; return this.tok('fatal', j, j, 'bad string gap'); }
           }
           continue;
         }
         if (cp[j] === BSL && cp[j + 1] === CARET && cp[j + 2] === BSL) { raw.push(BSL, CARET, BSL); j += 3; c += 3; continue; }
         if (cp[j] === BSL) { raw.push(BSL); j++; c++; }
-        if (j >= n) { this.i = j; return this.tok('error', i, j); } // unterminated
+        if (j >= n) { this.i = j; return this.tok('error', i, j, 'unterminated Char/String literal'); }
         const g = cp[j];
         if (g === NL) { l++; c = 1; } else if (g === TAB) c = tabCol(c); else if (g !== CR) c++;
         if (g !== CR) raw.push(g);
@@ -693,8 +695,8 @@
       const t0l = this.l, t0c = this.c;
       if (isChar) {
         const d = decodeChar(raw);
-        if (d === 'fatal') { this.i = j; return this.tok('fatal', i, j); }
-        if (d === 'error') { this.i = j; return this.tok('error', i, j); }
+        if (d === 'fatal') { this.i = j; return this.tok('fatal', i, j, 'Bad \\ escape'); }
+        if (d === 'error') { this.i = j; return this.tok('error', i, j, 'Illegal Char literal'); }
         while (cp[j] === HASH) { j++; c++; }
       } else if (!isInterp && cp[j] === HASH) { j++; c++; }
       const t = this.tok(isChar ? 'char' : 'str', i, j, '', t0l, t0c);
@@ -782,6 +784,12 @@
     return cp;
   }
 
+  // A lexical error. MicroHs should fail here too, so refusing costs nothing
+  // when the port is right, and closes the hole when it is wrong: nothing
+  // after this point is checked.
+  /** @param {number} at @param {string} why MicroHs's words for it */
+  const unreadable = (at, why) => ({ at, message: 'MicroHs cannot read the module from here (' + why + '), so the playground cannot check it' });
+
   /**
    * Lexes the module as MicroHs does and checks its tokens.
    * @param {number[]} cp
@@ -802,10 +810,12 @@
         t = main.next();
       } catch (e) {
         if (e instanceof Refuse) found.push({ at: e.at, message: e.message });
-        else if (e !== FATAL) throw e;
+        else if (e instanceof Fatal) found.push(unreadable(e.at, e.why));
+        else throw e;
         break;
       }
-      if (t.k === 'end' || t.k === 'error') break;
+      if (t.k === 'end') break;
+      if (t.k === 'error') { found.push(unreadable(t.s, t.v)); break; }
       if ((t.k === 'id' || t.k === 'num' || t.k === 'qual' || t.k === 'spec') && t.s >= 0) kept.fill(1, t.s, t.e);
       if (t.k === 'indent' || t.s < 0) continue;
       if (importAt !== null) {
