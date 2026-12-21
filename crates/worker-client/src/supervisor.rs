@@ -243,6 +243,8 @@ pub enum Command {
         run: RunId,
         /// Whether it compiled.
         ok: bool,
+        /// The worker already held the module and skipped the import.
+        cached: bool,
     },
     /// The run's one answer.
     Finished {
@@ -545,7 +547,7 @@ impl Supervisor {
                     // Passed on also when a cancel is pending: the worker
                     // keeps a module it compiled through a cancel, and the
                     // scheduler must know it has it.
-                    out.push(Command::Compiled { run: run_id, ok });
+                    out.push(Command::Compiled { run: run_id, ok, cached });
                 }
             }
             FromWorker::Result { run_id, outcome, timings } => {
@@ -554,6 +556,17 @@ impl Supervisor {
                     && f.run == run_id
                 {
                     let answer = match (f.cancel, outcome) {
+                        // A compile that failed while a user or timeout cancel
+                        // was on its way still answers with its errors: the
+                        // worker has already sent compiled(false), so the
+                        // client has no reason to run it again, and an answer
+                        // of Cancelled or TimedOut would lose the only copy of
+                        // the diagnostics. A superseded run's errors are for
+                        // source the user has already changed.
+                        (
+                            Some((CancelReason::User | CancelReason::Timeout, _)),
+                            outcome @ Outcome::Compile { .. },
+                        ) => Answer::Done { outcome, timings },
                         (Some((CancelReason::User, _)), _) => Answer::Cancelled,
                         (Some((CancelReason::Superseded, _)), _) => Answer::Superseded,
                         (Some((CancelReason::Timeout, _)), _) => Answer::TimedOut,

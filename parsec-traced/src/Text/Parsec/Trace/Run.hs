@@ -28,6 +28,7 @@ module Text.Parsec.Trace.Run
 import Control.Exception
     ( AsyncException, ErrorCall(..), SomeAsyncException, SomeException(..)
     , displayException, evaluate, fromException, throwIO, try )
+import Control.Monad ( when )
 import Data.Char ( isSpace )
 import Data.List ( nub )
 import Data.Maybe ( isJust )
@@ -62,10 +63,12 @@ defaultRunOptions = RunOptions { runLimit = Just 200, runTrace = defaultTraceOpt
 -- keeps all), @cap@ (the trace's cap, 'traceCap' by default), @tokens@ (1
 -- for token events, 0 for none, the default) and @nonce@ (a word the
 -- caller picks for each run, so that text the parser prints itself can't
--- pass for the result; empty by default). An empty @limit@, @cap@ or
--- @tokens@ is the same as none, so a caller that keeps old files around
--- can ask for the default without knowing it. Files are read, and the
--- output written, as UTF-8.
+-- pass for the result; empty by default). Once it has read @nonce@, and
+-- before the parser runs, the harness empties that file, so the parser
+-- can't read it either: a caller writes a new one for every run. An empty
+-- @limit@, @cap@ or @tokens@ is the same as none, so a caller that keeps
+-- old files around can ask for the default without knowing it. Files are
+-- read, and the output written, as UTF-8.
 --
 -- Every file is read, and every number checked, before anything is
 -- printed: a missing or malformed one is an 'IOError' naming it.
@@ -84,7 +87,14 @@ runExamples p = do
     limit <- number "limit" (Just 200)
     cap <- number "cap" (Just (traceCap defaultTraceOptions))
     tokens <- number "tokens" (Just 0)
-    nonce <- maybe "" (filter (not . isSpace)) <$> readEx "nonce"
+    nonceFile <- readEx "nonce"
+    let nonce = maybe "" (filter (not . isSpace)) nonceFile
+    -- No user code has run yet. Emptying the file now keeps code that gets
+    -- IO past the worker's guard from reading the nonce and printing a
+    -- result of its own (issue #32). The nonce is forced first, so that
+    -- none of it is still to be read from the file.
+    _ <- evaluate (length nonce)
+    when (isJust nonceFile) $ writeFile (exPath "nonce") ""
     let o = RunOptions
               { runLimit = if limit <= 0 then Nothing else Just limit
               , runTrace = defaultTraceOptions { traceCap = cap, traceTokens = tokens /= 0 } }
@@ -125,7 +135,10 @@ readEx name = do
             | isDoesNotExistError e -> return Nothing
             | otherwise -> ioError (userError (path ++ ": " ++ show e))
   where
-    path = "ex/" ++ name
+    path = exPath name
+
+exPath :: String -> FilePath
+exPath name = "ex/" ++ name
 
 -- | The JSON document for a batch of examples. An exception in the parser
 -- or a value is thrown when that example is reached ('runExamples' makes

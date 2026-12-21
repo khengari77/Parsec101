@@ -260,6 +260,23 @@ test('a cancel during a compile that fails still answers with the diagnostics', 
   assert.deepStrictEqual(compiled, [false]);
 });
 
+test('no line typed into the REPL carries the nonce', async () => {
+  // MicroHs's REPL appends every line it reads to ~/.mhsi before running
+  // it, so a nonce typed there could be read back by IO that got past the
+  // guard, and used to mark a forged result (#32).
+  const { runtime, driver, files } = setup();
+  /** @type {string[]} */
+  const typed = [];
+  const command = driver.command.bind(driver);
+  driver.command = (/** @type {string} */ l) => { typed.push(l); return command(l); };
+  const { r } = await run(runtime, { runId: 1, source: GOOD, examples: ['1'] });
+  assert.strictEqual(r.phase, 'run');
+  const nonce = files['ex/nonce'];
+  assert.match(nonce, /^[0-9a-f]{16}$/);
+  assert.ok(typed.some((l) => l.includes('Harness.main')), JSON.stringify(typed));
+  for (const l of typed) assert.ok(!l.includes(nonce), l);
+});
+
 test('the harness output given to the engine leaves out the start line', async () => {
   const { runtime } = setup();
   const { r } = await run(runtime, { runId: 1, source: GOOD + '-- THROW\n', examples: ['1'] });

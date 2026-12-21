@@ -108,7 +108,7 @@ fn a_run_waits_for_the_boot_and_is_answered_once() {
     assert_eq!(posted_runs(&out), vec![(1, r)]);
     assert_eq!(s.status(), Status::Running);
     let out = s.message(900, 1, FromWorker::Compiled { run_id: r, ok: true, cached: false });
-    assert_eq!(out, vec![Command::Compiled { run: r, ok: true }]);
+    assert_eq!(out, vec![Command::Compiled { run: r, ok: true, cached: false }]);
     let out = s.message(1500, 1, result(r));
     assert_eq!(
         finished(&out),
@@ -144,7 +144,7 @@ fn cancel_policy_cancels_the_run_in_flight_and_keeps_the_worker() {
     // A compiled message for a cancelled run is passed on: the worker keeps
     // the module through the cancel.
     let out = s.message(40, 1, FromWorker::Compiled { run_id: a, ok: true, cached: false });
-    assert_eq!(out, vec![Command::Compiled { run: a, ok: true }]);
+    assert_eq!(out, vec![Command::Compiled { run: a, ok: true, cached: false }]);
     let out = s.message(60, 1, cancelled(a));
     assert_eq!(finished(&out), vec![(a, Answer::Superseded)]);
     assert_eq!(posted_runs(&out), vec![(1, b)]);
@@ -438,7 +438,7 @@ fn a_skipped_import_is_not_counted_as_a_compile() {
     let mut s = booted(Config { recycle_after: Some(1), ..config(Supersede::Cancel, Spare::None) });
     let (a, _) = s.run(20, req("a"));
     let out = s.message(30, 1, FromWorker::Compiled { run_id: a, ok: true, cached: true });
-    assert_eq!(out, vec![Command::Compiled { run: a, ok: true }]);
+    assert_eq!(out, vec![Command::Compiled { run: a, ok: true, cached: true }]);
     let out = s.message(40, 1, result(a));
     assert!(terminated(&out).is_empty());
 }
@@ -465,4 +465,34 @@ fn a_worker_that_compiled_enough_is_replaced_when_idle_with_nothing_waiting() {
     let (d, _) = s.run(100, req("d"));
     let out = s.message(900, 2, ready());
     assert_eq!(posted_runs(&out), vec![(2, d)]);
+}
+
+#[test]
+fn a_compile_that_fails_through_a_cancel_answers_with_its_errors() {
+    // The worker has already said compiled(false), so the client won't run
+    // that module again until it is edited: a bare Cancelled or TimedOut
+    // would leave the user with no errors to look at.
+    let failed = |run| FromWorker::Result {
+        run_id: run,
+        outcome: Outcome::Compile { diagnostics: vec![], output: vec!["boom".into()] },
+        timings: serde_json::Map::new(),
+    };
+    let errors = Answer::Done {
+        outcome: Outcome::Compile { diagnostics: vec![], output: vec!["boom".into()] },
+        timings: serde_json::Map::new(),
+    };
+    let mut s = booted(config(Supersede::Cancel, Spare::None));
+    // The user's cancel.
+    let (a, _) = s.run(20, req("broken"));
+    assert_eq!(posted_cancels(&s.cancel(100, a)), vec![(1, a)]);
+    assert_eq!(finished(&s.message(200, 1, failed(a))), vec![(a, errors.clone())]);
+    // A timeout's.
+    let (b, _) = s.run(300, req("broken"));
+    assert_eq!(posted_cancels(&s.tick(5_300)), vec![(1, b)]);
+    assert_eq!(finished(&s.message(5_400, 1, failed(b))), vec![(b, errors)]);
+    // A superseded run's errors are for a state the user has left.
+    let (c, _) = s.run(6_000, req("broken"));
+    let (_, out) = s.run(6_100, req("fixed"));
+    assert_eq!(posted_cancels(&out), vec![(1, c)]);
+    assert_eq!(finished(&s.message(6_200, 1, failed(c))), vec![(c, Answer::Superseded)]);
 }

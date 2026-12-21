@@ -20,7 +20,7 @@
 //! runtime's `RefCell`.
 
 use crate::state::{AppState, Options, RunPhase, RunResult, RunState, TraceRun};
-use crate::supersede::{Act, InFlight};
+use crate::supersede::{Act, InFlight, RUN_TIMEOUT_MS, RecentCompiles};
 use edit_timing::{
     Edit, Millis, Outcome as Ended, RunKind, Scheduler, Snapshot, StartRun, SyntaxHint, Timing,
 };
@@ -56,21 +56,6 @@ pub struct RunControl {
     /// Cancel the run in flight: `control.cancel.notify()`.
     pub cancel: Trigger,
 }
-
-/// How long a run may take in a booted worker, compile included (the boot
-/// isn't counted: the supervisor starts the clock when it sends the run).
-///
-/// Phase 0 measured a warm JSON compile and run at 1.2 to 2 s in Chrome for
-/// Testing. The flatpak Chrome on the dev laptop, with other builds running,
-/// was much slower (UI clock, dev server, 2026-12-21): the first JSON run
-/// after boot took 10.3 s (compile 1.6 s, harness 8.7 s for the five
-/// examples), later ones 3 to 6 s, and MicroHs gets about 14 ms slower per
-/// compile until the worker is recycled after 20. The worker client's 5 s
-/// default would kill legitimate runs, and a killed run never shows a
-/// result, so the limit sits at twice the slowest run seen. A looping
-/// parser rarely waits for it: an edit cancels a long run after
-/// [`SUPERSEDE_AFTER_MS`](crate::supersede::SUPERSEDE_AFTER_MS), and the status bar has a Cancel button.
-const RUN_TIMEOUT_MS: u64 = 20_000;
 
 /// How long a cancelled run may take to stop before its worker is
 /// terminated. A cancel waits for a compile in progress, so this must cover
@@ -147,8 +132,8 @@ fn millis(t: f64) -> Millis {
     t.max(0.0) as Millis
 }
 
-/// The editors' state as the scheduler's keys. The options count as part of
-/// the test strings: changing one reruns without a compile.
+/// The editors' state as the scheduler's keys; the test strings' key is
+/// [`crate::shell::examples_key`].
 fn snapshot(state: AppState) -> Snapshot {
     let source = state.source.with_untracked(|s| {
         let mut h = DefaultHasher::new();
@@ -156,12 +141,8 @@ fn snapshot(state: AppState) -> Snapshot {
         h.finish()
     });
     let examples = state.examples.with_untracked(|ex| {
-        let mut h = DefaultHasher::new();
-        for e in ex {
-            e.text.hash(&mut h);
-        }
-        state.options.with_untracked(|o| (o.limit, o.cap, o.tokens)).hash(&mut h);
-        h.finish()
+        let options = state.options.with_untracked(|o| (o.limit, o.cap, o.tokens));
+        crate::shell::examples_key(ex.iter().map(|e| (e.id, e.text.as_str())), options)
     });
     Snapshot { source, examples }
 }
@@ -233,9 +214,9 @@ struct Runtime {
     ticker: Option<IntervalHandle>,
     /// When the client was first seen booting, for the progress estimate.
     boot_seen: Option<f64>,
-    /// The slowest compile seen, in ms, for the terminate limit
+    /// The last few compiles, for the terminate limit
     /// ([`crate::supersede::TERMINATE_FACTOR`]).
-    slowest_compile: f64,
+    compiles: RecentCompiles,
     /// A worker has compiled a module: the runtime's files loaded once, so a
     /// later load failure most likely means a deploy replaced them.
     loaded: bool,
@@ -279,7 +260,7 @@ pub fn start(state: AppState) {
         timer: None,
         ticker: None,
         boot_seen: None,
-        slowest_compile: 0.0,
+        compiles: RecentCompiles::default(),
         loaded: false,
         shown: None,
         trace_id: None,
@@ -387,11 +368,11 @@ fn launch(rt: &Rt, start: StartRun, now: f64) {
     };
     let sid = start.id;
     let weak = Rc::downgrade(rt);
-    let on_compiled = Box::new(move |ok: bool| {
+    let on_compiled = Box::new(move |ok: bool, cached: bool| {
         let weak = weak.clone();
         queue_microtask(move || {
             if let Some(rt) = weak.upgrade() {
-                compiled(&rt, sid, ok);
+                compiled(&rt, sid, ok, cached);
             }
         });
     });
@@ -409,7 +390,7 @@ fn launch(rt: &Rt, start: StartRun, now: f64) {
     }
 }
 
-fn compiled(rt: &Rt, sid: edit_timing::RunId, ok: bool) {
+fn compiled(rt: &Rt, sid: edit_timing::RunId, ok: bool, cached: bool) {
     {
         let mut r = rt.borrow_mut();
         let now = clock();
@@ -419,8 +400,9 @@ fn compiled(rt: &Rt, sid: edit_timing::RunId, ok: bool) {
             if ok {
                 f.compiled = Some(now);
             }
-            // A skipped import says so at once, so it never raises this.
-            r.slowest_compile = r.slowest_compile.max(now - sent);
+            if !cached {
+                r.compiles.record(now - sent);
+            }
         }
         r.loaded = true;
         r.sched.compiled(sid, ok);
@@ -554,7 +536,7 @@ fn supersede(rt: &Rt, now: f64) {
         let booting = r.client.status() == Status::Booting;
         let current = r.sched.current();
         let due = r.sched.due_at().is_some_and(|t| t <= millis(now));
-        let slowest_compile = r.slowest_compile;
+        let slowest_compile = r.compiles.slowest();
         let Some(f) = r.flight.as_mut() else { return };
         let Some(cid) = f.cid else { return };
         if f.snapshot == current || !due {
@@ -575,8 +557,7 @@ fn supersede(rt: &Rt, now: f64) {
             Act::Terminate => {
                 f.terminating = true;
                 if let Some(sent) = f.sent {
-                    r.slowest_compile =
-                        crate::supersede::slowest_after_terminate(slowest_compile, now - sent);
+                    r.compiles.record(now - sent);
                 }
             }
         }

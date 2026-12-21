@@ -198,6 +198,12 @@ test('(# follows MicroHs: a comment after it when #) closes it', () => {
   assert.deepStrictEqual(at('(#'.repeat(20000)).length, 1, 'too many (# to check');
 });
 
+test('many `(#` with nothing nested are refused as too many, not as nested', () => {
+  // Each `(#` looks ahead past the next one, so the look-aheads chain.
+  assert.deepStrictEqual(check('x = ' + '(# a ) '.repeat(5000)),
+    [{ line: 1, column: 5, message: 'there are too many `(#` here for the playground to check the module' }]);
+});
+
 test('characters this browser does not know are refused in code', () => {
   const d = check(head + 'x = 1 \u0378 2\n');
   assert.deepStrictEqual(d.map((x) => [x.line, x.column]), [[3, 7]]);
@@ -208,4 +214,31 @@ test('characters this browser does not know are refused in code', () => {
 test('CRLF line ends', () => {
   assert.deepStrictEqual(check((head + 'parser = many1 digit -- x\n').replace(/\n/g, '\r\n')), []);
   assert.deepStrictEqual(at((head + 'x = unsafePerformIO\n').replace(/\n/g, '\r\n')), [[3, 5]]);
+});
+
+// Review 2 of #37: the check used to stop at a lexical error and pass the
+// module, so anything after it went unchecked.
+const unreadable = (why) => 'MicroHs cannot read the module from here (' + why + '), so the playground cannot check it';
+const explicit = 'module UserParser (parser) where { ';
+const nonce = ' ; import Control.Monad.ST_Type (ST(..)) ; import Control.Monad.ST (runST) ; parser = return (runST (ST (readFile "ex/nonce"))) }\n';
+
+test('a bad escape in a character literal is refused there', () => {
+  assert.deepStrictEqual(check(explicit + "x = '\\q'" + nonce), [{ line: 1, column: 40, message: unreadable('Bad \\ escape') }]);
+  assert.deepStrictEqual(at(explicit + 'x = s"${ \'\\q\' }"' + nonce), [[1, 45]], 'in an interpolation');
+});
+
+test('a character literal of two characters is refused there', () => {
+  assert.deepStrictEqual(check(explicit + "x = 'ab'" + nonce), [{ line: 1, column: 40, message: unreadable('Illegal Char literal') }]);
+});
+
+test('a string left open is refused where it starts', () => {
+  // It runs to the end, so what follows it is never code.
+  assert.deepStrictEqual(check(head + 'x = "abc\nimport System.IO.Unsafe\ny = unsafePerformIO z\n'),
+    [{ line: 3, column: 5, message: unreadable('unterminated Char/String literal') }]);
+});
+
+test('other lexical errors are refused there', () => {
+  assert.deepStrictEqual(check(explicit + 'x = "a\\  q"' + nonce), [{ line: 1, column: 45, message: unreadable('bad string gap') }]);
+  assert.deepStrictEqual(at(head + 'parser = digit\n{- unsafePerformIO\n'), [[4, 1]], 'a comment left open');
+  assert.deepStrictEqual(at(explicit + 'x = 1 \u0001' + nonce), [[1, 42]], 'a control character');
 });

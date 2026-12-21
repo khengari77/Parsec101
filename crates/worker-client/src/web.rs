@@ -18,8 +18,9 @@ use std::rc::{Rc, Weak};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
-/// Called with whether the run's module compiled, before its answer.
-pub type OnCompiled = Box<dyn FnMut(bool)>;
+/// Called with whether the run's module compiled, and whether the worker
+/// already held it and skipped the import, before its answer.
+pub type OnCompiled = Box<dyn FnMut(bool, bool)>;
 /// Called once with the run's answer.
 pub type OnDone = Box<dyn FnOnce(Answer)>;
 
@@ -204,10 +205,10 @@ fn run_command(inner: &Rc<RefCell<Inner>>, cmd: Command) {
                 w.worker.terminate();
             }
         }
-        Command::Compiled { run, ok } => {
+        Command::Compiled { run, ok, cached } => {
             let cb = inner.borrow_mut().compiled.remove(&run);
             if let Some(mut cb) = cb {
-                cb(ok);
+                cb(ok, cached);
                 // Put back for a later compile, unless the run has its answer.
                 let mut i = inner.borrow_mut();
                 if i.done.contains_key(&run) {
@@ -409,7 +410,7 @@ mod js {
             Ok(JsClient { client: Client::new(worker_url, s.config()) })
         }
 
-        /// Starts a run. `on_compiled(ok)` may be called before
+        /// Starts a run. `on_compiled(ok, cached)` may be called before
         /// `on_done(answerJson)`, which is called exactly once. Returns the
         /// run's id.
         ///
@@ -426,8 +427,12 @@ mod js {
             let options: RunOptions = serde_json::from_str(options)?;
             let id = self.client.run(
                 Request { source, examples, options },
-                Box::new(move |ok| {
-                    let _ = on_compiled.call1(&JsValue::NULL, &JsValue::from_bool(ok));
+                Box::new(move |ok, cached| {
+                    let _ = on_compiled.call2(
+                        &JsValue::NULL,
+                        &JsValue::from_bool(ok),
+                        &JsValue::from_bool(cached),
+                    );
                 }),
                 Box::new(move |answer| {
                     let json = serde_json::to_string(&answer).unwrap_or_default();

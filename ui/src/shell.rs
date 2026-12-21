@@ -45,6 +45,26 @@ pub fn lineage(spans: &[Span], id: SpanId) -> Option<Vec<(SpanId, &Span)>> {
     (!ids.is_empty()).then(|| ids.into_iter().map(|i| (i, &spans[i])).collect())
 }
 
+/// The scheduler's key for the test strings: the tabs, in order, and the
+/// options, which count as part of them (changing one reruns without a
+/// compile). The tab ids are in the key as well as the texts, because
+/// results are matched to tabs by id ([`entry_for`]): tabs that come back
+/// with the same texts and new ids, as when the gallery reloads the
+/// grammar on screen, need a run, or no tab finds its result.
+pub fn examples_key<'a, O: std::hash::Hash>(
+    tabs: impl IntoIterator<Item = (u32, &'a str)>,
+    options: O,
+) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    for (id, text) in tabs {
+        id.hash(&mut h);
+        text.hash(&mut h);
+    }
+    options.hash(&mut h);
+    h.finish()
+}
+
 /// The trace's entry for tab `id`, in a trace run on the tabs `ids` (in
 /// order). A tab removed or added since has none. An entry for other text
 /// than the tab's counts only while a run is pending (`stale`), when the
@@ -149,6 +169,22 @@ mod tests {
             "error": null, "truncated": false
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn tabs_with_new_ids_get_a_new_key() {
+        // The gallery reloads the grammar on screen: same texts and options,
+        // new tab ids. The last run's results are under the old ids, so the
+        // key must change, or nothing reruns and every tab says "not run yet".
+        let before = examples_key([(0, "a"), (1, "b")], (200, 5000, false));
+        assert_ne!(before, examples_key([(2, "a"), (3, "b")], (200, 5000, false)));
+        assert_eq!(before, examples_key([(0, "a"), (1, "b")], (200, 5000, false)));
+        assert_ne!(before, examples_key([(0, "a"), (1, "c")], (200, 5000, false)));
+        assert_ne!(before, examples_key([(0, "a"), (1, "b")], (200, 5000, true)));
+        // A run's ids and its entries still pair up under the new key's tabs.
+        let trace = [ex("a"), ex("b")];
+        assert!(entry_for(&trace, &[0, 1], 2, "a", false).is_none());
+        assert!(entry_for(&trace, &[2, 3], 2, "a", false).is_some());
     }
 
     #[test]

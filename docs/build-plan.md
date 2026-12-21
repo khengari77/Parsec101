@@ -80,7 +80,7 @@ main = runExamples parser  -- reads the examples, prints the JSON trace
 - `limit`: the cut for `value`, 200 by default, 0 for none;
 - `cap`: the trace's cap on events and spans, 2000 by default;
 - `tokens`: `1` adds token-level events;
-- `nonce`: the marker suffix.
+- `nonce`: the marker suffix. The harness empties this file once it has read it, before the parser runs, so user code that gets IO can't read it.
 
 An empty `limit`, `cap` or `tokens` file means the default.
 
@@ -89,6 +89,8 @@ It prints the document on one line, between `@@BEGIN<nonce>@@` and `@@END<nonce>
 ## Trace contract (JSON, version 1)
 
 One JSON document per run is the only interface between the Haskell engine and the Rust UI. It is versioned, so either side can change behind it. Rust decodes it with serde; golden files pin its shape.
+
+Version 1 changed shape before the first deploy (`children` became `depth`, `status` gained `exception`) and kept its number: it was never released, and the UI, worker and harness deploy together behind hashed URLs. The first change to the shape after the first deploy makes it 2.
 
 A successful example:
 

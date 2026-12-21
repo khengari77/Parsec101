@@ -369,6 +369,10 @@ jobs:
           build: ${{ env.BUILD }}
           fresh: ${{ env.DEEP }}
           save: "true"
+      # From $DEPS/MicroHs after a build from the pins, else fetched (a cache hit has no clone).
+      - name: The guard's lexer port still matches MicroHs's lexer at the pin
+        if: ${{ !cancelled() }}
+        run: ci/check-guard-lexer.sh "$DEPS/MicroHs"
       - name: Chrome for Testing, cached zip checked against its sha256
         id: chrome
         uses: ./.github/actions/chrome-for-testing
