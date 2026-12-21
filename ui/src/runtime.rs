@@ -232,6 +232,9 @@ struct Runtime {
     /// The slowest compile seen, in ms, for the terminate limit
     /// ([`crate::supersede::TERMINATE_FACTOR`]).
     slowest_compile: f64,
+    /// A worker has compiled a module: the runtime's files loaded once, so a
+    /// later load failure most likely means a deploy replaced them.
+    loaded: bool,
     // What the signals hold, to write them only on a change.
     shown: Option<Shown>,
     trace_id: Option<edit_timing::RunId>,
@@ -271,6 +274,7 @@ pub fn start(state: AppState) {
         ticker: None,
         boot_seen: None,
         slowest_compile: 0.0,
+        loaded: false,
         shown: None,
         trace_id: None,
         problem_id: None,
@@ -406,6 +410,7 @@ fn compiled(rt: &Rt, sid: edit_timing::RunId, ok: bool) {
             // A skipped import says so at once, so it never raises this.
             r.slowest_compile = r.slowest_compile.max(now - sent);
         }
+        r.loaded = true;
         r.sched.compiled(sid, ok);
     }
     step(rt);
@@ -442,6 +447,23 @@ fn classify(answer: Answer) -> (Ended, RunResult) {
     }
 }
 
+/// A worker that fails to load after one loaded: the site's hashed runtime
+/// files were most likely replaced by a deploy, and only a reload fetches
+/// the new ones.
+const UPDATED: &str = "the site was probably updated since this page was opened";
+
+fn after_load(result: RunResult) -> RunResult {
+    match result {
+        RunResult::Broken(m) => RunResult::Broken(format!("{UPDATED} ({m})")),
+        RunResult::Crashed(m) if m.starts_with(LOAD_FAILED) => {
+            RunResult::Crashed(format!("{m}; {UPDATED}, reload the page"))
+        }
+        other => other,
+    }
+}
+
+const LOAD_FAILED: &str = "the runtime failed to load";
+
 fn crash_message(kind: CrashKind, reason: &str) -> String {
     let why = match kind {
         CrashKind::Oom => "it ran out of memory",
@@ -449,7 +471,7 @@ fn crash_message(kind: CrashKind, reason: &str) -> String {
             "its stack overflowed (recursion too deep, such as foldr over millions of elements)"
         }
         CrashKind::Trap | CrashKind::Exit => "the runtime stopped",
-        CrashKind::Load => "the runtime failed to load",
+        CrashKind::Load => LOAD_FAILED,
         CrashKind::Protocol | CrashKind::Internal => "the worker failed",
     };
     format!("{why} ({reason})")
@@ -488,7 +510,10 @@ fn done(rt: &Rt, sid: edit_timing::RunId, answer: Answer) {
         if sent - f.requested >= 1.0 {
             timings.insert("boot".into(), ms(sent - f.requested));
         }
-        let (ended, result) = classify(answer);
+        let (ended, mut result) = classify(answer);
+        if r.loaded {
+            result = after_load(result);
+        }
         r.sched.finished(sid, ended);
         let fin = Finished { sid, cid: f.cid, result, timings, on: f.on };
         if ended == Ended::Ran {
