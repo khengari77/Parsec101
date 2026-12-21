@@ -116,7 +116,7 @@ npm ci --prefix ui/e2e
 node ui/e2e/smoke.cjs ~/p101-throwaway/dist /path/to/chrome --shots ~/p101-throwaway/shots
 ```
 
-`smoke.cjs` takes `--only worker` or `--only fixtures` to run half of it, and `--base /sub/path/` for a site built with `--public-url`. The worker half takes about a minute here and four on a slow laptop; its timeouts allow for that.
+`smoke.cjs` takes `--only worker` or `--only fixtures` to run half of it, and `--base /sub/path/` for a site built with `--public-url`. The whole test takes about a minute and a half on a 0.9 GHz laptop; its timeouts (4 minutes to boot, 2 a run) leave room for slower ones.
 
 ## Deploy
 

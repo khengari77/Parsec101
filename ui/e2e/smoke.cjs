@@ -268,6 +268,7 @@ async function worker(browser, origin) {
 async function fixtures(browser, origin) {
   const errors = /** @type {string[]} */ ([]);
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
   for (const name of FIXTURES) {
     const page = await newPage(context, errors, `fixture ${name}`);
     // No worker in fixture mode: a request for it is an error.
@@ -281,8 +282,8 @@ async function fixtures(browser, origin) {
     // The marks are drawn a moment after the status line.
     const drawn = await page.locator('[data-panel="tests"] .cm-content [data-span], [data-panel="tests"] .cm-content .p101-caret')
       .first().waitFor({ timeout: 30000 }).then(() => true, () => false);
-    const src = await editorText(page, 'source').catch(() => '');
-    await check(`fixture ${name}: renders`, done && src.includes('module UserParser'), await statusText(page));
+    const src = await editorText(page, 'source').catch((e) => String(e));
+    await check(`fixture ${name}: renders`, done && src.includes('module UserParser'), `${await statusText(page)} | ${src.split('\n')[0]}`);
     await check(`fixture ${name}: span marks or an error caret in the test string`, drawn, (await marks(page)).length);
     await page.close();
   }

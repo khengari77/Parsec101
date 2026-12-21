@@ -99,7 +99,7 @@ npm ci --prefix ui/e2e            # Playwright 1.63.0
 node ui/e2e/smoke.cjs ~/p101-throwaway/dist /path/to/chrome [--base /sub/path/] [--only worker|fixtures] [--shots DIR]
 ```
 
-It takes about four minutes on a slow laptop, and its timeouts allow for that. `--shots` saves a screenshot of each failed check.
+The whole test takes about a minute and a half on a 0.9 GHz laptop; its timeouts (4 minutes to boot, 2 a run) leave room for slower ones. `--shots` saves a screenshot of each failed check.
 
 An older quick check, against a running `dev.sh serve`, checks that `?fixture=json` renders with marks, and that the worker returns a v1 trace for the JSON grammar:
 
