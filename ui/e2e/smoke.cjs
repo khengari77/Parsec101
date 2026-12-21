@@ -81,7 +81,8 @@ function serve() {
   const server = http.createServer((req, res) => {
     const url = new URL(req.url || '/', 'http://x');
     if (!url.pathname.startsWith(base)) { res.writeHead(404).end(); return; }
-    let rel = decodeURIComponent(url.pathname.slice(base.length));
+    let rel;
+    try { rel = decodeURIComponent(url.pathname.slice(base.length)); } catch { res.writeHead(400).end(); return; }
     if (rel === '' || rel.endsWith('/')) rel += 'index.html';
     const file = path.resolve(root, rel);
     if (!file.startsWith(root + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
@@ -274,11 +275,14 @@ async function fixtures(browser, origin) {
     // No worker in fixture mode: a request for it is an error.
     page.on('request', (r) => { if (/\/worker\/|mhs-embed/.test(r.url())) errors.push(`fixture ${name}: fetched ${r.url()}`); });
     await page.goto(`${origin}${base}?fixture=${name}`);
-    const done = await page.waitForFunction(() => {
+    // The page starts idle, whose status is also "ok": wait for the trace's
+    // own line ("N of M examples parse"). Only the capped fixture truncates.
+    const want = name === 'capped' ? ['warn'] : ['ok', 'fail'];
+    const done = await page.waitForFunction((statuses) => {
       const bar = document.querySelector('[data-panel="status"]');
       const s = bar && bar.getAttribute('data-status');
-      return s === 'ok' || s === 'fail' || s === 'warn';
-    }, null, { timeout: RUN_MS, polling: 100 }).then(() => true, () => false);
+      return !!bar && /examples parse/.test(bar.textContent || '') && statuses.includes(s || '');
+    }, want, { timeout: RUN_MS, polling: 100 }).then(() => true, () => false);
     // The marks are drawn a moment after the status line.
     const drawn = await page.locator('[data-panel="tests"] .cm-content [data-span], [data-panel="tests"] .cm-content .p101-caret')
       .first().waitFor({ timeout: 30000 }).then(() => true, () => false);

@@ -34,10 +34,12 @@ mkdir -p "$site/fixtures/golden"
 cp "$root"/parsec-traced/golden/*.json "$site/fixtures/golden/"
 for g in "$root"/spike/grammars/*/ "$root"/parsec-traced/golden/grammars/*/; do
   out="$site/fixtures/grammars/$(basename "$g")"
+  if [ -e "$out" ]; then echo "stage-build: two grammars are called $(basename "$g")" >&2; exit 1; fi
   mkdir -p "$out"
-  for f in "$g"*; do
-    case "$(basename "$f")" in
-      cap|tokens) ;;
+  # Sources and examples only, so an editor's backup file never ships.
+  for f in "$g"*.hs "$g"*.json; do
+    [ -f "$f" ] || continue
+    case "$f" in
       *.json) cp "$f" "$out/" ;;
       *) cp "$f" "$out/$(basename "$f").txt" ;;
     esac

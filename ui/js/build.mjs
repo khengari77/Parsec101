@@ -15,7 +15,9 @@ const dev = process.argv.includes('--dev');
 let build;
 try {
   ({ build } = await import('esbuild'));
-} catch {
+} catch (e) {
+  // Only a missing esbuild falls back; a broken install is an error.
+  if (/** @type {{ code?: string }} */ (e).code !== 'ERR_MODULE_NOT_FOUND') throw e;
   try {
     await access(out);
     console.log('build.mjs: esbuild is not installed (npm ci --prefix ui/js); using the committed bundle');

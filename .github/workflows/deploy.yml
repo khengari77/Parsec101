@@ -96,6 +96,7 @@ jobs:
           CHROME: ${{ steps.chrome.outputs.chrome }}
           PUBLIC_URL: ${{ steps.url.outputs.public-url }}
         run: |
+          sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends libnss3 libgbm1 libasound2t64 > /dev/null
           npm ci --prefix ui/e2e --no-audit --no-fund
           node ui/e2e/smoke.cjs "$RUNNER_TEMP/site" "$CHROME" --base "$PUBLIC_URL" --shots "$RUNNER_TEMP/shots"
@@ -124,8 +125,9 @@ jobs:
     name: Deploy to GitHub Pages (only if the variable P101_PAGES is 'true')
     needs: build
     # Skipped, not failed, when Pages is not set up: the repository is private
-    # and its plan has no Pages. Turning it on is the owner's decision.
-    if: vars.P101_PAGES == 'true'
+    # and its plan has no Pages. Turning it on is the owner's decision. Only
+    # main is deployed; a run on another branch still builds the artifact.
+    if: vars.P101_PAGES == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

@@ -9,7 +9,7 @@ description = "Parsec101's browser app: Leptos (client-side rendering), CodeMirr
 # Pure code (derive.rs) builds and tests on every target; the app itself only
 # on wasm32, so the native workspace checks stay fast and never pull in Leptos.
 [dependencies]
-trace-contract = { path = "../crates/trace-contract" }
+trace-contract = { path = "../crates/trace-contract", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Share links (permalink.rs): raw deflate and base64url, pure Rust so the
@@ -19,8 +19,8 @@ base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 leptos = { version = "=0.8.23", features = ["csr"] }
-worker-client = { path = "../crates/worker-client" }
-edit-timing = { path = "../crates/edit-timing" }
+worker-client = { path = "../crates/worker-client", version = "0.1.0" }
+edit-timing = { path = "../crates/edit-timing", version = "0.1.0" }
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3.107"

@@ -101,14 +101,7 @@ node ui/e2e/smoke.cjs ~/p101-throwaway/dist /path/to/chrome [--base /sub/path/] 
 
 The whole test takes about a minute and a half on a 0.9 GHz laptop; its timeouts (4 minutes to boot, 2 a run) leave room for slower ones. `--shots` saves a screenshot of each failed check.
 
-An older quick check, against a running `dev.sh serve`, checks that `?fixture=json` renders with marks, and that the worker returns a v1 trace for the JSON grammar:
-
-```sh
-npm ci --prefix runtime/e2e       # Playwright; or set P101_PLAYWRIGHT=/path/to/node_modules/playwright
-node ui/scripts/smoke.cjs http://127.0.0.1:8101/ chromium [/path/to/chrome]
-```
-
-The worker uses the default heap (32M cells, about 448 MiB of wasm memory). The run timeout is 30 s (`RUN_TIMEOUT_MS` in `runtime.rs`), not worker-client's default 5 s, because a run's time includes its compile.
+The worker uses the default heap (32M cells, about 448 MiB of wasm memory). The run timeout is 20 s (`RUN_TIMEOUT_MS` in `runtime.rs`), not worker-client's default 5 s, because a run's time includes its compile.
 
 On a native target the crate is only `derive` and `bridge::marks`, so the workspace's native checks never compile Leptos. Keep `derive.rs` free of Leptos and web-sys for this reason.
 
