@@ -382,6 +382,19 @@ textarea {
   font-weight: var(--p101-weight-medium);
 }
 
+/* A windowed list (ui/src/panels/windowed.rs): only the rows in view are in the DOM, each placed at its
+   index times --p101-row-h, so a row must keep that height: no wrapping. */
+.p101-windowed {
+  position: relative;
+}
+
+.p101-windowed > [role="treeitem"] {
+  position: absolute;
+  inset-inline: 0;
+  height: var(--p101-row-h);
+  white-space: nowrap;
+}
+
 .p101-list-item-meta {
   margin-inline-start: auto;
   color: var(--p101-text-faint);

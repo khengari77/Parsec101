@@ -44,5 +44,7 @@ web-sys = { version = "0.3.107", features = [
   "Blob",
   "BlobPropertyBag",
   "HtmlAnchorElement",
+  "DomRect",
+  "ResizeObserver",
 ] }
 console_error_panic_hook = "0.1.7"
