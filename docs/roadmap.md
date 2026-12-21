@@ -10,19 +10,19 @@ Terms: the *corpus* is the test grammars in `spike/grammars` (date, JSON, expres
 | --- | --- | --- | --- |
 | 0. Feasibility spike | MicroHs and parsec running in a browser worker, timed | The latency budget below is met, or a fallback is chosen | Done (#13): fallback zone, MicroHs stays |
 | 1. parsec-traced engine | The fork, the harness and the JSON trace v1 | parsec's tasty suite passes on the fork under GHC; the fork builds under MicroHs; trace invariants hold; golden files for a grammar corpus decode with the Rust types; the trace's cost is measured in the browser build | Built (#23, #25, #26, #27). Left: the cost write-up, `docs/supported-subset.md` and the #17 reports |
-| 2. Browser runtime | Worker on a versioned protocol, timeouts, cancel, heap and spare policy, worker client in Rust | Headless Chrome and Firefox give the same JSON as native GHC for the date, JSON and expression grammars, apart from the differences documented under #17 | Merged (#24). The gate passed in both browsers on the PR, but on `main` Firefox timed the expression grammar out at the gate's 3 s limit. Left: #29, which gives the corpus checks a 20 s limit |
+| 2. Browser runtime | Worker on a versioned protocol, timeouts, cancel, heap and spare policy, worker client in Rust | Headless Chrome and Firefox give the same JSON as native GHC for the date, JSON and expression grammars, apart from the differences documented under #17 | Done (#24, #29). The gate passes in Chrome and Firefox in CI. After #24 merged, a slow runner timed Firefox's first expression run out at 3 s. Since #29 the corpus checks only guard against hangs and record their times, and the gate warns past the runtime's 5 s default |
 | 3. UI MVP | Leptos shell, CodeMirror source and test-string editors, the edit timing wired in, span highlights, badges | Paste-and-run works end to end in Chrome and Firefox; the edit waits are tuned on a laptop | Edit timing crates done (#16). A first full build, an MVP for a demo, exists locally and is not yet pushed or reviewed: editors, badges, span highlights and the real worker, end to end. Left: push and review it, wire in the edit timing (#14), Firefox, the laptop tuning |
 | 4. Trace and error views | Match tab, Trace timeline with scrubber, Error tab with commit/rewind markers, unit-test row | Views agree with the trace on the corpus; emoji and Arabic highlight correctly | Started in the same local MVP: a match tree, an Error panel, a step-through trace view, and unit-test rows, all from the trace v1. Not yet checked against the gate |
 | 5. Release | Permalinks, CSP, FFI/`unsafePerformIO` rejection, service worker, third-party notices, static host, latency in CI | Public deploy, offline after first visit, CI records size and latency | Size budgets already in CI |
 
 ## Order of work
 
-1. **Get `main` green**: #29 fixes the Firefox flake in Phase 2's gate.
-2. **Close Phase 1**: write `docs/phase1-results.md` with the trace's cost in the browser build (a gate item), and `docs/supported-subset.md` with what the browser build supports. Send the remaining MicroHs reports (#17). Those last two are not gate items.
-3. **Phase 3 and a first cut of Phase 4, as one MVP**, built for a demo. Next: push it, review it and merge it. Then check it against both gates: Firefox, the laptop waits (#14), and the views against the trace on the corpus.
-4. **Speed, alongside**, worked on in MicroHs upstream. Speed is the main product risk.
+1. **Close Phase 1**: write `docs/phase1-results.md` with the trace's cost in the browser build (a gate item), and `docs/supported-subset.md` with what the browser build supports. Send the remaining MicroHs reports (#17). Those last two are not gate items.
+2. **Phase 3 and a first cut of Phase 4, as one MVP**, built for a demo. Next: push it, review it and merge it. Then check it against both gates: Firefox, the laptop waits (#14), and the views against the trace on the corpus.
+3. **Speed, alongside**, worked on in MicroHs upstream. Speed is the main product risk.
    - A code edit of the JSON grammar still takes about 1.2 s.
    - The REPL gets about 14 ms slower with every compile, so the runtime replaces the worker after 20.
+   - In CI's Firefox, the expression grammar's first run takes 2 to 3.2 s (`corpusFirstRunMs` in the gate's results, #29).
    - The trace at its default cap adds about 20 to 35% to a warm code edit in Chrome. These are local numbers, to go into `docs/phase1-results.md`.
    - On a laptop throttled to 0.9 GHz by power saving, a worst case rather than the budget's mid-range laptop, a JSON run that doesn't recompile took 2.4 s in Node and about 4 s in the local MVP in Chrome (measured 2026-12-21).
 
@@ -76,7 +76,7 @@ Phase 0 measured on a cloud VM, not a laptop, and only in Chrome. Phase 2's gate
 ## What changed on 2026-12-20 and 21
 
 - **Phase 1 built**: the fork (#23), the trace inside it (#25), `Trace.Run`, the trace v1 and its Rust contract (#26), and the MicroHs bump that fixed `Double` (#27).
-- **Phase 2 built and merged** (#24), alongside Phase 1.
+- **Phase 2 built and merged** (#24), alongside Phase 1. Its Firefox gate flaked on `main` and was fixed in #29.
 - **`Int` and `Double` decided**, and the heap, spare and cancel decisions taken as PR #24 recommended.
 - **Order of work**: Phase 3 and a first cut of Phase 4 are built as one MVP. Speed is named as the main risk, worked on in MicroHs upstream.
 
