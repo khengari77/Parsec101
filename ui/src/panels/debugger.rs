@@ -9,8 +9,10 @@
 
 use super::analysis::{Current, claim_step, current, hover, parts_view, tag_view};
 use super::aria_level;
+use super::windowed::{self, View};
 use crate::derive::{self, NodeKind, Outcome, ROOT};
 use crate::state::{AppState, RunPhase, RunResult, use_app_state};
+use crate::viewport;
 use leptos::ev::KeyboardEvent;
 use leptos::prelude::*;
 use std::sync::Arc;
@@ -30,7 +32,6 @@ pub fn DebuggerPanel() -> impl IntoView {
     let speed = RwSignal::new(250u64);
     let playing = RwSignal::new(false);
     let timer: StoredValue<Option<IntervalHandle>> = StoredValue::new(None);
-    let list = NodeRef::<leptos::html::Div>::new();
 
     // A new example opens at its first step, or at the error for a failure.
     Effect::new(move |_| {
@@ -113,29 +114,6 @@ pub fn DebuggerPanel() -> impl IntoView {
             stop();
         }
     };
-
-    // Keep the current row in view (block: nearest), by hand.
-    Effect::new(move |_| {
-        let _ = state.debug_step.get();
-        let _ = rows.get();
-        request_animation_frame(move || {
-            let Some(box_) = list.get_untracked() else { return };
-            let Ok(Some(row)) = box_.query_selector("[aria-selected=true]") else { return };
-            // On the last row, show what follows it too (the cap banner).
-            if row.next_element_sibling().is_none() {
-                box_.set_scroll_top(box_.scroll_height());
-                return;
-            }
-            let Ok(row) = row.dyn_into::<web_sys::HtmlElement>() else { return };
-            let (top, h) = (row.offset_top(), row.offset_height());
-            let (st, ch) = (box_.scroll_top(), box_.client_height());
-            if top < st {
-                box_.set_scroll_top(top);
-            } else if top + h > st + ch {
-                box_.set_scroll_top(top + h - ch);
-            }
-        });
-    });
 
     let bar = "flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--p101-space-2); \
                padding: var(--p101-space-2) var(--p101-space-4)";
@@ -320,16 +298,12 @@ pub fn DebuggerPanel() -> impl IntoView {
             </div>
             {step_card(state, c_card, playing)}
             <div
-                node_ref=list
                 tabindex="0"
                 aria-label="Attempt timeline. Arrow keys step, Space plays."
                 style="position: relative; flex: 1 1 auto; min-height: 8rem; overflow: auto; border-top: var(--p101-hairline)"
                 on:mouseleave=move |_| hover(state, None, None)
             >
-                {move || {
-                    let rs = rows.get();
-                    timeline(state, &c_rows, &rs)
-                }}
+                {timeline(state, c_rows, rows)}
                 {c.example.truncated.then(|| truncated_banner(&c))}
             </div>
             <p class="p101-hint" style="flex: none; margin: 0; padding: var(--p101-space-2) var(--p101-space-4)">
@@ -519,73 +493,132 @@ fn no_trace(state: AppState) -> impl IntoView {
     }
 }
 
-/// The timeline: one row per visible event, indented by depth.
-fn timeline(state: AppState, c: &Arc<Current>, rows: &[usize]) -> AnyView {
-    let e = &c.example;
-    let items: Vec<AnyView> = rows
-        .iter()
-        .map(|&i| {
-            let a = &e.attempts[i];
-            let node_id = c.tree.of_event[i];
-            let n = c.tree.node(node_id);
-            let open = a.ev == Event::Enter && n.outcome == Some(Outcome::Open);
-            let (glyph, word) = derive::outcome_tag(a.ev, open);
-            let status = if open { Some("warn") } else { derive::tone_status(a.ev) };
-            let range = derive::event_range(a);
-            let summary = derive::row_summary(e, &c.tree, &c.cps, i);
-            let label = if a.label.is_empty() { "(top level)".to_string() } else { a.label.clone() };
-            let label_view = if a.token {
-                view! { <code dir="auto">{derive::unshow(&label)}</code> }.into_any()
-            } else {
-                view! { <bdi>{label.clone()}</bdi> }.into_any()
-            };
-            let (from, to) = n.range();
-            let depth = a.depth;
-            let aria = format!("step {}: {word} {label} {range}", i + 1);
-            let guides = format!(
-                "flex: none; width: calc({depth} * var(--p101-space-5)); align-self: stretch; \
-                 background: repeating-linear-gradient(to right, var(--p101-border) 0 1px, \
-                 transparent 1px var(--p101-space-5))"
-            );
-            let weight = if n.kind == NodeKind::Token { "" } else { "font-weight: var(--p101-weight-medium)" };
-            view! {
-                <li
-                    class="p101-list-item"
-                    role="treeitem"
-                    aria-selected=move || (state.debug_step.get() == Some(i)).to_string()
-                    aria-label=aria
-                    style="border-radius: 0; padding-block: var(--p101-space-1); font-size: var(--p101-text-sm)"
-                    on:click=move |_| state.debug_step.set(Some(i))
-                    on:mouseenter=move |_| hover(state, Some((from, to)), Some(node_id))
-                >
-                    <span
-                        class="p101-hint"
-                        style="flex: none; width: 3.5em; text-align: end; font-family: var(--p101-font-mono)"
-                    >
-                        {(i + 1).to_string()}
-                    </span>
-                    <span aria-hidden="true" style=guides></span>
-                    {tag_view(status, glyph, word)}
-                    <span style=weight>{label_view}</span>
-                    <span class="p101-tree-range">{range}</span>
-                    <span
-                        class="p101-hint"
-                        dir="auto"
-                        style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0"
-                    >
-                        {summary}
-                    </span>
-                </li>
-            }
-            .add_any_attr(aria_level(u64::from(depth)))
-            .into_any()
+/// A timeline row's height, px: the badge (18px) and the padding.
+const ROW_H: f64 = 26.0;
+
+/// The timeline: one row per visible event, indented by depth. Only the rows
+/// in view are in the DOM (`windowed`), so a step updates the few rows drawn
+/// and opening a 50,000-event log draws a screenful.
+fn timeline(state: AppState, c: Arc<Current>, rows: Memo<Vec<usize>>) -> impl IntoView {
+    let tree = NodeRef::<leptos::html::Ul>::new();
+    let view = View::watch(tree, |ul| ul.parent_element()?.dyn_into().ok());
+    let positions = {
+        let c = Arc::clone(&c);
+        Memo::new(move |_| {
+            rows.with(|r| {
+                let depth = |i: usize| usize::try_from(c.example.attempts[i].depth).unwrap_or(usize::MAX);
+                let levels: Vec<usize> = r.iter().map(|&i| depth(i)).collect();
+                viewport::tree_positions(&levels)
+            })
         })
-        .collect();
+    };
+    let win = view.rows(ROW_H, move || rows.with(Vec::len));
+    let each = move || {
+        let w = win.get();
+        rows.with(|r| (w.start.min(r.len())..w.end.min(r.len())).map(|k| (k, r[k])).collect::<Vec<_>>())
+    };
+
+    // Keep the current row in view (block: nearest), measured after the
+    // step's layout: the step card above can change height.
+    Effect::new(move |_| {
+        let step = state.debug_step.get();
+        let Some((k, len)) = rows.with(|r| Some((r.binary_search(&step?).ok()?, r.len()))) else { return };
+        request_animation_frame(move || {
+            let Some(ul) = tree.get_untracked() else { return };
+            let Some(box_) = ul.parent_element().and_then(|b| b.dyn_into::<web_sys::HtmlElement>().ok())
+            else {
+                return;
+            };
+            // On the last row, show what follows it too (the cap banner).
+            if k + 1 == len {
+                box_.set_scroll_top(box_.scroll_height());
+                view.measure(&ul, &box_);
+                return;
+            }
+            view.measure(&ul, &box_);
+            let (top, height) = (view.top.get_untracked(), view.height.get_untracked());
+            if let Some(to) = viewport::reveal(top, height, ROW_H, k) {
+                box_.set_scroll_top(box_.scroll_top() + (to - top).round() as i32);
+                view.top.set(to);
+            }
+        });
+    });
+
     view! {
-        <ul class="p101-list" role="tree" aria-label="Attempt timeline">
-            {items}
+        <ul
+            class="p101-list p101-windowed"
+            role="tree"
+            aria-label="Attempt timeline"
+            node_ref=tree
+            style=move || windowed::list_style(rows.with(Vec::len), ROW_H)
+        >
+            <For each=each key=|&p| p children=move |(k, i)| row(state, &c, k, i, positions) />
         </ul>
     }
+}
+
+/// Timeline row `k`, event `i`.
+fn row(state: AppState, c: &Current, k: usize, i: usize, positions: Memo<Vec<(usize, usize)>>) -> AnyView {
+    let e = &c.example;
+    let a = &e.attempts[i];
+    let node_id = c.tree.of_event[i];
+    let n = c.tree.node(node_id);
+    let open = a.ev == Event::Enter && n.outcome == Some(Outcome::Open);
+    let (glyph, word) = derive::outcome_tag(a.ev, open);
+    let status = if open { Some("warn") } else { derive::tone_status(a.ev) };
+    let range = derive::event_range(a);
+    let summary = derive::row_summary(e, &c.tree, &c.cps, i);
+    let label = if a.label.is_empty() { "(top level)".to_string() } else { a.label.clone() };
+    let label_view = if a.token {
+        view! { <code dir="auto">{derive::unshow(&label)}</code> }.into_any()
+    } else {
+        view! { <bdi>{label.clone()}</bdi> }.into_any()
+    };
+    let (from, to) = n.range();
+    let depth = a.depth;
+    let aria = format!("step {}: {word} {label} {range}", i + 1);
+    let guides = format!(
+        "flex: none; width: calc({depth} * var(--p101-space-5)); align-self: stretch; \
+         background: repeating-linear-gradient(to right, var(--p101-border) 0 1px, \
+         transparent 1px var(--p101-space-5))"
+    );
+    let weight = if n.kind == NodeKind::Token { "" } else { "font-weight: var(--p101-weight-medium)" };
+    let place = move |f: fn((usize, usize)) -> usize| positions.with(|p| p.get(k).map(|&x| f(x)));
+    view! {
+        <li
+            class="p101-list-item"
+            role="treeitem"
+            aria-selected=move || (state.debug_step.get() == Some(i)).to_string()
+            aria-posinset=move || place(|p| p.0)
+            aria-setsize=move || place(|p| p.1)
+            aria-label=aria
+            style=format!(
+                "{}; border-radius: 0; padding-block: var(--p101-space-1); font-size: var(--p101-text-sm)",
+                windowed::row_top(k, ROW_H),
+            )
+            on:click=move |_| state.debug_step.set(Some(i))
+            on:mouseenter=move |_| hover(state, Some((from, to)), Some(node_id))
+        >
+            <span
+                class="p101-hint"
+                style="flex: none; width: 3.5em; text-align: end; font-family: var(--p101-font-mono)"
+            >
+                {(i + 1).to_string()}
+            </span>
+            <span aria-hidden="true" style=guides></span>
+            {tag_view(status, glyph, word)}
+            <span style=weight>{label_view}</span>
+            <span class="p101-tree-range">{range}</span>
+            <span
+                class="p101-hint"
+                dir="auto"
+                style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0"
+            >
+                {summary}
+            </span>
+        </li>
+    }
+    .add_any_attr(aria_level(u64::from(depth)))
     .into_any()
 }
 

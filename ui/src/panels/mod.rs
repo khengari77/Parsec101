@@ -13,6 +13,7 @@ pub mod share;
 pub mod source;
 pub mod status;
 pub mod tests;
+pub mod windowed;
 
 /// `aria-level` for a tree row `depth` levels down (1 at the top). The view
 /// macro has no name for this attribute: it turns `aria-*` into a method

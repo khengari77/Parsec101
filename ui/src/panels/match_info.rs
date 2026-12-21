@@ -4,14 +4,16 @@
 //! (`hovered_span`) under the pointer; the test string mirrors both.
 
 use super::analysis::{Current, StaleDim, current};
+use super::windowed::{self, View};
 use crate::derive::{self, FlatSpan, SpanId};
 use crate::layout::RailSection;
 use crate::state::{AppState, RunPhase, RunResult, use_app_state};
-use crate::verdict;
+use crate::{verdict, viewport};
 use leptos::prelude::*;
 use std::collections::HashSet;
 use std::sync::Arc;
-use trace_contract::{Span, Status};
+use trace_contract::Status;
+use wasm_bindgen::JsCast;
 
 /// Match information.
 #[component]
@@ -126,44 +128,69 @@ fn body(state: AppState, c: Arc<Current>) -> impl IntoView {
         {if shown == 0 {
             view! { <p class="p101-hint">"No labelled span consumed input."</p> }.into_any()
         } else {
-            span_tree(state, &e.spans, &flat, &c.cps).into_any()
+            span_tree(state, &c, flat).into_any()
         }}
         <h3 class="p101-subhead">"Value"</h3>
         {value_view}
     }
 }
 
+/// A span tree row's height, px (`.p101-tree-row`'s min-height).
+const ROW_H: f64 = 24.0;
+
 /// The shown spans as a tree; a hidden span's children move up to its
 /// parent. The rows are one flat list with `aria-level`, so building it
-/// never recurses however deep the spans go; a collapsed row hides the
-/// rows under it with `hidden`.
-fn span_tree(state: AppState, spans: &[Span], flat: &[FlatSpan], cps: &[char]) -> impl IntoView {
-    let rows = derive::tree_rows(spans, flat);
+/// never recurses however deep the spans go; a collapsed row leaves out the
+/// rows under it. Only the rows in view of the rail are in the DOM
+/// (`windowed`).
+fn span_tree(state: AppState, c: &Arc<Current>, flat: Vec<FlatSpan>) -> impl IntoView {
+    let rows = Arc::new(derive::tree_rows(&c.example.spans, &flat));
+    let levels: Vec<usize> = rows.iter().map(|r| r.level).collect();
+    let positions = Arc::new(viewport::tree_positions(&levels));
     let collapsed = RwSignal::new(HashSet::<SpanId>::new());
-    let hidden = {
-        let rows = rows.clone();
-        Memo::new(move |_| collapsed.with(|c| derive::hidden_rows(&rows, c)))
+    let shown = {
+        let rows = Arc::clone(&rows);
+        Memo::new(move |_| {
+            collapsed.with(|c| {
+                let hidden = derive::hidden_rows(&rows, c);
+                (0..rows.len()).filter(|&k| !hidden[k]).collect::<Vec<_>>()
+            })
+        })
     };
-    let items: Vec<AnyView> =
-        rows.iter().enumerate().map(|(k, r)| row(state, &flat[r.id], r, k, hidden, collapsed, cps)).collect();
+    let tree = NodeRef::<leptos::html::Ul>::new();
+    let view = View::watch(tree, |ul| ul.closest(".p101-right-rail").ok().flatten()?.dyn_into().ok());
+    let win = view.rows(ROW_H, move || shown.with(Vec::len));
+    let each = move || {
+        let w = win.get();
+        shown.with(|s| (w.start.min(s.len())..w.end.min(s.len())).map(|j| (j, s[j])).collect::<Vec<_>>())
+    };
+    let (flat, c) = (Arc::new(flat), Arc::clone(c));
+    let children = move |(j, k): (usize, usize)| {
+        let r = &rows[k];
+        row(state, &flat[r.id], r, j, positions[k], collapsed, &c.cps)
+    };
     view! {
         <ul
-            class="p101-tree"
+            class="p101-tree p101-windowed"
             role="tree"
             aria-label="Span tree"
+            node_ref=tree
+            style=move || windowed::list_style(shown.with(Vec::len), ROW_H)
             on:mouseleave=move |_| state.hovered_span.set(None)
         >
-            {items}
+            <For each=each key=|&p| p children=children />
         </ul>
     }
 }
 
+/// Span tree row `j` (of the rows drawn) for `f`; `place` its position
+/// among its siblings and their count.
 fn row(
     state: AppState,
     f: &FlatSpan,
     r: &derive::TreeRow,
-    k: usize,
-    hidden: Memo<Vec<bool>>,
+    j: usize,
+    place: (usize, usize),
     collapsed: RwSignal<HashSet<SpanId>>,
     cps: &[char],
 ) -> AnyView {
@@ -198,7 +225,9 @@ fn row(
             role="treeitem"
             aria-expanded=expanded
             aria-selected=selected
-            hidden=move || hidden.with(|h| h[k])
+            aria-posinset=place.0
+            aria-setsize=place.1
+            style=windowed::row_top(j, ROW_H)
         >
             <div
                 class="p101-tree-row"
