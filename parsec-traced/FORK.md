@@ -47,7 +47,7 @@ Our changes so far:
   define the document.
 - `golden/`: the trace JSON that GHC prints for the spike grammars and for
   `golden/grammars/*`. Those cover every event kind, non-ASCII input and
-  labels, and the cap. `ci/golden.sh` rewrites the files, and CI runs
+  labels, the cap, and examples that throw. `ci/golden.sh` rewrites the files, and CI runs
   `ci/golden.sh --check`. The contract crate decodes them and checks
   their rules. The browser build must print the same text for the
   golden-only grammars.

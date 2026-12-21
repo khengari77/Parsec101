@@ -41,6 +41,19 @@ pub fn ErrorPanel() -> impl IntoView {
 
 fn body(state: AppState, c: Arc<Current>, said: Memo<Vec<Sentence>>) -> AnyView {
     let e = &c.example;
+    if let Some(text) = e.exception.clone() {
+        return view! {
+            <p class="p101-empty">
+                <strong>"Exception. "</strong>
+                "The parser threw on this test string; the other strings ran as usual."
+            </p>
+            <pre class="p101-value" dir="auto">{text}</pre>
+            {e.attempts.is_empty().then(|| view! {
+                <p class="p101-hint">"It threw during the parse, so its trace is lost too."</p>
+            })}
+        }
+        .into_any();
+    }
     let Some(er) = e.error.clone() else {
         let len = c.cps.len() as u64;
         let consumed = e.consumed;

@@ -44,6 +44,9 @@ pub enum Reason {
     Parsed,
     /// It parsed to a different value.
     Different(Diff),
+    /// The parser, or `show` of its value, threw: whatever was expected,
+    /// this isn't it.
+    Threw,
 }
 
 /// Where an expected and an actual value first differ, with some context
@@ -92,6 +95,7 @@ impl Verdict {
             Verdict::Fail(Reason::FailedAt(o)) => format!("failed at {o}"),
             Verdict::Fail(Reason::Parsed) => "it parsed".into(),
             Verdict::Fail(Reason::Different(d)) => format!("different value at character {}", d.at),
+            Verdict::Fail(Reason::Threw) => "threw an exception".into(),
             Verdict::Unknown { limit } => format!("value cut at the limit ({limit}); raise the limit"),
         }
     }
@@ -106,6 +110,7 @@ pub fn evaluate(want: Want<'_>, example: &Example, limit: Option<u64>) -> Verdic
         (Want::Parses, Status::Ok) | (Want::Fails, Status::Fail) => Verdict::Pass,
         (Want::Parses | Want::Shows(_), Status::Fail) => Verdict::Fail(failed_at()),
         (Want::Fails, Status::Ok) => Verdict::Fail(Reason::Parsed),
+        (_, Status::Exception) => Verdict::Fail(Reason::Threw),
         (Want::Shows(expected), Status::Ok) => {
             let actual = example.value.as_deref().unwrap_or("");
             if actual == expected {
@@ -130,14 +135,16 @@ pub fn is_cut(value: &str, limit: Option<u64>) -> bool {
 
 /// The expectation that "Fill from current results" writes (4.3): a failure
 /// expects to fail, a success expects its value, or only to parse when the
-/// value was cut.
+/// value was cut. An exception gives none: it is no result to keep, so the
+/// example keeps the expectation it had.
 #[must_use]
-pub fn fill(example: &Example, limit: Option<u64>) -> Want<'_> {
-    match (example.status, example.value.as_deref()) {
+pub fn fill(example: &Example, limit: Option<u64>) -> Option<Want<'_>> {
+    Some(match (example.status, example.value.as_deref()) {
         (Status::Fail, _) => Want::Fails,
         (Status::Ok, Some(v)) if !is_cut(v, limit) => Want::Shows(v),
         (Status::Ok, _) => Want::Parses,
-    }
+        (Status::Exception, _) => return None,
+    })
 }
 
 /// Where `expected` and `actual` first differ.
@@ -218,12 +225,29 @@ mod tests {
         assert!(matches!(evaluate(Want::Shows("bbbbbbbbbbbbbb"), &ok(&cut), Some(10)), Verdict::Fail(_)));
     }
 
+    fn threw() -> Example {
+        let mut e = ok("");
+        e.status = Status::Exception;
+        e.value = None;
+        e.exception = Some("boom".into());
+        e
+    }
+
     #[test]
     fn fill_takes_the_results() {
-        assert_eq!(fill(&fail(1), None), Want::Fails);
-        assert_eq!(fill(&ok("JNull"), None), Want::Shows("JNull"));
+        assert_eq!(fill(&fail(1), None), Some(Want::Fails));
+        assert_eq!(fill(&ok("JNull"), None), Some(Want::Shows("JNull")));
         let cut = format!("{}...", "a".repeat(7));
-        assert_eq!(fill(&ok(&cut), Some(10)), Want::Parses);
+        assert_eq!(fill(&ok(&cut), Some(10)), Some(Want::Parses));
+        assert_eq!(fill(&threw(), None), None, "an exception keeps the expectation");
+    }
+
+    #[test]
+    fn an_exception_fails_every_expectation() {
+        for want in [Want::Parses, Want::Fails, Want::Shows("")] {
+            assert_eq!(evaluate(want, &threw(), None), Verdict::Fail(Reason::Threw));
+        }
+        assert_eq!(Verdict::Fail(Reason::Threw).words(), "threw an exception");
     }
 
     #[test]

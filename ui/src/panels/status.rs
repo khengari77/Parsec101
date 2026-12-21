@@ -89,6 +89,9 @@ fn example_detail(i: usize, e: &Example) -> String {
     let len = e.input.chars().count();
     let attempts = plural(e.attempts.len(), "attempt", "attempts");
     match (&e.status, &e.error) {
+        (Status::Exception, _) => {
+            format!("#{} · threw: {} · {attempts}", i + 1, summary(e.exception.as_deref().unwrap_or("")))
+        }
         (Status::Fail, Some(err)) => format!(
             "#{} · line {}, column {} · consumed {}/{len} · {attempts}",
             i + 1,
@@ -108,7 +111,12 @@ fn example_detail(i: usize, e: &Example) -> String {
 fn trace_line(state: AppState, doc: &TraceDoc) -> Line {
     let total = doc.examples.len();
     let ok = doc.examples.iter().filter(|e| e.status == Status::Ok).count();
-    let text = format!("{ok} of {total} examples parse");
+    let threw = doc.examples.iter().filter(|e| e.status == Status::Exception).count();
+    let text = if threw == 0 {
+        format!("{ok} of {total} examples parse")
+    } else {
+        format!("{ok} of {total} examples parse · {threw} threw")
+    };
     let selected = state.selected_example.get();
     let index = state.examples.with(|ex| ex.iter().position(|e| e.id == selected)).unwrap_or(0);
     let input = state.examples.with(|ex| ex.get(index).map(|e| e.text.clone()));
@@ -122,10 +130,18 @@ fn trace_line(state: AppState, doc: &TraceDoc) -> Line {
             detail: Some(format!("#{}: event cap {cap} reached · spans may be incomplete", t + 1)),
         };
     }
-    let fails = example.is_some_and(|e| e.status == Status::Fail);
+    let status = example.map(|e| e.status);
+    let fails = status.is_some_and(|s| s != Status::Ok);
     Line {
         status: if fails { "fail" } else { "ok" },
-        word: if fails { "fail" } else { "ok" }.into(),
+        word: if status == Some(Status::Exception) {
+            "threw"
+        } else if fails {
+            "fail"
+        } else {
+            "ok"
+        }
+        .into(),
         text,
         detail: example.map(|e| example_detail(index, e)),
     }

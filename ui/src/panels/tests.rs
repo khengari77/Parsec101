@@ -75,7 +75,7 @@ fn tally(vs: &[Option<Verdict>], examples: &[ExampleInput]) -> (usize, usize) {
 fn ok_status(e: &Example) -> &'static str {
     match e.status {
         Status::Ok => "ok",
-        Status::Fail => "fail",
+        Status::Fail | Status::Exception => "fail",
     }
 }
 
@@ -91,6 +91,7 @@ fn chip_words(e: &Example) -> String {
             }
         }
         Status::Fail => format!("fails at {}", e.error.as_ref().map_or(e.consumed, |r| r.offset)),
+        Status::Exception => "throws an exception".into(),
     }
 }
 
@@ -496,7 +497,9 @@ pub fn UnitTestsPanel() -> impl IntoView {
     let fill = move |_| {
         let limit = state.options.with_untracked(|o| o.limit);
         let results: Vec<Option<Expect>> = state.examples.with_untracked(|ex| {
-            (0..ex.len()).map(|i| result_for(state, i).map(|r| expect_of(verdict::fill(&r, limit)))).collect()
+            (0..ex.len())
+                .map(|i| result_for(state, i).and_then(|r| verdict::fill(&r, limit).map(expect_of)))
+                .collect()
         });
         state.examples.update(|ex| {
             for (e, r) in ex.iter_mut().zip(results) {

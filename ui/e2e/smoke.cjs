@@ -46,7 +46,7 @@ if (!distDir || !base.startsWith('/') || !base.endsWith('/') || (only && !['work
 const BOOT_MS = 240000; // first load: fetch and start MicroHs, compile, run
 const RUN_MS = 120000; // one edit: maybe a compile, then a run
 const QUIET_MS = 2500; // longer than the longest debounce (crates/edit-timing)
-const FIXTURES = ['json', 'date', 'expr', 'ints', 'choice', 'capped', 'unicode'];
+const FIXTURES = ['json', 'date', 'expr', 'ints', 'choice', 'capped', 'unicode', 'throws'];
 
 let failed = 0;
 /** @type {import('playwright').Page | null} */
@@ -309,6 +309,19 @@ async function fixtures(browser, origin) {
     const src = await editorText(page, 'source').catch((e) => String(e));
     await check(`fixture ${name}: renders`, done && src.includes('module UserParser'), `${await statusText(page)} | ${src.split('\n')[0]}`);
     await check(`fixture ${name}: span marks or an error caret in the test string`, drawn, (await marks(page)).length);
+    if (name === 'throws') {
+      // Two of its four test strings throw; the other two keep their rows.
+      const bar = await statusText(page);
+      await check('fixture throws: the status line counts the exceptions', /2 of 4 examples parse · 2 threw/.test(bar), bar);
+      // Test string #2, "!", threw during the parse.
+      await page.locator('[data-panel="tests"] .p101-tab').nth(1).click();
+      const said = await page.waitForFunction(() => {
+        const t = document.querySelector('[data-panel="tests"]')?.textContent || '';
+        const s = document.querySelector('[data-panel="status"]')?.textContent || '';
+        return t.includes('throws an exception') && /#2 · threw: bang/.test(s);
+      }, null, { timeout: 10000, polling: 100 }).then(() => true, () => false);
+      await check('fixture throws: a string that threw says so in its bar and the status line', said, await statusText(page));
+    }
     await page.close();
   }
   await check('fixtures: no page errors, console errors or failed requests', errors.length === 0, errors);

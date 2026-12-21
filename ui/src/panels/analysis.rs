@@ -82,12 +82,13 @@ pub fn open_node(state: AppState, c: &Current, id: usize, close: bool) {
     open_step(state, c, step);
 }
 
-/// How many examples of the last trace failed, and how many there are.
+/// How many examples of the last trace failed or threw, and how many there
+/// are.
 pub fn fail_count(state: AppState) -> Memo<Option<(usize, usize)>> {
     Memo::new(move |_| {
         state.last_trace.with(|doc| {
             doc.as_ref().map(|d| {
-                let failed = d.examples.iter().filter(|e| e.status == trace_contract::Status::Fail).count();
+                let failed = d.examples.iter().filter(|e| e.status != trace_contract::Status::Ok).count();
                 (failed, d.examples.len())
             })
         })

@@ -54,7 +54,23 @@ fn example_ok(e: &Example, at: &str) {
         Status::Fail => {
             assert!(e.value.is_none() && e.error.is_some(), "{at}: fail needs an error and no value")
         }
+        Status::Exception => {
+            assert!(e.value.is_none() && e.error.is_none(), "{at}: an exception has no value and no error");
+            let text = e.exception.as_deref().unwrap_or_else(|| panic!("{at}: an exception needs its text"));
+            assert!(text.chars().count() <= 2003, "{at}: exception text over 2000 code points");
+            if e.attempts.is_empty() {
+                assert!(
+                    e.consumed == 0 && e.spans.is_empty() && !e.truncated,
+                    "{at}: a lost trace is all empty"
+                );
+            }
+        }
     }
+    assert_eq!(
+        e.exception.is_some(),
+        e.status == Status::Exception,
+        "{at}: exception text without the status"
+    );
     let len = e.input.chars().count() as u64;
     assert!(e.consumed <= len, "{at}: consumed {} > length {len}", e.consumed);
     if let Some(err) = &e.error {
@@ -114,12 +130,14 @@ fn attempts_nest(e: &Example, at: &str) {
 struct Coverage {
     events: HashSet<(Event, bool)>,
     truncated: bool,
+    /// Exceptions that lost the trace, and that kept it.
+    thrown: (bool, bool),
 }
 
 #[test]
 fn every_golden_file_decodes() {
     let files = golden_files();
-    assert!(files.len() >= 7, "expected the golden files, found {files:?}");
+    assert!(files.len() >= 8, "expected the golden files, found {files:?}");
     let mut cover = std::collections::HashMap::new();
     for f in &files {
         let text = std::fs::read_to_string(f).unwrap();
@@ -134,6 +152,9 @@ fn every_golden_file_decodes() {
             example_ok(e, &format!("{name} example {i}"));
             c.events.extend(e.attempts.iter().map(|a| (a.ev, a.token)));
             c.truncated |= e.truncated;
+            if e.status == Status::Exception {
+                if e.attempts.is_empty() { c.thrown.0 = true } else { c.thrown.1 = true }
+            }
         }
         cover.insert(f.file_stem().unwrap().to_string_lossy().into_owned(), c);
     }
@@ -147,6 +168,11 @@ fn every_golden_file_decodes() {
         assert!(choice.contains(&(ev, true)), "choice.json has no token {ev:?} event");
     }
     assert!(cover["capped"].truncated, "capped.json is not truncated");
+    assert_eq!(
+        cover["throws"].thrown,
+        (true, true),
+        "throws.json lacks an exception that lost or kept its trace"
+    );
     let unicode = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../parsec-traced/golden/unicode.json"),
     )

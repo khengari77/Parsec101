@@ -49,8 +49,10 @@ pub struct TraceDoc {
     /// Always 1.
     pub version: Version1,
     /// Always [`Phase::Run`]. A module that fails to compile prints no
-    /// document. A parser that throws stops the output midway, so the line
-    /// has no END marker and there is no document either.
+    /// document. A parser that throws on an example gives that example
+    /// [`Status::Exception`]; only an asynchronous exception (the interrupt
+    /// of a cancel) stops the output midway, so the line has no END marker
+    /// and there is no document.
     pub phase: Phase,
     /// One entry per example, in the order given.
     pub examples: Vec<Example>,
@@ -70,15 +72,16 @@ pub enum Phase {
 pub struct Example {
     /// The example, as given.
     pub input: String,
-    /// Whether the parse succeeded.
+    /// Whether the parse succeeded, failed or threw.
     pub status: Status,
     /// On success, `show` of the result, cut to the run's limit (default
-    /// 200 characters; a cut value ends in `...`). `null` on failure; the
-    /// key is never left out.
+    /// 200 characters; a cut value ends in `...`). `null` on failure or an
+    /// exception; the key is never left out.
     #[serde(deserialize_with = "Option::deserialize")]
     pub value: Option<String>,
     /// Code points consumed: on success, where the parser stopped; on
-    /// failure, how far it got.
+    /// failure, how far it got; on an exception, as on success if the trace
+    /// was kept (see [`Example::exception`]), else 0.
     pub consumed: u64,
     /// The committed spans: labelled parsers that succeeded on the path the
     /// parse finally took, as a flat list in input order, each span before
@@ -88,10 +91,22 @@ pub struct Example {
     pub spans: Vec<Span>,
     /// Every attempt, in the order it happened, backtracked ones included.
     pub attempts: Vec<Attempt>,
-    /// The parse error; `null` exactly when `status` is `ok`. The key is
-    /// never left out.
+    /// The parse error; present exactly when `status` is `fail`, `null`
+    /// otherwise. The key is never left out.
     #[serde(deserialize_with = "Option::deserialize")]
     pub error: Option<ParseError>,
+    /// The exception's text, cut to 2000 code points (with `...`), present
+    /// exactly when `status` is `exception`; the key is left out otherwise.
+    /// For `error "..."` it is the message alone, which GHC and the browser
+    /// give alike; for others it is the runtime's `displayException`, which
+    /// can differ between the two.
+    ///
+    /// The exception came from the parse, the value's `show` or the error.
+    /// If the trace could still be read (when only the value threw),
+    /// `consumed`, `spans`, `attempts` and `truncated` are as for a success;
+    /// otherwise they are 0, empty and `false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exception: Option<String>,
     /// The trace hit its cap: at most that many events (default 2000), and
     /// separately at most that many spans, are kept. The result and error
     /// are complete either way.
@@ -114,6 +129,10 @@ pub enum Status {
     Ok,
     /// The parser failed.
     Fail,
+    /// The parser, or `show` of its value, threw (`error`, `undefined`, a
+    /// `many` of a parser that accepts nothing). The other examples of the
+    /// run are not affected.
+    Exception,
 }
 
 /// A labelled parser that succeeded, as `[start, end)` in code points.

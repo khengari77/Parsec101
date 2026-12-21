@@ -76,6 +76,9 @@ fn body(state: AppState, c: Arc<Current>) -> impl IntoView {
             })}
         }
         .into_any()
+    } else if s.status == Status::Exception {
+        view! { <p class="p101-hint">"None: the parser threw an exception. It is under Error."</p> }
+            .into_any()
     } else {
         let at = e.error.as_ref().map(|x| x.offset).unwrap_or(consumed);
         view! {
@@ -89,7 +92,11 @@ fn body(state: AppState, c: Arc<Current>) -> impl IntoView {
             <dt>"status"</dt>
             <dd>
                 <span class="p101-badge" data-status=if ok { "ok" } else { "fail" }>
-                    {if ok { "ok" } else { "failed" }}
+                    {match s.status {
+                        Status::Ok => "ok",
+                        Status::Fail => "failed",
+                        Status::Exception => "threw",
+                    }}
                 </span>
             </dd>
             <dt>"consumed"</dt>

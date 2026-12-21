@@ -144,7 +144,12 @@ pub fn DebuggerPanel() -> impl IntoView {
             return no_trace(state).into_any();
         };
         if c.example.attempts.is_empty() {
-            return view! { <p class="p101-empty">"No events were recorded."</p> }.into_any();
+            let text = if c.example.status == trace_contract::Status::Exception {
+                "No events: the parser threw an exception during the parse, and its trace was lost."
+            } else {
+                "No events were recorded."
+            };
+            return view! { <p class="p101-empty">{text}</p> }.into_any();
         }
         let len = c.example.attempts.len();
         let c_rows = Arc::clone(&c);

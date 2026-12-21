@@ -20,7 +20,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
 /// The fixtures there are.
-pub const NAMES: [&str; 7] = ["json", "date", "expr", "ints", "choice", "capped", "unicode"];
+pub const NAMES: [&str; 8] = ["json", "date", "expr", "ints", "choice", "capped", "unicode", "throws"];
 
 /// The value of a query parameter of the page's URL.
 #[must_use]

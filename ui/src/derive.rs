@@ -264,6 +264,16 @@ pub struct StatusLine {
     pub truncated: bool,
 }
 
+/// `ok`, `fail` or `exception`, as the trace writes it.
+#[must_use]
+pub fn status_word(status: Status) -> &'static str {
+    match status {
+        Status::Ok => "ok",
+        Status::Fail => "fail",
+        Status::Exception => "exception",
+    }
+}
+
 /// The counts for one example.
 #[must_use]
 pub fn summary(example: &Example) -> StatusLine {
@@ -1102,7 +1112,7 @@ pub enum Part {
 /// One sentence of the explanation (docs/interface.md, 5.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sentence {
-    /// The rule id, S1..S6 or F1..F7.
+    /// The rule id, S1..S6, F1..F7 or X1..X2.
     pub rule: &'static str,
     /// 0 for the summary, then the indentation.
     pub level: usize,
@@ -1379,6 +1389,16 @@ pub fn explain(example: &Example, tree: &AttemptTree, ctx: ExplainCtx<'_>) -> Ve
                 let rule = if s.start == s.end { "S5" } else { "S2" };
                 say(rule, level, parts, s.start, s.end, Some(id), n);
             }
+        }
+        return out;
+    }
+    // ---- exceptions ----
+    if example.status == Status::Exception {
+        p.s("The parser threw an exception: ").c(example.exception.as_deref().unwrap_or("")).s(".");
+        say("X1", 0, p.take(), 0, len, None, None);
+        if !example.attempts.is_empty() {
+            p.s("The trace was kept: the exception came after the parse, while its result was shown.");
+            say("X2", 0, p.take(), 0, 0, None, None);
         }
         return out;
     }
@@ -1930,7 +1950,7 @@ mod tests {
                 out,
                 "\n=== {file}#{i} {} {} events={} nodes={} unmapped=0 spans={} mapped={} open={}{}",
                 serde_json::to_string(&e.input).unwrap(),
-                if e.status == Status::Ok { "ok" } else { "fail" },
+                status_word(e.status),
                 e.attempts.len(),
                 t.nodes.len() - 1,
                 flatten_spans(&e.spans).len(),
@@ -1982,6 +2002,33 @@ mod tests {
             }
             panic!("derive output differs from explain-reference.txt ({} vs {} lines)", a.len(), b.len());
         }
+    }
+
+    #[test]
+    fn an_exception_is_explained_with_its_text() {
+        let doc = golden("throws");
+        let said = |i: usize| -> Vec<(&'static str, String)> {
+            let e = &doc.examples[i];
+            explain(e, &attempt_tree(&e.attempts), ExplainCtx { runs: None, limit: None })
+                .into_iter()
+                .map(|s| {
+                    let words = s.parts.iter().map(|p| match p {
+                        Part::Str(w) | Part::Label(w) | Part::Code(w) => w.as_str(),
+                        Part::Text { quoted, .. } => quoted.as_str(),
+                    });
+                    (s.rule, words.collect())
+                })
+                .collect()
+        };
+        assert_eq!(status_word(doc.examples[1].status), "exception");
+        // Thrown in the parse: the text, and nothing about a trace.
+        assert_eq!(said(1), vec![("X1", "The parser threw an exception: bang.".to_string())]);
+        // Thrown in show: the trace was kept.
+        let kept = said(2);
+        assert_eq!(kept.iter().map(|s| s.0).collect::<Vec<_>>(), ["X1", "X2"]);
+        assert!(kept[0].1.ends_with("lazy."), "{kept:?}");
+        // The others are as without the throws.
+        assert_eq!(said(0)[0].0, "S1");
     }
 
     #[test]

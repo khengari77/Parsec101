@@ -36,7 +36,7 @@ The messages between the worker client (main thread, `crates/worker-client`) and
 | --- | --- | --- |
 | `run` | `json` | The harness ran. `json` is its document as a string; the runtime only checks that it parses. |
 | `compile` | `diagnostics`, `output` | The module didn't compile. |
-| `runtime-error` | `message`, `output` | The parser threw (`error`, `undefined`, `head []`) while the harness ran. |
+| `runtime-error` | `message`, `output` | The harness ended without a document: it couldn't read an `ex/` file, or an exception it doesn't catch ended it. An example whose parser throws (`error`, `undefined`, `head []`) is not one: it is an example of status `exception` in a `run` document. |
 | `rejected` | `diagnostics` | The source guard refused the module before compiling. |
 | `cancelled` | none | Stopped by a `cancel`. |
 

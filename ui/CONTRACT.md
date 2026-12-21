@@ -94,7 +94,7 @@ Panels read and write only these signals and never call each other. C alone writ
 ## Fixtures
 
 - `?fixture=<name>` loads `parsec-traced/golden/<name>.json` into `last_trace`, together with that grammar's source and examples.
-- The names are `json`, `date`, `expr`, `choice`, `capped` and `unicode`.
+- The names are `json`, `date`, `expr`, `ints`, `choice`, `capped`, `unicode` and `throws`.
 - The worker isn't booted in this mode. Every panel must work in it.
 
 ## Rules for every agent

@@ -93,10 +93,21 @@ else (async () => {
   check('type error -> compile, line 6 column 10', type.phase === 'compile' && type.diagnostics[0].line === 6 && type.diagnostics[0].column === 10, type);
   const missing = await run(head + 'import Nowhere.At.All\nparser = many1 digit\n', ['1']);
   check('missing module -> compile', missing.phase === 'compile' && /Module not found/.test(missing.diagnostics[0].message), missing);
+  // A parser that throws: the example's row says so, with the message, and
+  // the other examples keep theirs.
+  /** @param {any} r @returns {any[]} */
+  const rows = (r) => (r.phase === 'run' ? JSON.parse(r.json).examples : []);
   const boom = await run(head + 'parser :: Parsec String () Int\nparser = error "boom"\n', ['1']);
-  check('error -> runtime-error with the message', boom.phase === 'runtime-error' && /boom$/.test(boom.message), boom);
+  const bj = rows(boom);
+  check('error -> an exception row with the message', bj.length === 1 && bj[0].status === 'exception' && /boom$/.test(bj[0].exception), boom);
   const manyEmpty = await run(fs.readFileSync(path.join(runaway, 'ManyEmpty.hs'), 'utf8'), ['x']);
-  check('many on an empty parser -> runtime-error', manyEmpty.phase === 'runtime-error' && /many/.test(manyEmpty.message), manyEmpty);
+  const mj = rows(manyEmpty);
+  check('many on an empty parser -> an exception row', mj.length === 1 && mj[0].status === 'exception' && /many/.test(mj[0].exception), manyEmpty);
+  const mixed = await run(head + 'parser :: Parsec String () Int\nparser = do\n  c <- anyChar <?> "c"\n  if c == \'!\' then error "bang" else return ((\\n -> if n == 63 then error "lazy" else n) (fromEnum c))\n', ['a', '!', '?', 'b']);
+  const xj = rows(mixed);
+  check('one example throws, the others keep their rows', xj.length === 4 && xj[0].status === 'ok' && xj[0].value === '97' && xj[3].status === 'ok' && xj[3].value === '98', mixed);
+  check('  the throw in the parse is an exception row', xj.length === 4 && xj[1].status === 'exception' && /bang$/.test(xj[1].exception) && xj[1].value === null && xj[1].error === null, xj[1] || mixed);
+  check('  a throw in show keeps the trace', xj.length === 4 && xj[2].status === 'exception' && /lazy$/.test(xj[2].exception) && xj[2].consumed === 1 && xj[2].attempts.length > 0, xj[2] || mixed);
   const unsafe = await run(head + 'import System.IO.Unsafe (unsafePerformIO)\nparser = unsafePerformIO getLine `seq` digit\n', ['1']);
   check('unsafePerformIO -> rejected', unsafe.phase === 'rejected' && unsafe.diagnostics.length === 3 && unsafe.diagnostics[0].column === 8, unsafe);
 

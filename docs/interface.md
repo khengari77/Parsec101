@@ -352,6 +352,7 @@ This lands on the last alternative that failed at the offset, before the failure
 | State | Display |
 | --- | --- |
 | Example parsed | "No error. The parser succeeded on this test string." If `consumed < length`: "It stopped at C and left the rest unread; end the parser with `<* eof` if the whole input should match." |
+| Example threw | "Exception. The parser threw on this test string; the other strings ran as usual." Then the exception's text. If the parse itself threw: "It threw during the parse, so its trace is lost too." The debugger says the same instead of "No events were recorded." |
 | Truncated | The chips and the message are complete, because the error comes from the result, not the log. "Tried at offset" says "The trace stops before the parse got here (it hit its cap). Raise the cap to see what was tried." |
 | No labelled alternative at O | "No labelled parser started here. Add `<?>` labels to see the alternatives." |
 | No chain | "No label had consumed input when the error happened: every alternative failed empty at this offset." |
@@ -380,6 +381,8 @@ The tests tab checks that every test string still does what it should, in the wa
 | `Parses` | `status == "ok"` | `failed at O` |
 | `Fails` | `status == "fail"` | `it parsed` |
 | `Shows(s)` | `status == "ok" && value == s` | `failed at O`, or "different value" with a diff |
+
+An example of status `exception` fails every expectation, with "threw an exception". "Fill from current results" leaves its expectation as it was.
 
 **Cut values**: the worker cuts `value` to the run's `limit` (default 200) and appends `...`. When `value` ends with `...`, is at least `limit` code points long, and `s` starts with `value` without the `...`, the verdict is **unknown**: "the value was cut at the run's limit (N); raise the limit". It is not a failure.
 
@@ -499,6 +502,14 @@ Views style the parts: labels bold and underlined, quoted input in monospace chi
 **F7 hint** (level 2, once per failure, after the first F6 that has a *who*): "If the next alternative should get a turn when «who» fails, wrap that parser in «code try»."
 
 **S6 truncated** (level 0, last, if truncated): "The trace hit its cap: events after it are missing, so these sentences may be incomplete. The error itself is complete."
+
+### 5.4a Exception rules
+
+An example of status `exception` gets these instead of the success or failure rules.
+
+**X1 summary** (level 0, range = the whole input): `The parser threw an exception: «code text».`
+
+**X2 trace kept** (level 0, if `attempts` isn't empty): "The trace was kept: the exception came after the parse, while its result was shown."
 
 ### 5.5 Explanation layout and interactions
 

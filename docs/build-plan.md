@@ -131,6 +131,13 @@ A failed example has `"status": "fail"`, `"value": null` and an error object. `m
 }
 ```
 
+An example whose parse or value throws (`error`, `undefined`, a `many` of a parser that accepts nothing) has `"status": "exception"`, `"value": null`, `"error": null` and the exception's text in `exception`, a key that only such an example has. The other examples are as if nothing threw. If only the value's `show` threw, the trace is kept; if the parse itself threw, `consumed` is 0 and `spans` and `attempts` are empty:
+
+```json
+{ "input": "!", "status": "exception", "value": null, "consumed": 0, "spans": [], "attempts": [],
+  "error": null, "exception": "bang", "truncated": false }
+```
+
 **Rules**
 
 - Offsets are code points from the start of the input; `end` is exclusive.
@@ -147,16 +154,18 @@ A failed example has `"status": "fail"`, `"value": null` and an error object. `m
 - These rules assume a parser that moves only forwards. `setParserState`, `setInput` and `setPosition` can break the ordering and the nesting.
 - `runExamples` takes a `Parsec String () a`: `String` input, no user state.
 - `value` is the `show` output, truncated.
+- `exception` is cut to 2000 code points. For `error "..."` it is the message alone, the same under GHC and MicroHs; for other exceptions it is `displayException`, which can differ between the two. Only an asynchronous exception (the interrupt that cancels a run) still stops the document midway, so the line has no END marker.
 - Strings are UTF-8, with non-ASCII written raw. `@` is escaped as `\u0040`, so no string can contain a marker. A surrogate code point, which UTF-8 cannot carry, becomes U+FFFD.
 - `rendered` is parsec’s own error text, so users see the message the library itself produces.
 - `"phase": "compile"` replaces `examples` with `diagnostics`: a list of `{ line, column, message }` from MicroHs.
 - Timeouts and worker crashes are reported by the worker client, not the engine, as `"phase": "timeout"` or `"phase": "crash"`.
 
-The Rust types in `crates/trace-contract` define the `run` document. Their structs refuse unknown fields and any version but 1. `parsec-traced/golden/*.json` are the documents GHC prints for the spike grammars and three golden-only grammars:
+The Rust types in `crates/trace-contract` define the `run` document. Their structs refuse unknown fields and any version but 1. `parsec-traced/golden/*.json` are the documents GHC prints for the spike grammars and four golden-only grammars:
 
 - `choice` covers every event kind, for labels and for tokens, and a `fail` message.
 - `unicode` covers non-ASCII input and labels, and a surrogate in a label.
 - `capped` covers the cap.
+- `throws` covers exceptions: one in the parse, which loses the trace, and one in `show`, which keeps it.
 
 `ci/golden.sh` rewrites the golden files, and `ci/golden.sh --check` fails on any difference. The contract crate's tests decode every golden file and check the rules above. The MicroHs job's session test checks that the browser build prints the same text for the golden-only grammars, decoded from UTF-8.
 

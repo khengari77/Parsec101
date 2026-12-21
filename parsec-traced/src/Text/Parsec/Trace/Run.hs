@@ -16,6 +16,7 @@
 module Text.Parsec.Trace.Run
     ( -- * The harness
       runExamples
+    , runExample
       -- * Rendering
     , RunOptions(..)
     , defaultRunOptions
@@ -24,9 +25,13 @@ module Text.Parsec.Trace.Run
     , jstr
     ) where
 
-import Control.Exception ( evaluate, try )
+import Control.Exception
+    ( AsyncException, ErrorCall(..), SomeAsyncException, SomeException(..)
+    , displayException, evaluate, fromException, throwIO, try )
 import Data.Char ( isSpace )
 import Data.List ( nub )
+import Data.Maybe ( isJust )
+import Data.Typeable ( cast )
 import System.IO
 import System.IO.Error ( isDoesNotExistError )
 import Text.Read ( readMaybe )
@@ -63,11 +68,14 @@ defaultRunOptions = RunOptions { runLimit = Just 200, runTrace = defaultTraceOpt
 -- output written, as UTF-8.
 --
 -- Every file is read, and every number checked, before anything is
--- printed: a missing or malformed one is an 'IOError' naming it. The
--- document itself is written as it is rendered, so if the parser throws
--- (@error@, @undefined@, a @many@ of a parser that accepts nothing), the
--- line stops where it was and has no END marker. A caller takes only a
--- line with both markers as a result.
+-- printed: a missing or malformed one is an 'IOError' naming it.
+--
+-- An example whose parse or value throws (@error@, @undefined@, a @many@
+-- of a parser that accepts nothing) is an example of status @exception@,
+-- and the others are as they would be without it ('runExample'). Only an
+-- asynchronous exception, such as the interrupt that cancels a run, stops
+-- the document: the line then ends where it was, with no END marker. A
+-- caller takes only a line with both markers as a result.
 runExamples :: Show a => Parsec String () a -> IO ()
 runExamples p = do
     hSetEncoding stdout utf8
@@ -80,7 +88,10 @@ runExamples p = do
     let o = RunOptions
               { runLimit = if limit <= 0 then Nothing else Just limit
               , runTrace = defaultTraceOptions { traceCap = cap, traceTokens = tokens /= 0 } }
-    putStrLn ("@@BEGIN" ++ nonce ++ "@@" ++ renderRun o p inputs ++ "@@END" ++ nonce ++ "@@")
+    -- The same text as 'renderRun', one example at a time.
+    putStr ("@@BEGIN" ++ nonce ++ "@@" ++ runHead)
+    sequence_ (zipWith (\sep input -> putStr sep >> runExample o p input >>= putStr) ("" : repeat ",") inputs)
+    putStrLn (runTail ++ "@@END" ++ nonce ++ "@@")
     hFlush stdout
   where
     required name = readEx name >>= maybe (missing name) return
@@ -116,30 +127,117 @@ readEx name = do
   where
     path = "ex/" ++ name
 
--- | The JSON document for a batch of examples.
+-- | The JSON document for a batch of examples. An exception in the parser
+-- or a value is thrown when that example is reached ('runExamples' makes
+-- it an example of status @exception@ instead).
 renderRun :: Show a => RunOptions -> Parsec String () a -> [String] -> String
 renderRun o p inputs =
-    ( str "{\"version\":1,\"phase\":\"run\",\"examples\":"
-    . arr (map (renderExampleS o p) inputs)
-    . chr '}' ) ""
+    runHead ++ commas (map (\input -> uncurry (exampleS input) (runOne o p input)) inputs) runTail
 
--- | The JSON object for one example.
+-- | Around the examples of a run, which are separated by commas.
+runHead, runTail :: String
+runHead = "{\"version\":1,\"phase\":\"run\",\"examples\":["
+runTail = "]}"
+
+-- | The JSON object for one example. An exception in the parser or the
+-- value is thrown when the text reaches it.
 renderExample :: Show a => RunOptions -> Parsec String () a -> String -> String
-renderExample o p input = renderExampleS o p input ""
+renderExample o p input = uncurry (exampleS input) (runOne o p input) ""
 
-renderExampleS :: Show a => RunOptions -> Parsec String () a -> String -> ShowS
-renderExampleS o p input = obj
-    [ ("input", jstrS input)
-    , ("status", str (either (const "\"fail\"") (const "\"ok\"") res))
-    , ("value", either (const (str "null")) (jstrS . maybe id cut (runLimit o) . show) res)
-    , ("consumed", shows (traceConsumed tr))
-    , ("spans", arr (map spanJ (spanRows (spanTree (traceSpans tr)))))
-    , ("attempts", arr (map eventJ (traceEvents tr)))
-    , ("error", either errorJ (const (str "null")) res)
-    , ("truncated", str (if traceTruncated tr then "true" else "false"))
-    ]
+-- | The JSON object for one example, as 'renderExample' gives it when
+-- nothing throws. If the parse, the value's 'show' or the error throws,
+-- it is an example of status @exception@ with the exception's text, and
+-- with the trace if the trace can be read (it can when only the value
+-- throws): otherwise none, and 0 consumed. An asynchronous exception
+-- (the interrupt that cancels a run) is not caught.
+--
+-- The trace and the value are evaluated before anything is returned, but
+-- not the text: it is built as it is printed, from what was evaluated.
+runExample :: Show a => RunOptions -> Parsec String () a -> String -> IO String
+runExample o p input = do
+    let (result, tr) = runOne o p input
+    -- The trace first: the value throwing leaves it readable.
+    t <- attempt (evaluate (forceTrace tr))
+    r <- either (return . Left) (const (attempt (evaluate (either forceString forceString result)))) t
+    case r of
+        Right () -> return (exampleS input result tr "")
+        Left e -> do
+            m <- attempt (evaluate (let s = cut 2000 (message e) in forceString s `seq` s))
+            let text = either (const "an exception, whose text threw another") id m
+            return (thrownS input text (either (const Nothing) (const (Just tr)) t) "")
+
+-- | The parse of one example: the error object's JSON or the value's
+-- 'show' (cut to the limit), and the trace.
+runOne :: Show a => RunOptions -> Parsec String () a -> String -> (Either String String, TraceResult)
+runOne o p input = (either (\e -> Left (errorJ e "")) (Right . maybe id cut (runLimit o) . show) res, tr)
   where
     (res, tr) = runParserTraced (runTrace o) p () "" input
+
+exampleS :: String -> Either String String -> TraceResult -> ShowS
+exampleS input result tr = obj $
+    [ ("input", jstrS input)
+    , ("status", str (either (const "\"fail\"") (const "\"ok\"") result))
+    , ("value", either (const (str "null")) jstrS result)
+    ] ++ traceJ (Just tr) ++
+    [ ("error", either str (const (str "null")) result)
+    , ("truncated", truncatedJ (Just tr))
+    ]
+
+thrownS :: String -> String -> Maybe TraceResult -> ShowS
+thrownS input text tr = obj $
+    [ ("input", jstrS input)
+    , ("status", str "\"exception\"")
+    , ("value", str "null")
+    ] ++ traceJ tr ++
+    [ ("error", str "null")
+    , ("exception", jstrS text)
+    , ("truncated", truncatedJ tr)
+    ]
+
+traceJ :: Maybe TraceResult -> [(String, ShowS)]
+traceJ tr =
+    [ ("consumed", shows (maybe 0 traceConsumed tr))
+    , ("spans", arr (map spanJ (spanRows (spanTree (maybe [] traceSpans tr)))))
+    , ("attempts", arr (map eventJ (maybe [] traceEvents tr)))
+    ]
+
+truncatedJ :: Maybe TraceResult -> ShowS
+truncatedJ tr = str (if maybe False traceTruncated tr then "true" else "false")
+
+-- | An exception's text: for 'error', its message alone, which GHC and
+-- MicroHs give alike (they add the place differently).
+message :: SomeException -> String
+message e = case fromException e of
+    Just (ErrorCall m) -> m
+    Nothing -> displayException e
+
+-- | Runs the action and gives its exception, unless that is asynchronous,
+-- which goes on up.
+attempt :: IO a -> IO (Either SomeException a)
+attempt io = try io >>= either (\e -> if isAsync e then throwIO e else return (Left e)) (return . Right)
+
+-- | Whether an exception is asynchronous: a cancel's 'UserInterrupt'
+-- above all. The second test is for MicroHs, whose runtime raises its own
+-- 'AsyncException's without the 'SomeAsyncException' around them, so
+-- that 'fromException' doesn't find them.
+isAsync :: SomeException -> Bool
+isAsync e@(SomeException x) =
+    isJust (fromException e :: Maybe SomeAsyncException) || isJust (cast x :: Maybe AsyncException)
+
+forceString :: String -> ()
+forceString [] = ()
+forceString (c : cs) = c `seq` forceString cs
+
+-- | Everything of the trace that the JSON shows.
+forceTrace :: TraceResult -> ()
+forceTrace t =
+    traceConsumed t `seq` traceTruncated t `seq`
+    forceList (forceString . evLabel) (traceEvents t) `seq`
+    forceList (forceString . spanName) (traceSpans t)
+  where
+    -- The other fields are strict.
+    forceList _ [] = ()
+    forceList f (x : xs) = f x `seq` forceList f xs
 
 cut :: Int -> String -> String
 cut n s = case splitAt n s of
