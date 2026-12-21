@@ -521,8 +521,9 @@ jobs:
           (cd "$dir" && trunk build --release --locked --dist "$RUNNER_TEMP/dist")
           # trunk 0.22 leaves its build lock in the dist; it is not part of the site.
           rm -f "$RUNNER_TEMP/dist/.trunk-lock"
-          # stage-build.sh only warns without the MicroHs build; here it must be
-          # in, and the worker, build and harness URLs must carry their hashes.
+          # stage-build.sh only warns without the MicroHs build or the parse
+          # check; here both must be in, and the worker, build, harness and
+          # parse-check URLs must carry their hashes.
           node ci/check-asset-urls.cjs "$RUNNER_TEMP/dist"
           ci/check-static-bundle.sh "$RUNNER_TEMP/dist" "$APP_BUNDLE_BROTLI_MAX"
       - name: clippy for wasm32 (the app itself only builds there), warnings are errors

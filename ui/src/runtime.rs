@@ -315,9 +315,10 @@ fn sync(rt: &Rt) {
     let now = millis(clock());
     let current = r.sched.current();
     let next = snapshot(r.state);
-    if next.source != current.source {
-        r.sched.edit(now, Edit::Source { key: next.source, syntax: SyntaxHint::Unknown });
-    }
+    let source = r.state.source;
+    crate::syntax::tell_source(&mut r.sched, now, next.source, || {
+        source.with_untracked(|s| crate::parsecheck::parses(s))
+    });
     if next.examples != current.examples {
         r.sched.edit(now, Edit::Examples { key: next.examples });
     }
@@ -523,6 +524,14 @@ fn done(rt: &Rt, sid: edit_timing::RunId, answer: Answer) {
             r.problem = Some(fin);
         }
     }
+    // After the first answer, so it doesn't compete with the worker's boot;
+    // loads once. `step` then hands its answer to the pending edit.
+    let weak = Rc::downgrade(rt);
+    crate::parsecheck::load(move || {
+        if let Some(rt) = weak.upgrade() {
+            step(&rt);
+        }
+    });
     step(rt);
 }
 

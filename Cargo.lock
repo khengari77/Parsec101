@@ -1678,6 +1678,7 @@ dependencies = [
  "js-sys",
  "leptos",
  "miniz_oxide",
+ "parse-check",
  "serde",
  "serde_json",
  "trace-contract",

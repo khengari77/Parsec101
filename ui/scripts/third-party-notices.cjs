@@ -1,9 +1,10 @@
 // Writes THIRD_PARTY_NOTICES.txt: every third-party component the site ships,
 // then the licence texts those components ship. Run by stage-build.sh.
-//   Rust crates   every crate cargo builds into the ui wasm (the ui and
-//                 worker-client crates' dependencies for wasm32, except
-//                 dev-dependencies), from `cargo metadata`; texts from each
-//                 crate's own licence files in ~/.cargo/registry
+//   Rust crates   every crate cargo builds into the ui wasm and the
+//                 parse-check wasm (the ui, worker-client and parse-check
+//                 crates' dependencies for wasm32, except dev-dependencies),
+//                 from `cargo metadata`; texts from each crate's own licence
+//                 files in ~/.cargo/registry
 //   Haskell, C    MicroHs, the Hackage packages of spike/toolchain.env, and
 //                 the parts of emscripten linked into the MicroHs build; texts
 //                 copied into ui/notices/ from the pinned sources, named by the
@@ -23,8 +24,9 @@ const { execFileSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '../..');
 const notices = path.join(root, 'ui/notices');
-// The crates whose dependencies make up the wasm.
-const ourCrates = new Set(['ui', 'worker-client']);
+// The crates whose dependencies make up the wasm modules: the app's, and
+// build/parse-check.<hash>.wasm (tree-sitter and its Haskell grammar).
+const ourCrates = new Set(['ui', 'worker-client', 'parse-check']);
 const bundler = 'esbuild';
 const licenceFile = /^(licen[cs]e|copying|copyright|notice|unlicense)([-._].*)?$/i;
 
