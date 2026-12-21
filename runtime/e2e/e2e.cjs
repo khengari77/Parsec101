@@ -28,6 +28,11 @@ const read = (/** @type {string} */ p) => fs.readFileSync(path.join(siteDir, p),
 let failed = 0;
 /** @type {Record<string, unknown>} */
 const results = { browser: browserName, checks: {} };
+// The run timeout of the clients below other than 'corpus', and the runtime's
+// defaults for the run timeout and the cancel grace (crates/worker-client).
+const RUN_TIMEOUT = 3000;
+const DEFAULT_RUN_TIMEOUT = 5000;
+const CANCEL_GRACE = 3000;
 // Timings for docs/phase2-results.md.
 /**
  * @param {string} key
@@ -93,22 +98,31 @@ function serve() {
   /** @param {number} ms */
   const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
-  // The decided defaults; a 3 s timeout keeps the runaway checks short.
-  const t0 = Date.now();
-  await page.evaluate(() => /** @type {any} */ (globalThis).p101.make('main', { runTimeout: 3000, recycleAfter: false }));
-
   // The corpus: each grammar equals GHC. The first run includes the boot.
+  // These runs check answers, not speed, so they get a 20 s timeout, a guard
+  // against hangs only. Their times are recorded, with a warning past the
+  // runtime's default run timeout (5 s), what a user gets.
+  const t0 = Date.now();
+  await page.evaluate(() => /** @type {any} */ (globalThis).p101.make('corpus', { runTimeout: 20000, recycleAfter: false }));
   /** @type {Record<string, number>} */
   const firstMs = {};
   for (const g of ['date', 'json', 'expr']) {
-    const r = await run('main', read(`grammars/${g}/UserParser.hs`), JSON.parse(read(`grammars/${g}/examples.json`)));
+    const r = await run('corpus', read(`grammars/${g}/UserParser.hs`), JSON.parse(read(`grammars/${g}/examples.json`)));
     firstMs[g] = r.ms;
+    console.log(`${r.ms > DEFAULT_RUN_TIMEOUT ? 'WARN' : '    '} [${browserName}] ${g}: first run ${Math.round(r.ms)} ms${r.ms > DEFAULT_RUN_TIMEOUT ? `, past the default run timeout of ${DEFAULT_RUN_TIMEOUT} ms` : ''}`);
     const want = fs.readFileSync(path.join(smokeDir, g, 'ghc.out'), 'utf8').trim().replace(/^@@BEGIN@@/, '').replace(/@@END@@$/, '');
     check(`${g}: the JSON equals GHC's`, r.answer.answer === 'done' && r.answer.outcome.phase === 'run' && r.answer.outcome.json === want, r.answer);
     check(`${g}: compiled was reported first`, JSON.stringify(r.compiled) === '[true]', r.compiled);
   }
   record('coldToFirstMs', firstMs.date);
-  record('bootAndFirstRunWallMs', Date.now() - t0);
+  record('bootAndCorpusWallMs', Date.now() - t0);
+  record('corpusFirstRunMs', firstMs);
+  check('corpus: one worker answered them all', (await workers('corpus')) === 1, await workers('corpus'));
+  await drop('corpus');
+
+  // The defaults, but a 3 s run timeout keeps the runaway checks short, and no
+  // recycling (tested on 'rc' below).
+  await page.evaluate((t) => /** @type {any} */ (globalThis).p101.make('main', { runTimeout: t, recycleAfter: false }), RUN_TIMEOUT);
 
   // Errors.
   const syntax = await run('main', head + 'parser = (\n', ['1']);
@@ -130,7 +144,7 @@ function serve() {
   for (const name of ['Spin', 'Hog', 'LeftRecursion']) {
     const before = await spawned();
     const r = await run('main', read(`runaway/${name}.hs`), ['1+2']);
-    check(`${name}: timed out (${Math.round(r.ms)} ms)`, r.answer.answer === 'timed-out' && r.ms < 3000 + 3000 + 1000, r.answer);
+    check(`${name}: timed out (${Math.round(r.ms)} ms)`, r.answer.answer === 'timed-out' && r.ms >= RUN_TIMEOUT && r.ms < RUN_TIMEOUT + CANCEL_GRACE + 1000, r.answer);
     const after = await run('main', good, ['123', 'x']);
     check(`${name}: the next run gives the reference`, after.answer.outcome?.json === refJson, after.answer);
     const started = (await spawned()) - before;
@@ -170,7 +184,7 @@ function serve() {
 
   // Recycling: after 2 compiles the idle worker is replaced, and the next run
   // is answered by the new one.
-  await page.evaluate(() => /** @type {any} */ (globalThis).p101.make('rc', { runTimeout: 3000, recycleAfter: 2 }));
+  await page.evaluate((t) => /** @type {any} */ (globalThis).p101.make('rc', { runTimeout: t, recycleAfter: 2 }), RUN_TIMEOUT);
   const rc1 = await run('rc', good, ['123']);
   const rc2 = await run('rc', good + '\n-- edited\n', ['123']);
   const rcStatus = await page.evaluate(() => /** @type {any} */ (globalThis).p101.status('rc'));
