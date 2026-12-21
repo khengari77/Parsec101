@@ -157,6 +157,7 @@
   /** @param {string} v @returns {Token} */
   const virtual = (v) => ({ k: 'spec', v, qs: [], up: false, s: -1, e: -1, key: '', l: 0, c: 0 });
   const FATAL_TOKEN = { ...virtual(''), k: 'fatal' };
+  const TOO_MANY_INTERPS = 'there are too many `${` here for the playground to check the module';
 
   class Context {
     /** @param {number} n code points in the source */
@@ -174,10 +175,12 @@
       this.nextId = 1;
     }
 
+    // Out of steps: the look-ahead from `(#` is to blame when there is one,
+    // as it lexes text again; else the look-ahead from `${`.
     /** @param {number} at */
     tooMany(at) {
-      return new Refuse(this.hashes.length ? this.hashes[0] : at,
-        '`(#` is nested too deeply here for the playground to check the module');
+      if (!this.hashes.length) return new Refuse(at, TOO_MANY_INTERPS);
+      return new Refuse(this.hashes[0], '`(#` is nested too deeply here for the playground to check the module');
     }
 
     // MicroHs's hashClose: from just after `(#`, look for an adjacent `#` `)`
@@ -211,9 +214,19 @@
 
     // MicroHs's interpSkip: from `${`, find the closing `}` and lex the code
     // between, as recLex does.
+    //
+    // A `${` left open is looked ahead from to the end, and then lexed on
+    // as string, so each of many such would cost the rest of the module:
+    // every character of that look-ahead is a step. A `${` that is closed
+    // costs only what the string lexer then skips, so needs no charge.
     /** @param {Text} T @param {number} j0 @param {number} l0 @param {number} c0 */
     interp(T, j0, l0, c0) {
       const cp = T.cp, n = cp.length;
+      const unclosed = () => {
+        this.steps += n - j0;
+        if (this.steps > this.limit) throw new Refuse(T.src ? T.src[j0] : j0, TOO_MANY_INTERPS);
+        return null;
+      };
       /** @type {number[]} */
       const out = [];
       /** @type {number[]} */
@@ -223,7 +236,7 @@
       const al = l0, ac = c0 + 2;
       let l = l0, c = c0 + 2, j = j0 + 2, depth = 0;
       for (;;) {
-        if (j >= n) return null;
+        if (j >= n) return unclosed();
         const ch = cp[j], c1 = cp[j + 1];
         if (depth === 0 && ch === RBRACE) {
           const end = T.src ? T.src[j] : j;
@@ -233,7 +246,7 @@
           push(j); push(j + 1); c += 2; j += 2;
           let d = 1;
           while (d > 0) {
-            if (j >= n) return null;
+            if (j >= n) return unclosed();
             const x = cp[j], y = cp[j + 1];
             if (x === LBRACE && y === DASH) { push(j); push(j + 1); c += 2; j += 2; d++; }
             else if (x === DASH && y === RBRACE) { push(j); push(j + 1); c += 2; j += 2; d--; }
@@ -250,7 +263,7 @@
         else if (ch === DQ && c1 === DQ && cp[j + 2] === DQ) {
           push(j); push(j + 1); push(j + 2); c += 3; j += 3;
           for (;;) {
-            if (j >= n) return null;
+            if (j >= n) return unclosed();
             if (cp[j] === BSL && j + 1 < n) { push(j); push(j + 1); c += 2; j += 2; }
             else if (cp[j] === DQ && cp[j + 1] === DQ && cp[j + 2] === DQ) { push(j); push(j + 1); push(j + 2); c += 3; j += 3; break; }
             else { push(j); c++; j++; }
@@ -258,7 +271,7 @@
         } else if (ch === DQ || ch === SQ) {
           push(j); c++; j++;
           for (;;) {
-            if (j >= n) return null;
+            if (j >= n) return unclosed();
             if (cp[j] === ch) { push(j); c++; j++; break; }
             if (cp[j] === BSL && j + 1 < n) { push(j); push(j + 1); c += 2; j += 2; }
             else { push(j); c++; j++; }
