@@ -6,7 +6,8 @@
 //  - 1k and 100k inputs parsed, and warm runs, example edits and the 1k input
 //    stay under loose ceilings (CI machines are slow and noisy: these catch a
 //    hang or a 5x slowdown, they are not the latency budget)
-//  - every runaway program was stopped (timeout or out of memory), the next
+//  - every runaway program was stopped (timeout, out of memory, or an
+//    exception in every example), the next
 //    run on the replacement worker worked, and the page stayed responsive
 // Usage: node ci/check-browser.cjs BENCH.json RUNAWAY.json SMOKE_DIR
 'use strict';
@@ -58,7 +59,8 @@ const cases = runaway.results.filter((r) => 'phase' in r);
 const ranCases = cases.map((r) => r.name);
 check(`runaway ran exactly ${RUNAWAY_CASES.join(', ')}`, same(ranCases, RUNAWAY_CASES), 'ran ' + ranCases.join(', '));
 for (const r of cases) {
-  check(`runaway ${r.name}: stopped (${r.phase})`, ['timeout', 'oom', 'crash', 'runtime-error'].includes(r.phase), r.phase);
+  const threw = r.phase === 'run' && r.statuses?.length > 0 && r.statuses.every((/** @type {string} */ s) => s === 'exception');
+  check(`runaway ${r.name}: stopped (${threw ? 'an exception in every example' : r.phase})`, threw || ['timeout', 'oom', 'crash', 'runtime-error'].includes(r.phase), r);
   check(`runaway ${r.name}: next run on the new worker works`, r.nextRunPhase === 'run', r.nextRunPhase);
 }
 check('page responsive after the runaway cases', runaway.tabResponsive === true, String(runaway.tabResponsive));

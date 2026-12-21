@@ -135,7 +135,10 @@ function serve() {
   const syntax = await run('main', head + 'parser = (\n', ['1']);
   check('a syntax error is a compile answer at line 6', syntax.answer.outcome?.phase === 'compile' && syntax.answer.outcome.diagnostics[0].line === 6, syntax.answer);
   const thrown = await run('main', head + 'parser :: Parsec String () Int\nparser = error "boom"\n', ['1']);
-  check('error is a runtime-error answer', thrown.answer.outcome?.phase === 'runtime-error' && /boom$/.test(thrown.answer.outcome.message), thrown.answer);
+  // An exception is the example's, not the run's: the run answers, and the
+  // example has status "exception" (docs/build-plan.md).
+  const thrownEx = thrown.answer.outcome?.phase === 'run' ? JSON.parse(thrown.answer.outcome.json).examples[0] : undefined;
+  check('error is the example\'s exception', thrownEx?.status === 'exception' && /boom$/.test(thrownEx.exception), thrown.answer);
   const unsafe = await run('main', head + 'import System.IO.Unsafe (unsafePerformIO)\nparser = digit\n', ['1']);
   check('unsafePerformIO is rejected', unsafe.answer.outcome?.phase === 'rejected', unsafe.answer);
   const arabic = await run('main', head + 'parser :: Parsec String () String\nparser = many1 digit <?> "رقم"\n', ['x']);
