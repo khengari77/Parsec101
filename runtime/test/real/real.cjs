@@ -36,11 +36,12 @@ function check(name, ok, detail) {
 /** @param {number} ms */
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
-// The Integer case, in its own process because the crash ends it.
-async function integerFoldr(/** @type {string} */ buildDir) {
-  const h = await boot({ build: buildDir, heap: '32M', stack: '4M' });
+// A stack overflow, in its own process because the crash ends it, and with a
+// 64K stack so it comes quickly (past -K4M it takes minutes).
+async function smallStack(/** @type {string} */ buildDir) {
+  const h = await boot({ build: buildDir, heap: '32M', stack: '64K' });
   h.crash.then((c) => { console.log('CRASH ' + c.kind); process.exit(0); });
-  await h.runtime.run({ runId: 1, source: head + 'parser :: Parsec String () Integer\nparser = return (foldr (+) 0 [1 .. 10000])\n', examples: ['x'] });
+  await h.runtime.run({ runId: 1, source: head + 'parser :: Parsec String () Int\nparser = return (foldr (+) 0 [1 .. 100000])\n', examples: ['x'] });
   console.log('NO CRASH');
   process.exit(0);
 }
@@ -66,7 +67,7 @@ async function loopingCompile(/** @type {string} */ buildDir) {
 }
 const LOOP_WAIT_MS = 6000;
 
-if (process.argv[2] === '--integer-foldr') integerFoldr(process.argv[3]);
+if (process.argv[2] === '--small-stack') smallStack(process.argv[3]);
 else if (process.argv[2] === '--looping-compile') loopingCompile(process.argv[3]);
 else (async () => {
   const [buildDir, smokeDir] = process.argv.slice(2);
@@ -74,12 +75,10 @@ else (async () => {
   const h = await boot({ build: buildDir, heap: '32M', stack: '4M' });
   /** @type {{ kind: string, reason: string } | null} */
   let crashed = null;
-  let expectCrash = false;
   // An unexpected crash ends the test at once, with what the REPL printed
   // last; otherwise the pending run would never answer.
   h.crash.then((c) => {
     crashed = c;
-    if (expectCrash) return;
     console.log('FAIL unexpected crash: ' + JSON.stringify(c) + '\n  last lines: ' + JSON.stringify(h.driver.lines.slice(-10)));
     process.exit(1);
   });
@@ -215,20 +214,18 @@ else (async () => {
   }
   check(`20 test-string edits leave no printed lines behind (${kept} characters)`, kept === 0, kept);
 
+  // Long Integer chains run on MicroHs's own stack (MicroHs #634). Before it
+  // each pending (+) took a C frame, and V8's stack ran out at about 1,000.
+  const sum = await run(head + 'parser :: Parsec String () Integer\nparser = return (foldr (+) 0 [1 .. 100000])\n', ['x']);
+  check('foldr over 100,000 Integers runs', sum.phase === 'run' && JSON.parse(sum.json).examples[0].value === '5000050000', sum);
+  const terms = await run(head + 'parser :: Parsec String () Integer\nparser = chainl1 (read <$> many1 digit) (char \'+\' >> return (+))\n', [Array(1000).fill('1').join('+')]);
+  check('chainl1 over 1,000 Integer terms runs', terms.phase === 'run' && JSON.parse(terms.json).examples[0].value === '1000', terms);
   check('no crash so far', crashed === null, crashed);
 
-  // Last: a stack overflow even -K4M can't hold is a crash of kind stack.
-  expectCrash = true;
-  const over = run(head + 'parser :: Parsec String () Int\nparser = return (foldr (+) 0 [1 .. 20000000])\n', ['x']);
-  const c = await Promise.race([h.crash, over.then((r) => ({ kind: 'no crash', reason: JSON.stringify(r) })), sleep(60000).then(() => ({ kind: 'hang', reason: '' }))]);
-  check('a deeper recursion crashes with kind stack', c.kind === 'stack', c);
-
-  // A recursion deep in C instead: foldr over Integers exhausts V8's own
-  // stack long before MicroHs's (at about 1,000 elements in Node). It must
-  // still be a crash of kind stack, in a fresh process.
-  const child = spawnSync(process.execPath, [__filename, '--integer-foldr', buildDir], { encoding: 'utf8', timeout: 120000 });
-  const line = (child.stdout || '').split('\n').find((l) => l.startsWith('CRASH '));
-  check('foldr over 10,000 Integers crashes with kind stack', line === 'CRASH stack', (child.stdout || '').slice(-300) + (child.stderr || '').slice(-300));
+  // A recursion deeper than MicroHs's stack is a crash of kind stack.
+  const overflow = spawnSync(process.execPath, [__filename, '--small-stack', buildDir], { encoding: 'utf8', timeout: 120000 });
+  const line = (overflow.stdout || '').split('\n').find((l) => l.startsWith('CRASH ') || l === 'NO CRASH');
+  check('a recursion deeper than the stack crashes with kind stack', line === 'CRASH stack', (overflow.stdout || '').slice(-300) + (overflow.stderr || '').slice(-300));
 
   const loop = spawnSync(process.execPath, [__filename, '--looping-compile', buildDir], { encoding: 'utf8', timeout: 120000 });
   check(`a looping compile is still compiling ${LOOP_WAIT_MS} ms after its cancel`, (loop.stdout || '').includes('STILL COMPILING'), (loop.stdout || '').slice(-300) + (loop.stderr || '').slice(-300));

@@ -29,6 +29,8 @@ The recycled column includes the runs that waited for a new worker's boot. Phase
 
 With `+RTS -K4M` (evaluation stack of 4M slots), `foldr (+) 0 [1 .. 1000000 :: Int]` runs and matches native `mhs`; Phase 0 died at 100,000. A `foldr` over about 1,000 or more `Integer`s still overflows, but in the browser's own native stack (`RangeError: Maximum call stack size exceeded`), not MicroHs's; a wasm build with native exception handling for `setjmp` didn't change that. The worker reports it as a crash of kind `stack` and the client boots a new worker (1.5 s in Chrome until the next answer). The UI can say why. This belongs with #17.
 
+Fixed upstream since: MicroHs #634 makes `Integer` a data type, so the chain is evaluated on MicroHs's own stack. At the pin `6fc23994`, in Node on the web build, `foldr (+) 0 [1 .. n]` over `Integer`s runs for n = 100,000 and 1,000,000, and an `Integer` `chainl1` over 30,000 terms runs; 10,000,000 is a clean MicroHs `stack overflow` (kind `stack`). `real.cjs` and the runtime e2e check that the long chains run.
+
 ### Left recursion can be cancelled
 
 Phase 0 expected the left-recursive parser to never yield. It does respond to Ctrl-C, in Node and in Chrome: the three runaway parsers (a spin, a memory hog, left recursion) all time out and the same worker answers the next run, with cancel latencies of 15 to 120 ms once they run.
@@ -65,5 +67,5 @@ Firefox results: see the `e2e-firefox.json` artifact of the first green CI run o
 ## Left open
 
 - Laptop and Safari numbers (#5).
-- `Integer` recursion depth (#17): a smaller native stack per frame, or a note in the UI.
+- `Integer` recursion depth (#17): fixed upstream by MicroHs #634, now in the pin.
 - Whether 20 compiles is the best recycle point; only 20 and never were measured, and the setting is one number.

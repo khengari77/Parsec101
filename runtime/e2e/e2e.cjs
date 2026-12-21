@@ -171,16 +171,23 @@ function serve() {
   record('cancelMs', cancelMs);
   check(`cancel stops a running loop (${cancelMs} ms)`, cancelled.answer.answer === 'cancelled' && cancelMs < 1500, cancelled.answer);
 
-  // A recursion deep in C exhausts the engine's stack: a crash of kind
-  // stack, and a new worker answers the next run.
+  // Long Integer chains run on MicroHs's own stack (MicroHs #634; before it
+  // each pending (+) took C stack and 1,000 of them crashed the worker).
+  const chain = await run('main', head + 'parser :: Parsec String () Integer\nparser = return (foldr (+) 0 [1 .. 100000])\n', ['x']);
+  check('foldr over 100,000 Integers runs', chain.answer.outcome?.phase === 'run' && JSON.parse(chain.answer.outcome.json).examples[0].value === '5000050000', chain.answer);
+  await drop('main');
+
+  // A recursion deeper than MicroHs's stack is a crash of kind stack, and a
+  // new worker answers the next run. A 64K stack, so the overflow is quick.
+  await page.evaluate(() => /** @type {any} */ (globalThis).p101.make('deep', { runTimeout: 20000, stack: '64K', recycleAfter: false, recycleAfterRuns: false }));
   const beforeCrash = await spawned();
-  const deep = await run('main', head + 'parser :: Parsec String () Integer\nparser = return (foldr (+) 0 [1 .. 100000])\n', ['x']);
-  check('foldr over 100,000 Integers crashes with kind stack', deep.answer.answer === 'crashed' && deep.answer.kind === 'stack', deep.answer);
-  const afterCrash = await run('main', good, ['123', 'x']);
+  const deep = await run('deep', head + 'parser :: Parsec String () Int\nparser = return (foldr (+) 0 [1 .. 1000000])\n', ['x']);
+  check('a recursion deeper than the stack crashes with kind stack', deep.answer.answer === 'crashed' && deep.answer.kind === 'stack', deep.answer);
+  const afterCrash = await run('deep', good, ['123', 'x']);
   check(`after a crash a new worker answers (${Math.round(afterCrash.ms)} ms)`, afterCrash.answer.outcome?.json === refJson, afterCrash.answer);
   record('afterCrashMs', afterCrash.ms);
   check('the crash started a new worker', (await spawned()) - beforeCrash === 1, (await spawned()) - beforeCrash);
-  await drop('main');
+  await drop('deep');
 
   // Recycling: after 2 compiles the idle worker is replaced, and the next run
   // is answered by the new one.
