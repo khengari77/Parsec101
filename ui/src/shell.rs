@@ -59,6 +59,23 @@ pub fn entry_for<'a>(
     examples.get(at).filter(|e| stale || e.input == text)
 }
 
+/// Hands out the test tabs' ids. Results are paired with tabs by id
+/// ([`entry_for`]), so no id is handed out twice in a page session, even
+/// after its tab is removed or the tabs are replaced.
+#[derive(Debug, Default)]
+pub struct TabIds {
+    next: u32,
+}
+
+impl TabIds {
+    /// A new id, above every id handed out before and every id in `tabs`.
+    pub fn take(&mut self, tabs: &[u32]) -> u32 {
+        let id = tabs.iter().map(|&t| t + 1).fold(self.next, u32::max);
+        self.next = id + 1;
+        id
+    }
+}
+
 /// The text the editor must take, if it differs from what it shows: the
 /// selected example's text (`None` when nothing is selected).
 #[must_use]
@@ -103,6 +120,41 @@ mod tests {
         assert_eq!(entry_for(&trace, &ids, 2, "cc", false), None);
         // A trace with fewer entries than tabs (it cannot happen, but no panic).
         assert_eq!(entry_for(&trace[..1], &ids, 2, "c", true), None);
+    }
+
+    #[test]
+    fn a_removed_tab_id_is_never_handed_out_again() {
+        let mut ids = TabIds::default();
+        let mut tabs: Vec<u32> = Vec::new();
+        for _ in 0..3 {
+            let id = ids.take(&tabs);
+            tabs.push(id);
+        }
+        assert_eq!(tabs, [0, 1, 2]);
+        let mut seen = tabs.clone();
+        // Remove the last tab, then add one: it must not take the removed
+        // tab's id, or it would show that tab's dimmed results as its own.
+        tabs.pop();
+        let added = ids.take(&tabs);
+        assert!(!seen.contains(&added), "the new tab took id {added}, used before");
+        tabs.push(added);
+        seen.push(added);
+        // A gallery load replaces the tabs: none of the new ones reuses an id.
+        let loaded: Vec<u32> = (0..3).map(|_| ids.take(&tabs)).collect();
+        assert!(
+            loaded.iter().all(|id| !seen.contains(id)),
+            "the gallery reused ids: {loaded:?}, used {seen:?}"
+        );
+        let mut unique = loaded.clone();
+        unique.dedup();
+        assert_eq!(unique, loaded);
+    }
+
+    #[test]
+    fn tab_ids_start_above_ids_from_elsewhere() {
+        let mut ids = TabIds::default();
+        assert_eq!(ids.take(&[4, 7]), 8);
+        assert_eq!(ids.take(&[]), 9);
     }
 
     fn span(name: &str, start: u64, end: u64, depth: u32) -> Span {

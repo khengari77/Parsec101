@@ -162,7 +162,7 @@ pub fn TestsPanel(
     });
     let focus = RwSignal::new(0u32);
     let add = move |_| {
-        let id = state.examples.with_untracked(|ex| ex.iter().map(|e| e.id).max().map_or(0, |m| m + 1));
+        let id = state.new_example_id();
         state.examples.update(|ex| ex.push(ExampleInput { id, text: String::new(), expect: Expect::None }));
         state.selected_example.set(id);
         focus.update(|f| *f += 1);
