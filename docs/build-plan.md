@@ -90,6 +90,8 @@ It prints the document on one line, between `@@BEGIN<nonce>@@` and `@@END<nonce>
 
 One JSON document per run is the only interface between the Haskell engine and the Rust UI. It is versioned, so either side can change behind it. Rust decodes it with serde; golden files pin its shape.
 
+Version 1 changed shape before the first deploy (`children` became `depth`, `status` gained `exception`) and kept its number: it was never released, and the UI, worker and harness deploy together behind hashed URLs. The first change to the shape after the first deploy makes it 2.
+
 A successful example:
 
 ```json
