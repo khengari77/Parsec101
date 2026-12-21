@@ -162,6 +162,22 @@ test('code in an interpolated string is checked', () => {
   assert.match(blank(head + 'x = s"${ 1 \f unsafePerformIO }"\n').split('\n')[2], /^x = +1 +$/);
 });
 
+test('many `${` left open take linear time, not quadratic', () => {
+  // Each is looked ahead from to the end of the module; this took 55 s and 7 s.
+  for (const src of [
+    head + 'x = s"' + '${'.repeat(20000) + '"\n',
+    head + Array.from({ length: 4000 }, (_, i) => 'x' + i + ' = s"${').join('\n') + '\n',
+  ]) {
+    const t0 = performance.now();
+    const d = check(src);
+    const ms = performance.now() - t0;
+    assert.ok(ms < 2000, src.length + ' characters took ' + Math.round(ms) + ' ms');
+    assert.deepStrictEqual(d.map((x) => x.message), ['there are too many `${` here for the playground to check the module']);
+  }
+  // A few are fine: MicroHs takes them as part of the string.
+  assert.deepStrictEqual(check(head + 'parser = string s"$${ a" <|> string s"${ b"\n'), []);
+});
+
 test('an import after `where` on the same line is checked', () => {
   assert.deepStrictEqual(at('module UserParser (parser) where import System.IO.Unsafe\n'), [[1, 41]]);
 });
