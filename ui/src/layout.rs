@@ -466,9 +466,13 @@ pub fn RailSection(
     /// Start folded.
     #[prop(optional)]
     collapsed: bool,
+    /// Whether it is open, for a body that costs something to fill only
+    /// while it shows (then `collapsed` is ignored).
+    #[prop(optional)]
+    open: Option<RwSignal<bool>>,
     children: Children,
 ) -> impl IntoView {
-    let open = RwSignal::new(!collapsed);
+    let open = open.unwrap_or_else(|| RwSignal::new(!collapsed));
     view! {
         <section class="p101-rail-section" data-panel=panel>
             <button

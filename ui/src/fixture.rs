@@ -15,7 +15,7 @@
 
 use crate::state::{AppState, RunPhase, RunResult, RunState, TraceRun};
 use leptos::prelude::*;
-use trace_contract::TraceDoc;
+use std::sync::Arc;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
@@ -62,8 +62,7 @@ async fn try_load(state: AppState, name: &str) -> Result<(), String> {
     }
     let json =
         fetch_text(&format!("fixtures/golden/{name}.json")).await.ok_or("the golden file didn't load")?;
-    let doc: TraceDoc =
-        serde_json::from_str(&json).map_err(|e| format!("the golden file didn't decode: {e}"))?;
+    let doc = crate::trace::decode(&json).map_err(|e| format!("the golden file didn't decode: {e}"))?;
     let dir = format!("fixtures/grammars/{name}");
     let source =
         fetch_text(&format!("{dir}/UserParser.hs.txt")).await.ok_or("the grammar's source didn't load")?;
@@ -85,7 +84,7 @@ async fn try_load(state: AppState, name: &str) -> Result<(), String> {
         limit: state.options.with_untracked(|o| o.limit),
         cap: state.options.with_untracked(|o| o.cap),
     });
-    state.last_trace.set(Some(doc.clone()));
+    state.last_trace.set(Some(Arc::clone(&doc)));
     state.run.set(RunState { phase: RunPhase::Done(RunResult::Trace(doc)), ..RunState::default() });
     Ok(())
 }

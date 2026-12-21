@@ -70,6 +70,27 @@ test('a result of another harness version is a runtime-error', () => {
   assert.strictEqual(engine.result(['@@BEGINN@@{"version":1,"examples":[]}@@ENDN@@'], 'N').phase, 'run');
 });
 
+test('the version is read from the head of the trace, without parsing all of it', () => {
+  // The client decodes the trace anyway; parsing it here too cost a second
+  // pass over megabytes of JSON.
+  const parse = JSON.parse;
+  JSON.parse = () => { throw new Error('JSON.parse called'); };
+  try {
+    const ok = engine.result(['@@BEGINN@@{"version":1,"phase":"run","examples":[]}@@ENDN@@'], 'N');
+    assert.deepStrictEqual(ok, { phase: 'run', json: '{"version":1,"phase":"run","examples":[]}' });
+    const old = engine.result(['@@BEGINN@@{"version":0,"examples":[]}@@ENDN@@'], 'N');
+    assert.strictEqual(old.phase, 'runtime-error');
+    assert.strictEqual(old.phase === 'runtime-error' && old.message, 'the harness printed JSON of another version');
+    for (const bad of ['[]', 'not json', '{"examples":[],"version":1}', '{"version":"1"}', '{"version":12,']) {
+      const r = engine.result(['@@BEGINN@@' + bad + '@@ENDN@@'], 'N');
+      assert.strictEqual(r.phase, 'runtime-error', bad);
+    }
+    assert.strictEqual(engine.result(['@@BEGINN@@{"version":10}@@ENDN@@'], 'N').phase, 'runtime-error');
+  } finally {
+    JSON.parse = parse;
+  }
+});
+
 test('an examples-only edit skips the import and says the module was already compiled', async () => {
   const { runtime, log } = setup();
   await run(runtime, { runId: 1, source: GOOD, examples: ['1'] });

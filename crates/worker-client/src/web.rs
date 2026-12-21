@@ -10,7 +10,7 @@
 //!
 //! Dropping the last clone of a [`Client`] terminates its workers.
 
-use crate::protocol::{CrashKind, DecodeError, RunId, decode_from_worker, encode};
+use crate::protocol::{CrashKind, DecodeError, RunId, decode_from_worker_with, encode};
 use crate::supervisor::{Answer, Command, Config, Millis, ReadyInfo, Request, Status, Supervisor, WorkerId};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -237,11 +237,20 @@ fn spawn(inner: &Rc<RefCell<Inner>>, id: WorkerId) -> Result<(), String> {
     let me_msg = me.clone();
     let on_message = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |e: web_sys::MessageEvent| {
         let Some(inner) = me_msg.upgrade() else { return };
-        // The worker posts plain objects; JSON is the protocol's form.
-        let text = js_sys::JSON::stringify(&e.data()).ok().and_then(|s| s.as_string()).unwrap_or_default();
+        // The worker posts plain objects; JSON is the protocol's form. A
+        // run result's trace, a string of megabytes, is taken out first and
+        // passed apart: stringifying it would escape every quote in it only
+        // for the decode to unescape them again.
+        let data = e.data();
+        let key = JsValue::from_str("json");
+        let trace = js_sys::Reflect::get(&data, &key).ok().and_then(|v| v.as_string());
+        if trace.is_some() {
+            let _ = js_sys::Reflect::delete_property(data.unchecked_ref::<js_sys::Object>(), &key);
+        }
+        let text = js_sys::JSON::stringify(&data).ok().and_then(|s| s.as_string()).unwrap_or_default();
         let cmds = {
             let mut i = inner.borrow_mut();
-            match decode_from_worker(&text) {
+            match decode_from_worker_with(&text, trace) {
                 Ok(msg) => i.sup.message(now(), id, msg),
                 Err(DecodeError::Version(v)) => i.sup.worker_error(
                     now(),

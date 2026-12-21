@@ -28,16 +28,18 @@ use leptos::prelude::*;
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
-use trace_contract::TraceDoc;
 use wasm_bindgen::JsCast;
 use worker_client::protocol::{CrashKind, Engine, Outcome, RunOptions};
 use worker_client::supervisor::{Answer, Config, Request, Status};
 use worker_client::web::Client;
 
-/// The last answer, as pretty JSON, for debugging (status panel).
+/// The last answer, for debugging (status panel). Kept as it came and
+/// formatted only while the panel is open: pretty-printing every answer,
+/// with its trace of megabytes escaped inside, cost as much as decoding it.
 #[derive(Clone, Copy)]
-pub struct RawAnswer(pub RwSignal<Option<String>>);
+pub struct RawAnswer(pub RwSignal<Option<Answer>>);
 
 /// Live figures for the status bar while a run is in flight. Kept out of
 /// `AppState::run` so the 10 Hz tick doesn't wake every panel.
@@ -417,22 +419,22 @@ fn compiled(rt: &Rt, sid: edit_timing::RunId, ok: bool) {
 }
 
 /// How an answer ends the run, for the scheduler and for the panels.
-fn classify(answer: Answer) -> (Ended, RunResult) {
+/// The trace is decoded here, once, into the `Arc` every panel shares; the
+/// answer itself is kept for the raw-answer panel.
+fn classify(answer: &Answer) -> (Ended, RunResult) {
     match answer {
-        Answer::Done { outcome: Outcome::Run { json }, .. } => {
-            match serde_json::from_str::<TraceDoc>(&json) {
-                Ok(doc) => (Ended::Ran, RunResult::Trace(doc)),
-                Err(e) => (Ended::RuntimeError, RunResult::Internal(format!("the trace didn't decode: {e}"))),
-            }
-        }
+        Answer::Done { outcome: Outcome::Run { json }, .. } => match crate::trace::decode(json) {
+            Ok(doc) => (Ended::Ran, RunResult::Trace(doc)),
+            Err(e) => (Ended::RuntimeError, RunResult::Internal(format!("the trace didn't decode: {e}"))),
+        },
         Answer::Done { outcome: Outcome::Compile { diagnostics, .. }, .. } => {
-            (Ended::CompileError, RunResult::Compile(diagnostics))
+            (Ended::CompileError, RunResult::Compile(diagnostics.clone()))
         }
         Answer::Done { outcome: Outcome::RuntimeError { message, .. }, .. } => {
-            (Ended::RuntimeError, RunResult::Runtime(message))
+            (Ended::RuntimeError, RunResult::Runtime(message.clone()))
         }
         Answer::Done { outcome: Outcome::Rejected { diagnostics }, .. } => {
-            (Ended::CompileError, RunResult::Rejected(diagnostics))
+            (Ended::CompileError, RunResult::Rejected(diagnostics.clone()))
         }
         // A cancel, the user's or ours for a newer state. The worker keeps
         // its module, so the next test-string edit needs no compile. A
@@ -442,8 +444,8 @@ fn classify(answer: Answer) -> (Ended, RunResult) {
             (Ended::Cancelled, RunResult::Cancelled)
         }
         Answer::TimedOut => (Ended::Timeout, RunResult::TimedOut),
-        Answer::Crashed { kind, reason } => (Ended::Crash, RunResult::Crashed(crash_message(kind, &reason))),
-        Answer::Broken { reason } => (Ended::Crash, RunResult::Broken(reason)),
+        Answer::Crashed { kind, reason } => (Ended::Crash, RunResult::Crashed(crash_message(*kind, reason))),
+        Answer::Broken { reason } => (Ended::Crash, RunResult::Broken(reason.clone())),
     }
 }
 
@@ -483,11 +485,9 @@ fn ms(t: f64) -> serde_json::Value {
 }
 
 fn done(rt: &Rt, sid: edit_timing::RunId, answer: Answer) {
-    let raw_json = serde_json::to_string_pretty(&answer).ok();
     {
         let mut r = rt.borrow_mut();
         let Some(f) = r.flight.take_if(|f| f.sid == sid) else { return };
-        r.raw.0.set(raw_json);
         let now = clock();
         // The worker's own timings when it answered (write, compile, run,
         // total, inside the worker); otherwise measured here. The wait for a
@@ -510,7 +510,8 @@ fn done(rt: &Rt, sid: edit_timing::RunId, answer: Answer) {
         if sent - f.requested >= 1.0 {
             timings.insert("boot".into(), ms(sent - f.requested));
         }
-        let (ended, mut result) = classify(answer);
+        let (ended, mut result) = classify(&answer);
+        r.raw.0.set(Some(answer));
         if r.loaded {
             result = after_load(result);
         }
@@ -611,7 +612,7 @@ fn render(rt: &Rt, now: f64) {
         r.trace_id = trace_id;
         if let Some(Finished { result: RunResult::Trace(doc), on, .. }) = &r.results {
             state.trace_run.set(on.clone());
-            state.last_trace.set(Some(doc.clone()));
+            state.last_trace.set(Some(Arc::clone(doc)));
         }
     }
     let stale = view.results.is_some_and(|s| s.stale);

@@ -33,6 +33,8 @@ mod state;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod supersede;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod trace;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod verdict;
 
 #[cfg(target_arch = "wasm32")]

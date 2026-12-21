@@ -257,9 +257,30 @@ pub fn encode(msg: &ToWorker) -> String {
 /// [`DecodeError::Version`] for another protocol version,
 /// [`DecodeError::Invalid`] for anything malformed.
 pub fn decode_from_worker(json: &str) -> Result<FromWorker, DecodeError> {
-    let value = head(json)?;
-    let msg: FromWorker = serde_json::from_value(value).map_err(|e| DecodeError::Invalid(e.to_string()))?;
+    decode_from_worker_with(json, None)
+}
+
+/// Decodes a message from the worker whose `json` field, the trace of a
+/// `run` result, was taken out and passed apart as `trace`. The trace can be
+/// megabytes: the client reads it straight from the posted object and moves
+/// it into the message, instead of escaping it into `text` and unescaping it
+/// again. `trace` of `None` is [`decode_from_worker`].
+///
+/// # Errors
+/// As [`decode_from_worker`].
+pub fn decode_from_worker_with(text: &str, trace: Option<String>) -> Result<FromWorker, DecodeError> {
+    let mut value = head(text)?;
+    // serde copies every string of a flattened field (`outcome`), so the
+    // trace goes in after decoding, in the place of an empty one.
+    if let (Some(_), Some(o)) = (&trace, value.as_object_mut()) {
+        o.insert("json".into(), serde_json::Value::String(String::new()));
+    }
+    let mut msg: FromWorker =
+        serde_json::from_value(value).map_err(|e| DecodeError::Invalid(e.to_string()))?;
     check_from_worker(&msg)?;
+    if let (Some(trace), FromWorker::Result { outcome: Outcome::Run { json }, .. }) = (trace, &mut msg) {
+        *json = trace;
+    }
     Ok(msg)
 }
 

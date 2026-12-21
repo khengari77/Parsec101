@@ -360,15 +360,21 @@ pub fn StatusPanel() -> impl IntoView {
     }
 }
 
-/// The worker's last answer as JSON, folded, for debugging.
+/// The worker's last answer as JSON, folded, for debugging. Formatted only
+/// while open: the answer holds the whole trace as a string.
 #[component]
 pub fn RawAnswerPanel() -> impl IntoView {
     let raw = use_context::<RawAnswer>();
+    let open = RwSignal::new(false);
+    let text = move || {
+        if !open.get() {
+            return String::new();
+        }
+        raw.and_then(|r| r.0.with(|a| serde_json::to_string_pretty(a.as_ref()?).ok())).unwrap_or_default()
+    };
     view! {
-        <RailSection title="Raw answer" panel="raw-answer" collapsed=true>
-            <pre class="p101-value" data-testid="raw-answer">
-                {move || raw.and_then(|r| r.0.get()).unwrap_or_default()}
-            </pre>
+        <RailSection title="Raw answer" panel="raw-answer" open=open>
+            <pre class="p101-value" data-testid="raw-answer">{text}</pre>
         </RailSection>
     }
 }
