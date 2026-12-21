@@ -8,17 +8,16 @@ Six phases, each closed by an exit gate. Progress is tracked in issue #21. Revis
 | --- | --- | --- | --- |
 | 0. Feasibility spike | MicroHs and parsec running in a browser worker, timed | The latency budget below is met, or a fallback is chosen | Done (#13): fallback zone, MicroHs stays |
 | 1. parsec-traced engine | The fork, the harness and the JSON trace v1 | parsec's tasty suite passes on the fork under GHC; the fork builds under MicroHs; trace invariants hold; golden files for a grammar corpus decode with the Rust types; the trace's cost is measured in the browser build | Built (#23, #25, #26). Left: the cost write-up and the #17 reports |
-| 2. Browser runtime | Worker on a versioned protocol, timeouts, cancel, heap and spare policy, worker client in Rust | Headless Chrome and Firefox give the same JSON as native GHC on the corpus, apart from the differences documented under #17 | Built in PR #24, being brought up to date with `main` |
-| 3. UI MVP | Leptos shell, CodeMirror source and test-string editors, the edit timing wired in, span highlights, badges | Paste-and-run works end to end in Chrome and Firefox; the edit waits are tuned on a laptop | Edit timing crates done (#16); the rest not started |
-| 4. Trace and error views | Match tab, Trace timeline with scrubber, Error tab with commit/rewind markers, unit-test row | Views agree with the trace on the corpus; emoji and Arabic highlight correctly | Not started |
+| 2. Browser runtime | Worker on a versioned protocol, timeouts, cancel, heap and spare policy, worker client in Rust | Headless Chrome and Firefox give the same JSON as native GHC on the corpus, apart from the differences documented under #17 | Done (#24): the gate passes in Chrome and Firefox in CI |
+| 3. UI MVP | Leptos shell, CodeMirror source and test-string editors, the edit timing wired in, span highlights, badges | Paste-and-run works end to end in Chrome and Firefox; the edit waits are tuned on a laptop | Edit timing crates done (#16). A first full build, the 24-hour MVP, is on the `ui-mvp` branch: editors, badges, highlights and the worker, end to end. Left: Firefox, the laptop tuning, review |
+| 4. Trace and error views | Match tab, Trace timeline with scrubber, Error tab with commit/rewind markers, unit-test row | Views agree with the trace on the corpus; emoji and Arabic highlight correctly | Started on `ui-mvp`: match tree, error panel, a step debugger, explanation and unit-test rows, all from the trace v1. Not yet checked against the gate |
 | 5. Release | Permalinks, CSP, FFI/`unsafePerformIO` rejection, service worker, third-party notices, static host, latency in CI | Public deploy, offline after first visit, CI records size and latency | Size budgets already in CI |
 
 ## Order of work
 
 1. **Close Phase 1**: the trace's cost in `docs/phase1-results.md`, what the browser build supports in `docs/supported-subset.md`, and the remaining MicroHs reports (#17).
-2. **Merge Phase 2** (PR #24): its runtime reads the trace v1 since the merge of `main`, and its gate runs in Chrome and Firefox in CI.
-3. **A thin Phase 3 slice first**: one source editor, one test string, the badges and the span highlights, on the real runtime. It is the first time the whole path runs end to end, so it comes before the rest of Phase 3 and before any Phase 4 view.
-4. **Speed, alongside**, in MicroHs upstream, where two fixes have already landed (#629, #631). Speed is the main product risk now: a code edit of the JSON grammar still takes about 1.2 s, the REPL gets about 14 ms slower with every compile (the runtime replaces the worker after 20), and with the trace at its default cap a warm edit of the expression grammar takes about 2 s in CI's Chrome. The per-compile slowdown comes first, then #15.
+2. **Phase 3 and a first cut of Phase 4, as one MVP** (branch `ui-mvp`), built in parallel for a demo instead of the thin slice this list first planned. It runs the whole path end to end, so the thin slice is no longer needed. Next: review it, merge it, then check it against both gates: Firefox, the laptop waits, and the corpus agreement for the views.
+3. **Speed, alongside**, in MicroHs upstream, where two fixes have already landed (#629, #631). Speed is the main product risk now: a code edit of the JSON grammar still takes about 1.2 s, the REPL gets about 14 ms slower with every compile (the runtime replaces the worker after 20), and with the trace at its default cap a warm edit of the expression grammar takes about 2 s in CI's Chrome. On a laptop held at 0.9 GHz by power saving, a warm JSON run takes 2.4 s in Node and about 4 s in the UI. The per-compile slowdown comes first, then #15.
 
 ## Phase 1: what the gate checks
 
@@ -28,7 +27,7 @@ Six phases, each closed by an exit gate. Progress is tracked in issue #21. Revis
 - **Trace cost.** Measured on the browser build: the default cap is 2000 events, set from those numbers. The write-up is the last Phase 1 item.
 - **Differences from GHC** (#17). `Double` conversion is correctly rounded since MicroHs 0.18.3.0 (#27). `Int` stays 32 bits in the browser, as on GHC's own wasm32 backend, and the playground says so.
 
-## Phase 2: what PR #24 adds
+## Phase 2: what PR #24 added
 
 The worker owns one MicroHs instance and speaks protocol v1 (`docs/runtime-protocol.md`); the Rust worker client (`crates/worker-client`) handles the queue, timeouts, cancelling, crashes, recycling and the heap. Two runtime findings shaped it: a Ctrl-C outside an evaluation ends MicroHs's REPL, so cancels are sent only while the harness runs; and every compile makes later edits slower, so an idle worker is replaced after 20 compiles. Results in `docs/phase2-results.md`. Still open from it: laptop and Safari numbers, the `Integer` recursion depth (#17), and whether 20 compiles is the best recycle point.
 
@@ -71,5 +70,6 @@ Phase 0 measured on a cloud VM, not a laptop, and only in Chrome. Firefox, Safar
 - **Phase 2 built** in PR #24, alongside Phase 1, as the first revision allowed.
 - **`Int` and `Double` decided**, and the heap, spare and cancel decisions taken as PR #24 recommended.
 - **Order of work** now puts a thin end-to-end slice before the rest of the UI, and names speed as the main risk, worked on in MicroHs upstream.
+- **Later the same day:** PR #24 merged, so Phase 2 is done. The UI was then built as a 24-hour MVP on `ui-mvp` (Phase 3 and a first cut of Phase 4) in place of the thin slice.
 
 The first revision, earlier the same day, closed Phase 0, let Phases 1 and 2 run in parallel, moved edit timing out of Phase 3, and added the Phase 1 cost and `Int`/`Double` items, headless Firefox in Phase 2's gate, laptop tuning in Phase 3's, and the notices and host to Phase 5.
