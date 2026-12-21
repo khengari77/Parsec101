@@ -213,6 +213,9 @@ else (async () => {
     kept = Math.max(kept, h.driver.lines.reduce((/** @type {number} */ n, /** @type {string} */ l) => n + l.length, 0));
   }
   check(`20 test-string edits leave no printed lines behind (${kept} characters)`, kept === 0, kept);
+  // MicroHs reads and rewrites all of its history file for every line typed.
+  const history = /** @type {any} */ (globalThis).Module.FS.readFile('/home/web_user/.mhsi').length;
+  check(`the REPL's history file stays empty (${history} bytes)`, history === 0, history);
 
   // Long Integer chains run on MicroHs's own stack (MicroHs #634). Before it
   // each pending (+) took a C frame, and V8's stack ran out at about 1,000.
