@@ -438,7 +438,9 @@ fn classify(answer: Answer) -> (Ended, RunResult) {
 fn crash_message(kind: CrashKind, reason: &str) -> String {
     let why = match kind {
         CrashKind::Oom => "it ran out of memory",
-        CrashKind::Stack => "its stack overflowed (recursion too deep, such as foldr over millions of elements)",
+        CrashKind::Stack => {
+            "its stack overflowed (recursion too deep, such as foldr over millions of elements)"
+        }
         CrashKind::Trap | CrashKind::Exit => "the runtime stopped",
         CrashKind::Load => "the runtime failed to load",
         CrashKind::Protocol | CrashKind::Internal => "the worker failed",
