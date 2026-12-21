@@ -344,6 +344,17 @@ pub fn StatusPanel() -> impl IntoView {
                 }}
                 <span>{move || format!("cap {}", state.options.with(|o| o.cap).unwrap_or(DEFAULT_CAP))}</span>
                 <span>"MicroHs · wasm worker"</span>
+                // A file next to index.html (ui/scripts/stage-build.sh), so a
+                // relative link works under any sub-path.
+                <a
+                    href="THIRD_PARTY_NOTICES.txt"
+                    target="_blank"
+                    rel="noopener"
+                    data-testid="licences"
+                    title="Third-party components and their licences"
+                >
+                    "Licences"
+                </a>
             </span>
         </footer>
     }

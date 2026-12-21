@@ -192,6 +192,11 @@ async function worker(browser, origin) {
   const first = await marks(page);
   await check(`boot: the default grammar runs (${ms} ms)`, w === 'ok', await statusText(page));
   await check('boot: span marks in the test string', first.length > 0, first.length);
+  // The status bar's Licences link, resolved against the page, so under --base too.
+  const href = await page.locator('[data-testid="licences"]').evaluate((a) => /** @type {HTMLAnchorElement} */ (a).href).catch(() => '');
+  const notices = href ? await page.request.get(href) : null;
+  const noticesText = notices && notices.ok() ? await notices.text() : '';
+  await check('status bar: the Licences link opens THIRD_PARTY_NOTICES.txt', noticesText.startsWith('Third-party notices'), href);
 
   // 2. A new test string: it runs again, and the marks follow it.
   const tests = page.locator('[data-panel="tests"] .cm-content').first();

@@ -56,7 +56,9 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
-          cache-dependency-path: ui/e2e/package-lock.json
+          cache-dependency-path: |
+            ui/e2e/package-lock.json
+            ui/js/package-lock.json
       - name: Rust ${{ env.RUST_TOOLCHAIN }} with wasm32
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
@@ -79,6 +81,9 @@ jobs:
           PUBLIC_URL: ${{ steps.url.outputs.public-url }}
         run: |
           source ci/budgets.env
+          # The CodeMirror packages, for their licence texts in THIRD_PARTY_NOTICES.txt
+          # (ui/scripts/stage-build.sh); check-static-bundle.sh refuses a site without them.
+          npm ci --prefix ui/js --no-audit --no-fund
           (cd ui && trunk build --release --locked --public-url "$PUBLIC_URL" --dist "$RUNNER_TEMP/site")
           # trunk 0.22 leaves its build lock in the dist; it is not part of the site.
           rm -f "$RUNNER_TEMP/site/.trunk-lock"
