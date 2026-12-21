@@ -33,10 +33,12 @@
    * The harness prints @@BEGIN<nonce>@@<json>@@END<nonce>@@ on one line and
    * escapes every '@' inside the JSON, so neither the JSON nor anything the
    * parser prints itself (Debug.Trace) can contain this run's markers. The
-   * result is the last line that ends with the end marker, from its last
-   * begin marker. A line with the begin marker and no end marker means the
-   * parser threw while the harness printed: a runtime error, never a partial
-   * result.
+   * harness empties ex/nonce before the parser runs, so even a parser that
+   * gets IO past the guard can't read the nonce (files() writes it again
+   * for every run). The result is the last line that ends with the end
+   * marker, from its last begin marker. A line with the begin marker and no
+   * end marker means the parser threw while the harness printed: a runtime
+   * error, never a partial result.
    * @param {string[]} lines what `Harness.main` printed
    * @param {string} nonce
    * @returns {{ phase: 'run', json: string } | { phase: 'runtime-error', message: string, output: string[] }}
