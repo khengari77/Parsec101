@@ -28,8 +28,9 @@
 //   * a character this JavaScript engine does not know (general category
 //     Cn), where the lexer has to ask what kind of character it is: MicroHs's
 //     Unicode tables may be newer, and might call it a symbol;
-//   * a module nesting `(#` so deeply that checking it would take too long
-//     (MicroHs looks ahead from every `(#` for its `#)`).
+//   * a module with so many `(#` that checking it would take too long
+//     (MicroHs looks ahead from every `(#` for its `#)`, and from there
+//     looks ahead again from each `(#` it meets, nested or not).
 //
 // Positions are those of the editor: lines from 1, columns counting code
 // points from 1 (a tab is one column).
@@ -177,12 +178,14 @@
       this.nextId = 1;
     }
 
-    // Out of steps: the look-ahead from `(#` is to blame when there is one,
-    // as it lexes text again; else the look-ahead from `${`.
+    // Out of steps or of look-ahead depth: the look-ahead from `(#` is to
+    // blame when there is one, as it lexes text again; else the look-ahead
+    // from `${`. Look-aheads chain through every `(#` they meet, so `(# a )`
+    // repeated, with nothing nested, runs out too.
     /** @param {number} at */
     tooMany(at) {
       if (!this.hashes.length) return new Refuse(at, TOO_MANY_INTERPS);
-      return new Refuse(this.hashes[0], '`(#` is nested too deeply here for the playground to check the module');
+      return new Refuse(this.hashes[0], 'there are too many `(#` here for the playground to check the module');
     }
 
     // MicroHs's hashClose: from just after `(#`, look for an adjacent `#` `)`

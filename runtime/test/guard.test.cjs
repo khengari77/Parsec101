@@ -198,6 +198,12 @@ test('(# follows MicroHs: a comment after it when #) closes it', () => {
   assert.deepStrictEqual(at('(#'.repeat(20000)).length, 1, 'too many (# to check');
 });
 
+test('many `(#` with nothing nested are refused as too many, not as nested', () => {
+  // Each `(#` looks ahead past the next one, so the look-aheads chain.
+  assert.deepStrictEqual(check('x = ' + '(# a ) '.repeat(5000)),
+    [{ line: 1, column: 5, message: 'there are too many `(#` here for the playground to check the module' }]);
+});
+
 test('characters this browser does not know are refused in code', () => {
   const d = check(head + 'x = 1 \u0378 2\n');
   assert.deepStrictEqual(d.map((x) => [x.line, x.column]), [[3, 7]]);
