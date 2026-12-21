@@ -338,12 +338,14 @@ export class P101Editor {
   setText(text) {
     if (text === this.getText()) return;
     const head = Math.min(this.view.state.selection.main.head, text.length);
+    // One Text for the change and the marks, split into lines once.
+    const doc = this.view.state.toText(text);
     this.quiet = true;
     try {
       // The marks last set may have been meant for this text (Leptos can
       // sync marks before text), so build them again against it.
-      const effects = this.hasMarks() ? [setMarksEffect.of(buildMarks(EditorState.create({ doc: text }).doc, this.spans, this.top))] : [];
-      this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: text }, selection: { anchor: head }, effects });
+      const effects = this.hasMarks() ? [setMarksEffect.of(buildMarks(doc, this.spans, this.top))] : [];
+      this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: doc }, selection: { anchor: head }, effects });
     } finally {
       this.quiet = false;
     }

@@ -85,6 +85,26 @@ pub fn combine(spans: &[Mark], top: &[Mark]) -> Vec<Mark> {
     out
 }
 
+/// The text the editor last reported, so that `CodeEditor` doesn't hand it
+/// straight back: the editor has it already, and `set_text` would copy the
+/// whole text to JS and back to compare it, on every keystroke.
+#[derive(Debug, Default)]
+pub struct Echo(Option<String>);
+
+impl Echo {
+    /// The editor reported `text`.
+    pub fn heard(&mut self, text: &str) {
+        self.0 = Some(text.to_owned());
+    }
+
+    /// Whether the text signal holding `text` only echoes the editor's last
+    /// report. Once per report: after it, or when something else set the
+    /// signal, the editor must be told.
+    pub fn is_echo(&mut self, text: &str) -> bool {
+        self.0.take().is_some_and(|heard| heard == text)
+    }
+}
+
 /// How bad a diagnostic is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -170,6 +190,21 @@ mod tests {
             out.push(m);
         }
         out
+    }
+
+    #[test]
+    fn the_editors_own_text_is_not_sent_back() {
+        let mut echo = Echo::default();
+        // Text set elsewhere goes to the editor.
+        assert!(!echo.is_echo("a"));
+        echo.heard("ab");
+        assert!(echo.is_echo("ab"));
+        // Only once: the same text set again later is someone else's.
+        assert!(!echo.is_echo("ab"));
+        // Set elsewhere between the report and the effect.
+        echo.heard("abc");
+        assert!(!echo.is_echo("x"));
+        assert!(!echo.is_echo("abc"));
     }
 
     #[test]

@@ -11,7 +11,7 @@
 //!
 //! Offsets are UTF-16 code units, see [`super::marks`].
 
-use super::marks::{EditorDiagnostic, Mark, pack};
+use super::marks::{Echo, EditorDiagnostic, Mark, pack};
 use leptos::html::Div;
 use leptos::prelude::*;
 use serde::Serialize;
@@ -284,9 +284,12 @@ pub fn CodeEditor(
     let editor: Rc<RefCell<Option<Editor>>> = Rc::default();
     // Set once the editor exists, so the effects below run again then.
     let ready = RwSignal::new(false);
+    // What the editor last sent, so the text effect doesn't send it back.
+    let echo: Rc<RefCell<Echo>> = Rc::default();
 
     {
         let editor = editor.clone();
+        let echo = echo.clone();
         Effect::new(move |_| {
             let Some(el) = node.get() else { return };
             if editor.borrow().is_some() {
@@ -301,7 +304,11 @@ pub fn CodeEditor(
                 label: label.clone(),
                 variant,
             };
-            let mut ed = Editor::new(&el, &options, move |t| text.set(t));
+            let echo = echo.clone();
+            let mut ed = Editor::new(&el, &options, move |t| {
+                echo.borrow_mut().heard(&t);
+                text.set(t);
+            });
             if let Some(cb) = on_mark {
                 ed.on_mark(move |event, span| cb.run((event, span)));
             }
@@ -317,10 +324,11 @@ pub fn CodeEditor(
     };
     let w = with_editor.clone();
     Effect::new(move |_| {
-        let t = text.get();
-        if ready.get() {
-            w(&|ed| ed.set_text(&t));
-        }
+        text.with(|t| {
+            if ready.get() && !echo.borrow_mut().is_echo(t) {
+                w(&|ed| ed.set_text(t));
+            }
+        });
     });
     let w = with_editor.clone();
     Effect::new(move |_| {
