@@ -19,6 +19,7 @@
 //! queue a microtask, so nothing here is re-entered while it holds the
 //! runtime's `RefCell`.
 
+use crate::raw::Raw;
 use crate::state::{AppState, Options, RunPhase, RunResult, RunState, TraceRun};
 use crate::supersede::{Act, InFlight, RUN_TIMEOUT_MS, RecentCompiles};
 use edit_timing::{
@@ -35,11 +36,18 @@ use worker_client::protocol::{CrashKind, Engine, Outcome, RunOptions};
 use worker_client::supervisor::{Answer, Config, Request, Status};
 use worker_client::web::Client;
 
-/// The last answer, for debugging (status panel). Kept as it came and
-/// formatted only while the panel is open: pretty-printing every answer,
-/// with its trace of megabytes escaped inside, cost as much as decoding it.
-#[derive(Clone, Copy)]
-pub struct RawAnswer(pub RwSignal<Option<Answer>>);
+/// The last answer, for debugging (status panel), formatted only while the
+/// panel is open: pretty-printing every answer, with its trace of megabytes
+/// escaped inside, cost as much as decoding it. Its trace is kept only while
+/// the panel is open too ([`Raw`]).
+/// The default has no answer and the panel closed.
+#[derive(Clone, Copy, Default)]
+pub struct RawAnswer {
+    /// The answer.
+    pub answer: RwSignal<Option<Raw>>,
+    /// Whether the panel is open.
+    pub open: RwSignal<bool>,
+}
 
 /// Live figures for the status bar while a run is in flight. Kept out of
 /// `AppState::run` so the 10 Hz tick doesn't wake every panel.
@@ -233,7 +241,7 @@ type Rt = Rc<RefCell<Runtime>>;
 /// or the options change, or `state.run_now` is notified. Call once,
 /// inside `App`.
 pub fn start(state: AppState) {
-    let raw = RawAnswer(RwSignal::new(None));
+    let raw = RawAnswer::default();
     provide_context(raw);
     let clock = RunClock { elapsed: RwSignal::new(None) };
     provide_context(clock);
@@ -412,7 +420,7 @@ fn compiled(rt: &Rt, sid: edit_timing::RunId, ok: bool, cached: bool) {
 
 /// How an answer ends the run, for the scheduler and for the panels.
 /// The trace is decoded here, once, into the `Arc` every panel shares; the
-/// answer itself is kept for the raw-answer panel.
+/// answer itself goes to the raw-answer panel.
 fn classify(answer: &Answer) -> (Ended, RunResult) {
     match answer {
         Answer::Done { outcome: Outcome::Run { json }, .. } => match crate::trace::decode(json) {
@@ -503,7 +511,7 @@ fn done(rt: &Rt, sid: edit_timing::RunId, answer: Answer) {
             timings.insert("boot".into(), ms(sent - f.requested));
         }
         let (ended, mut result) = classify(&answer);
-        r.raw.0.set(Some(answer));
+        r.raw.answer.set(Some(Raw::new(answer, r.raw.open.get_untracked())));
         if r.loaded {
             result = after_load(result);
         }

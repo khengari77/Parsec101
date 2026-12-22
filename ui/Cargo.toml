@@ -18,10 +18,11 @@ miniz_oxide = { version = "0.8", default-features = false, features = ["with-all
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 # The scheduler; pure, so syntax.rs tests natively against it.
 edit-timing = { path = "../crates/edit-timing", version = "0.1.0" }
+# The worker's answers; serde only on native targets, so raw.rs tests natively.
+worker-client = { path = "../crates/worker-client", version = "0.1.0" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 leptos = { version = "=0.8.23", features = ["csr"] }
-worker-client = { path = "../crates/worker-client", version = "0.1.0" }
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3.107"
