@@ -78,7 +78,9 @@ defaultRunOptions = RunOptions { runLimit = Just 200, runTrace = defaultTraceOpt
 -- and the others are as they would be without it ('runExample'). Only an
 -- asynchronous exception, such as the interrupt that cancels a run, stops
 -- the document: the line then ends where it was, with no END marker. A
--- caller takes only a line with both markers as a result.
+-- caller takes only a line with both markers as a result. A stack overflow
+-- isn't an exception in MicroHs: it ends the program, so the worker
+-- reports a crash.
 runExamples :: Show a => Parsec String () a -> IO ()
 runExamples p = do
     hSetEncoding stdout utf8

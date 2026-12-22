@@ -57,9 +57,10 @@ pub struct TraceDoc {
     pub version: Version1,
     /// Always [`Phase::Run`]. A module that fails to compile prints no
     /// document. A parser that throws on an example gives that example
-    /// [`Status::Exception`]; only an asynchronous exception (the interrupt
+    /// [`Status::Exception`]. Only an asynchronous exception (the interrupt
     /// of a cancel) stops the output midway, so the line has no END marker
-    /// and there is no document.
+    /// and there is no document. A stack overflow isn't an exception: it
+    /// ends the worker, which reports a crash.
     pub phase: Phase,
     /// One entry per example, in the order given.
     pub examples: Vec<Example>,

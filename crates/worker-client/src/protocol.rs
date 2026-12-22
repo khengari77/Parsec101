@@ -168,7 +168,11 @@ pub enum Outcome {
         /// What the compiler printed.
         output: Vec<String>,
     },
-    /// The parser threw (`error`, `undefined`, `head []`) while the harness ran.
+    /// The harness ended without a document it could take: it couldn't read
+    /// an `ex/` file, an exception it doesn't catch ended it, or the
+    /// document's version or rows were wrong. A parser that throws (`error`,
+    /// `undefined`, `head []`) isn't one: that example has status
+    /// `exception` in a [`Outcome::Run`] document.
     RuntimeError {
         /// The exception's message.
         message: String,

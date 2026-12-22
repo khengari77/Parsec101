@@ -46,9 +46,13 @@
    * could print.
    *
    * The result is the last line that ends with the end marker, from its last
-   * begin marker. A line with the begin marker and no end marker means the
-   * parser threw while the harness printed: a runtime error, never a
-   * partial result.
+   * begin marker. A line with the begin marker and no end marker is a run
+   * the harness didn't finish. A parser that throws doesn't cause one: its
+   * example gets status exception and the harness goes on. Only an
+   * interrupt or a crash stops the harness midway, and neither gets here:
+   * a cancel is answered before this is called, and a crash (a stack
+   * overflow too) ends the worker. Such a line is still a runtime error,
+   * never a partial result.
    * @param {string[]} lines what `Harness.main` printed
    * @param {string} nonce
    * @param {string[]} inputs the test strings, as written to ex/
