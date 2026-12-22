@@ -55,7 +55,6 @@
   const SERVE = `module Serve (serve) where
 
 import Control.Exception
-import Data.Maybe (isJust)
 import Data.Typeable (cast)
 import System.IO
 
@@ -79,14 +78,24 @@ request = go []
       else if c < 32 then go acc
       else go (toEnum c : acc)
 
+-- Masked but for the harness and the waits, so that a cancel's interrupt
+-- lands in one of the catches, never between them, in DONE or in the loop.
 one :: IO () -> String -> IO ()
-one main t = do
-  _ <- attempt $ do
-    r <- attempt (say ("@@RUN" ++ t ++ "@@") >> main >> waitCancel)
-    case r of
-      Left e | not (isAsync e) -> say ("*** Exception: " ++ displayException e) >> waitCancel
-      _ -> return ()
+one main t = mask $ \\restore -> do
+  settle restore (say ("@@RUN" ++ t ++ "@@") >> main) $ \\e ->
+    settle restore (say ("*** Exception: " ++ displayException e)) $ \\_ ->
+      settle restore (return ()) (\\_ -> return ())
   say ("@@DONE" ++ t ++ "@@")
+
+-- Runs io unmasked and then waits for the cancel's interrupt, if one was
+-- sent. Any other exception goes to the handler, which must wait again: io
+-- may have thrown before the interrupt landed.
+settle :: (IO () -> IO ()) -> IO () -> (SomeException -> IO ()) -> IO ()
+settle restore io handler = do
+  r <- attempt (restore (io >> waitCancel))
+  case r of
+    Left e | not (isInterrupt e) -> handler e
+    _ -> return ()
 
 say :: String -> IO ()
 say s = putStrLn s >> hFlush stdout
@@ -99,11 +108,12 @@ waitCancel = do
 attempt :: IO a -> IO (Either SomeException a)
 attempt = try
 
--- As in Text.Parsec.Trace.Run: MicroHs raises its AsyncExceptions without
--- the SomeAsyncException around them.
-isAsync :: SomeException -> Bool
-isAsync e@(SomeException x) =
-  isJust (fromException e :: Maybe SomeAsyncException) || isJust (cast x :: Maybe AsyncException)
+-- The cancel's interrupt: Ctrl-C is the only source of UserInterrupt, since
+-- the user's code can't throw. MicroHs raises it without the
+-- SomeAsyncException around it, which fromException looks for.
+isInterrupt :: SomeException -> Bool
+isInterrupt e@(SomeException x) =
+  fromException e == Just UserInterrupt || cast x == Just UserInterrupt
 `;
 
   class Runtime {
@@ -247,11 +257,14 @@ isAsync e@(SomeException x) =
     //    Harness.main, and Ctrl-C is sent only between that line and the
     //    harness's result, once;
     //  - an interrupt sent just before the harness finishes can still be
-    //    pending when it returns, so the request ends with a wait, still
-    //    inside the catch, that loops while ex/cancel says "1" until the
-    //    pending interrupt ends it. The cancel writes "1" before it sends
-    //    Ctrl-C; JavaScript and the wasm share one thread, so the wait sees
-    //    "1" only if Ctrl-C has been sent and wasn't used up yet.
+    //    pending when it returns or throws, so the request ends with a wait,
+    //    still inside the catch, that loops while ex/cancel says "1" until
+    //    the pending interrupt ends it. The cancel writes "1" before it
+    //    sends Ctrl-C; JavaScript and the wasm share one thread, so the wait
+    //    sees "1" only if Ctrl-C has been sent and wasn't used up yet. Every
+    //    way out of the request but that interrupt waits again, and the
+    //    request is masked outside its catches, so the interrupt can't land
+    //    between them, in DONE, or in the loop after it.
     // A cancel that comes while the loop is typed and compiled is answered
     // at once: nothing of the user's runs then, and the loop's compile ends
     // on its own; the next run waits for it. The import before it is usually

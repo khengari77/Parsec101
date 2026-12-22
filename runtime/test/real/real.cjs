@@ -67,8 +67,48 @@ async function loopingCompile(/** @type {string} */ buildDir) {
 }
 const LOOP_WAIT_MS = 6000;
 
+// Faults in the serve loop's own code, in its own process because it needs
+// another harness (FaultHarness.hs): a cancel's Ctrl-C is sent, and then the
+// harness throws, before the interrupt lands, an async exception that isn't
+// the interrupt, or one whose message throws. The loop must still take that
+// interrupt inside the request, so the runs after it answer, and the loop
+// isn't started again. No code that passes the guard can throw these.
+async function serveFaults(/** @type {string} */ buildDir) {
+  const h = await boot({ build: buildDir, heap: '32M', stack: '4M', harness: path.join(__dirname, 'FaultHarness.hs') });
+  h.crash.then((c) => { console.log('FAULTS crash ' + JSON.stringify(c)); process.exit(0); });
+  const d = h.driver;
+  // What the runtime's cancel does (fire), at the moment the harness asks.
+  const onLine = d.onLine.bind(d);
+  d.onLine = (/** @type {string} */ s, /** @type {boolean} */ err) => {
+    if (!err && s === '@@ARM@@') { d.writeFiles({ 'ex/cancel': '1' }); d.interrupt(); }
+    onLine(s, err);
+  };
+  let opens = 0;
+  const open = d.open.bind(d);
+  d.open = (/** @type {string} */ l) => { opens++; return open(l); };
+  const source = head + 'parser :: Parsec String () Int\nparser = return 0\n';
+  let id = 0;
+  const run = (/** @type {string} */ how) => Promise.race([
+    h.runtime.run({ runId: ++id, source, examples: [how] }),
+    sleep(5000).then(() => ({ phase: 'no answer in 5 s' })),
+  ]);
+  /** @type {unknown[]} */
+  const bad = [];
+  for (const fault of ['async', 'bad-message']) {
+    const f = await run(fault);
+    if (f.phase !== 'runtime-error') { bad.push([fault, f]); break; }
+    const after = [];
+    for (let i = 0; i < 3; i++) after.push((await run('ok')).phase);
+    if (after.some((p) => p !== 'run')) { bad.push([fault, 'then', after]); break; }
+  }
+  if (opens !== 1) bad.push('the serve loop was started ' + opens + ' times');
+  console.log(bad.length ? 'FAULTS ' + JSON.stringify(bad) : 'FAULTS OK');
+  process.exit(0);
+}
+
 if (process.argv[2] === '--small-stack') smallStack(process.argv[3]);
 else if (process.argv[2] === '--looping-compile') loopingCompile(process.argv[3]);
+else if (process.argv[2] === '--serve-faults') serveFaults(process.argv[3]);
 else (async () => {
   const [buildDir, smokeDir] = process.argv.slice(2);
   if (!buildDir) { console.error('usage: node runtime/test/real/real.cjs BUILD_DIR [SMOKE_DIR]'); process.exit(2); }
@@ -242,6 +282,9 @@ else (async () => {
   const terms = await run(head + 'parser :: Parsec String () Integer\nparser = chainl1 (read <$> many1 digit) (char \'+\' >> return (+))\n', [Array(1000).fill('1').join('+')]);
   check('chainl1 over 1,000 Integer terms runs', terms.phase === 'run' && JSON.parse(terms.json).examples[0].value === '1000', terms);
   check('no crash so far', crashed === null, crashed);
+
+  const faults = spawnSync(process.execPath, [__filename, '--serve-faults', buildDir], { encoding: 'utf8', timeout: 120000 });
+  check('a fault in the serve loop\'s own code still takes the cancel\'s interrupt inside the request', (faults.stdout || '').includes('FAULTS OK'), (faults.stdout || '').slice(-300) + (faults.stderr || '').slice(-300));
 
   // A recursion deeper than MicroHs's stack is a crash of kind stack.
   const overflow = spawnSync(process.execPath, [__filename, '--small-stack', buildDir], { encoding: 'utf8', timeout: 120000 });
