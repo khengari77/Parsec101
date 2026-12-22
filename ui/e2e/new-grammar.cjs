@@ -8,7 +8,9 @@
 // under p101-mine-bad. The "Saved in this browser only" note is shown. Two
 // tabs keep each other's grammars. A grammar put back on screen (Restore,
 // a link) is selected again. A click on the selected grammar keeps an edit
-// not yet saved. No page or console errors.
+// not yet saved, and so do a click on another, Restore and a link. A failed
+// write is shown; a list with one bad entry keeps the rest. No page or
+// console errors.
 // --shots DIR saves the rail in the light and the dark theme at each step.
 'use strict';
 /* global document -- used only in the functions that run in the page */
@@ -27,6 +29,8 @@ function check(name, ok, detail) {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail === undefined ? '' : ': ' + JSON.stringify(detail).slice(0, 300)}`);
   if (!ok) failed++;
 }
+/** A share link (or a stored doc) of `src` with the test strings `ex`, as the app encodes it. */
+const enc = (src, ex) => zlib.deflateRawSync(JSON.stringify({ v: 1, src, ex: ex.map((t) => [t]), opt: {} })).toString('base64url');
 const dec = (t) => (t ? JSON.parse(zlib.inflateRawSync(Buffer.from(t, 'base64url')).toString()) : null);
 
 function serve() {
@@ -372,6 +376,78 @@ async function reclick({ p }) {
   check('re-click: csv is still selected', (await current(p)) === 'csv');
 }
 
+/**
+ * 12. Each way the screen is filled saves first an edit autosave hasn't
+ * saved yet into the grammar it was made in: a click on another grammar,
+ * Restore, and a link pasted in the address bar. Each acts at once after
+ * the edit, before autosave's half second.
+ */
+async function actAtOnce({ p }) {
+  await create(p, 'csv');
+  await create(p, 'ini');
+  const starter = (await mine(p)).ini;
+  // Another grammar.
+  await entry(p, 'csv').click();
+  await expect('at once: csv selected', () => current(p), (c) => c === 'csv');
+  await edit(p, '-- E1\n');
+  await entry(p, 'ini').click();
+  await expect('at once: a click on ini right after an edit of csv: ini on screen', async () => ({ current: await current(p), src: await source(p) }), (v) => v.current === 'ini' && v.src.startsWith('module UserParser'));
+  await expect('at once: csv keeps the edit', async () => (await mine(p)).csv?.slice(0, 6), (t) => t === '-- E1\n');
+  await pastAutosave();
+  check('at once: ini is unchanged', (await mine(p)).ini === starter, (await mine(p)).ini?.slice(0, 30));
+  // Restore. An edit of csv that autosave saves (as the draft too), a
+  // built-in that sets it aside, and Restore puts csv back.
+  await entry(p, 'csv').click();
+  await expect('at once: csv selected again', () => current(p), (c) => c === 'csv');
+  await edit(p, '-- R\n');
+  await expect('at once: autosave saves it', async () => dec((await store(p)).draft)?.src.slice(0, 5), (t) => t === '-- R\n');
+  await builtin(p, 0).click();
+  await p.locator('[data-panel="restore-draft"]').click();
+  await expect('at once: Restore puts csv back, selected', async () => ({ current: await current(p), src: (await source(p)).slice(0, 5) }), (v) => v.current === 'csv' && v.src === '-- R\n');
+  await edit(p, '-- E2\n');
+  await p.locator('[data-panel="restore-draft"]').click();
+  await expect('at once: Restore right after an edit of csv: the built-in back on screen', async () => ({ header: await header(p), current: await current(p) }), (v) => v.header === 'UserParser.hs' && v.current === null);
+  await expect('at once: csv keeps the edit made before Restore', async () => (await mine(p)).csv?.slice(0, 11), (t) => t === '-- E2\n-- R\n');
+  await pastAutosave();
+  check('at once: still, after autosave', (await mine(p)).csv?.startsWith('-- E2\n-- R\n'), (await mine(p)).csv?.slice(0, 30));
+  // A link.
+  await entry(p, 'csv').click();
+  await expect('at once: csv selected once more', async () => ({ current: await current(p), src: (await source(p)).slice(0, 6) }), (v) => v.current === 'csv' && v.src === '-- E2\n');
+  await edit(p, '-- E3\n');
+  await p.evaluate((d) => { document.location.hash = d; }, enc('-- SHARED\nmodule UserParser (parser) where\n', ['x']));
+  await expect('at once: a link right after an edit of csv: the link on screen', async () => ({ src: (await source(p)).slice(0, 9), current: await current(p) }), (v) => v.src === '-- SHARED' && v.current === null);
+  await expect('at once: csv keeps the edit made before the link', async () => (await mine(p)).csv?.slice(0, 6), (t) => t === '-- E3\n');
+  await pastAutosave();
+  check('at once: still, after autosave', (await mine(p)).csv?.startsWith('-- E3\n-- E2\n'), (await mine(p)).csv?.slice(0, 30));
+}
+
+/** 13. When the browser won't store the list, the rail says so. */
+async function storeFails({ p }) {
+  await p.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function setItem(key, value) {
+      if (key === 'p101-mine') throw new DOMException('full', 'QuotaExceededError');
+      set.call(this, key, value);
+    };
+  });
+  await create(p, 'csv');
+  await expect('storage fails: the rail says the grammars are not saved',
+    () => gallery(p).locator('.p101-refusal').innerText().catch(() => ''), (t) => /Couldn't save your grammars in this browser/.test(t));
+  check('storage fails: csv is listed for this tab', (await entry(p, 'csv').count()) === 1);
+  check('storage fails: nothing was stored', (await store(p)).mine === null);
+}
+
+const goodAndBad = JSON.stringify({ v: 1, list: [{ name: 'good', doc: enc('-- GOOD\nmodule UserParser (parser) where\n', ['x']) }, { name: 'broken', doc: 'not a doc' }] });
+/** 14. A stored list with one entry that doesn't read: the other is listed, and the whole value is kept under p101-mine-bad before the list is written. The app's warning is expected. */
+async function partlyBad({ p }) {
+  await expect('partly bad: the good grammar is listed, the broken one not', async () => ({ good: await entry(p, 'good').count(), broken: await entry(p, 'broken').count() }), (v) => v.good === 1 && v.broken === 0);
+  await entry(p, 'good').click();
+  await expect('partly bad: good on screen', async () => (await source(p)).slice(0, 7), (t) => t === '-- GOOD');
+  await edit(p, '-- EDIT\n');
+  await expect('partly bad: the edit is saved, the list now has good only', () => mine(p), (m) => Object.keys(m).join() === 'good' && m.good?.startsWith('-- EDIT\n-- GOOD'));
+  check('partly bad: the whole stored value is kept under p101-mine-bad', (await store(p)).bad === goodAndBad, (await store(p)).bad);
+}
+
 (async () => {
   const server = await serve();
   const site = `http://127.0.0.1:${server.address().port}/`;
@@ -383,6 +459,9 @@ async function reclick({ p }) {
     { seed: null, label: 'first tab', run: twoTabs },
     { seed: null, label: 'put back', run: putBack },
     { seed: null, label: 're-click', run: reclick },
+    { seed: null, label: 'at once', run: actAtOnce },
+    { seed: null, label: 'storage fails', run: storeFails },
+    { seed: goodAndBad, label: 'partly bad', run: partlyBad },
   ];
   for (const { seed, label, run } of scenarios) {
     const ctx = await context(browser, seed);
