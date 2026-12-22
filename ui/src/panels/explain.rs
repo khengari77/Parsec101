@@ -71,11 +71,14 @@ fn body(state: AppState, c: &Arc<Current>, lines: Vec<Sentence>) -> AnyView {
         heights.with(|h| h.visible(top, height, windowed::OVERSCAN))
     });
     // After the drawn sentences are laid out, and again when the list is
-    // scrolled or resized (a narrower rail wraps them more).
+    // scrolled or resized (a narrower rail wraps them more). The frame is
+    // cancelled when the effect runs again or `body` is rebuilt (a new
+    // `cur`, on every edit of the test string): it reads signals that die
+    // with `body`, and reading a dead signal panics.
     Effect::new(move || {
         win.track();
         view.top.track();
-        request_animation_frame(move || {
+        let frame = request_animation_frame_with_handle(move || {
             let Some(ul) = list.get_untracked() else { return };
             let kids = ul.children();
             let drawn = (0..kids.length()).filter_map(|i| {
@@ -102,6 +105,9 @@ fn body(state: AppState, c: &Arc<Current>, lines: Vec<Sentence>) -> AnyView {
                 rail.scroll_by_with_x_and_y(0.0, moved);
             }
         });
+        if let Ok(frame) = frame {
+            on_cleanup(move || frame.cancel());
+        }
     });
     let pad = move || {
         let w = win.get();
