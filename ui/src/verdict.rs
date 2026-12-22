@@ -135,15 +135,26 @@ pub fn is_cut(value: &str, limit: Option<u64>) -> bool {
     limit > 0 && value.ends_with("...") && u64::try_from(value.chars().count()).unwrap_or(u64::MAX) > limit
 }
 
+/// Whether a success's whole value is past what a share link keeps of an
+/// expected value ([`MAX_TEXT_BYTES`](crate::permalink::MAX_TEXT_BYTES)),
+/// so [`fill`] expects it only to parse.
+#[must_use]
+pub fn too_long(example: &Example, limit: Option<u64>) -> bool {
+    match (example.status, example.value.as_deref()) {
+        (Status::Ok, Some(v)) => !is_cut(v, limit) && v.len() > crate::permalink::MAX_TEXT_BYTES,
+        _ => false,
+    }
+}
+
 /// The expectation that "Fill from current results" writes (4.3): a failure
 /// expects to fail, a success expects its value, or only to parse when the
-/// value was cut. An exception gives none: it is no result to keep, so the
-/// example keeps the expectation it had.
+/// value was cut or is [`too_long`]. An exception gives none: it is no
+/// result to keep, so the example keeps the expectation it had.
 #[must_use]
 pub fn fill(example: &Example, limit: Option<u64>) -> Option<Want<'_>> {
     Some(match (example.status, example.value.as_deref()) {
         (Status::Fail, _) => Want::Fails,
-        (Status::Ok, Some(v)) if !is_cut(v, limit) => Want::Shows(v),
+        (Status::Ok, Some(v)) if !is_cut(v, limit) && !too_long(example, limit) => Want::Shows(v),
         (Status::Ok, _) => Want::Parses,
         (Status::Exception, _) => return None,
     })
@@ -261,6 +272,23 @@ mod tests {
         let cut = format!("{}...", "a".repeat(10));
         assert_eq!(fill(&ok(&cut), Some(10)), Some(Want::Parses));
         assert_eq!(fill(&threw(), None), None, "an exception keeps the expectation");
+    }
+
+    #[test]
+    fn fill_keeps_no_value_a_share_link_could_not() {
+        use crate::permalink::MAX_TEXT_BYTES;
+        let full = "a".repeat(MAX_TEXT_BYTES);
+        assert_eq!(fill(&ok(&full), None), Some(Want::Shows(&full)));
+        assert!(!too_long(&ok(&full), None));
+        let past = "a".repeat(MAX_TEXT_BYTES + 1);
+        assert_eq!(fill(&ok(&past), None), Some(Want::Parses), "past the cap it only expects to parse");
+        assert!(too_long(&ok(&past), None));
+        let cut = format!("{past}...");
+        assert!(
+            !too_long(&ok(&cut), Some(u64::try_from(MAX_TEXT_BYTES).unwrap() + 1)),
+            "a cut value is no value to keep"
+        );
+        assert!(!too_long(&fail(1), None));
     }
 
     #[test]

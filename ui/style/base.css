@@ -595,6 +595,13 @@ textarea {
   font-size: var(--p101-text-xs);
 }
 
+/* An edit an editor refused (a share link's caps). */
+.p101-refusal {
+  margin: 0;
+  padding: var(--p101-space-1) var(--p101-space-3);
+  color: var(--p101-warn);
+}
+
 .p101-input,
 .p101-select {
   width: 100%;

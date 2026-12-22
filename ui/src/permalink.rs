@@ -17,16 +17,44 @@ use serde_json::{Map, Value, json};
 /// The format's version, `v`.
 pub const VERSION: u64 = 1;
 
-/// The most a fragment may inflate to, so a crafted link can't eat the tab's memory.
-const MAX_JSON_BYTES: usize = 4 << 20;
+/// The most a fragment may inflate to, so a crafted link can't eat the tab's
+/// memory. It holds the most the editors allow, written in two-byte escapes
+/// (quotes, backslashes, line breaks): about 6.8 MiB.
+const MAX_JSON_BYTES: usize = 8 << 20;
 /// The bounds of the cap and the limit, in Settings and in a link, so a
 /// typo or a crafted link can't ask for a trace the tab can't hold.
 pub const MAX_CAP: u64 = 50_000;
 pub const MAX_LIMIT: u64 = 100_000;
 /// What a link may hold, so a crafted one can't freeze the tab: each example
-/// is a tab, a table row and part of every run.
-const MAX_EXAMPLES: usize = 100;
-const MAX_SOURCE_BYTES: usize = 256 << 10;
+/// is a tab, a table row and part of every run. The editors stop here too
+/// ([`can_add`], [`accepts`]), so the work is always one a link and the
+/// draft can carry.
+pub const MAX_EXAMPLES: usize = 100;
+pub const MAX_SOURCE_BYTES: usize = 256 << 10;
+/// The most bytes of UTF-8 the editors take for a test string or a "shows"
+/// value. Not checked in a link: a draft from before the cap must still
+/// restore. At 64 KiB, 100 strings would be past what a link inflates to.
+pub const MAX_TEXT_BYTES: usize = 16 << 10;
+
+/// Whether the tests editor may add another test string to `count`.
+#[must_use]
+pub fn can_add(count: usize) -> bool {
+    count < MAX_EXAMPLES
+}
+
+/// Whether an editor capped at `max` bytes may take `new` in place of `old`:
+/// it fits, or it is no longer than `old`, so a text already over the cap
+/// can still be cut down.
+#[must_use]
+pub fn accepts(old: &str, new: &str, max: usize) -> bool {
+    new.len() <= max || new.len() <= old.len()
+}
+
+/// What an editor says when it refuses an edit past `max` bytes.
+#[must_use]
+pub fn refused(what: &str, max: usize) -> String {
+    format!("{what} holds at most {} KiB, the most a share link carries: that edit was not made.", max >> 10)
+}
 
 /// What an example is expected to do (mirrors `state::Expect`, which only
 /// builds on wasm).
@@ -610,5 +638,44 @@ mod tests {
         let big = format!(r#"{{"v": 1, "src": "{}"}}"#, "a".repeat(MAX_JSON_BYTES + 10));
         let frag = URL_SAFE_NO_PAD.encode(miniz_oxide::deflate::compress_to_vec(big.as_bytes(), 9));
         assert!(decode(&frag).is_err());
+    }
+
+    #[test]
+    fn the_editors_stop_at_what_a_link_holds() {
+        assert!(can_add(0) && can_add(MAX_EXAMPLES - 1));
+        assert!(!can_add(MAX_EXAMPLES));
+        let full = "a".repeat(MAX_TEXT_BYTES);
+        assert!(accepts("", &full, MAX_TEXT_BYTES));
+        assert!(!accepts(&full, &format!("{full}b"), MAX_TEXT_BYTES));
+        assert!(!accepts("", &format!("{full}b"), MAX_TEXT_BYTES), "a paste over the cap");
+        // Bytes, not code points: the link and the draft count bytes.
+        assert!(!accepts("", &"é".repeat(MAX_TEXT_BYTES / 2 + 1), MAX_TEXT_BYTES));
+        // A text already over the cap (a link or a draft from before the
+        // cap) can still be cut down, but not made longer.
+        let over = "a".repeat(MAX_TEXT_BYTES + 10);
+        assert!(accepts(&over, &over[1..], MAX_TEXT_BYTES));
+        assert!(!accepts(&over[1..], &over, MAX_TEXT_BYTES));
+        assert_eq!(
+            refused("A test string", MAX_TEXT_BYTES),
+            "A test string holds at most 16 KiB, the most a share link carries: that edit was not made."
+        );
+    }
+
+    #[test]
+    fn a_link_holds_the_most_the_editors_allow() {
+        // Every field at its cap, in characters JSON writes as two bytes. If
+        // the editors allowed more than this, the draft of that work would
+        // be refused on the next visit, and the work lost.
+        let ex = LinkExample {
+            text: "\n".repeat(MAX_TEXT_BYTES),
+            expect: LinkExpect::Shows("\"".repeat(MAX_TEXT_BYTES)),
+        };
+        let link = Link {
+            src: "\\".repeat(MAX_SOURCE_BYTES),
+            ex: vec![ex; MAX_EXAMPLES],
+            opt: LinkOptions { limit: Some(MAX_LIMIT), cap: Some(MAX_CAP), tokens: true },
+        };
+        assert_eq!(decode(&encode_draft(&link)), Ok(link.clone()));
+        assert_eq!(decode(&encode(&link)), Ok(link));
     }
 }

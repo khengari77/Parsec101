@@ -8,6 +8,7 @@
 
 use crate::bridge::codemirror::{CodeEditor, Language};
 use crate::bridge::marks::EditorDiagnostic;
+use crate::permalink::{MAX_SOURCE_BYTES, accepts, refused};
 use crate::shell::{location_in, parser_type};
 use crate::state::{RunPhase, RunResult, RunState, use_app_state};
 use leptos::prelude::*;
@@ -100,6 +101,24 @@ pub fn SourcePanel(
     let goto = RwSignal::new(None::<(u32, u32, u32)>);
     let jump =
         move |line: u32, column: u32| goto.update(|g| *g = Some((line, column, g.map_or(0, |g| g.2 + 1))));
+    // An edit past what a link holds is undone with a word, never cut: the
+    // editor takes back the text from before it.
+    let refusal = RwSignal::new(None::<String>);
+    Effect::new(move |prev: Option<String>| {
+        let now = state.source.get();
+        match prev {
+            Some(old) if old == now => old,
+            Some(old) if !accepts(&old, &now, MAX_SOURCE_BYTES) => {
+                refusal.set(Some(refused("The grammar", MAX_SOURCE_BYTES)));
+                state.source.set(old.clone());
+                old
+            }
+            _ => {
+                refusal.set(None);
+                now
+            }
+        }
+    });
     let sig = Memo::new(move |_| state.source.with(|s| parser_type(s)));
     let badge = Memo::new(move |_| state.run.with(badge));
     view! {
@@ -147,6 +166,9 @@ pub fn SourcePanel(
                     label="Parser source (Haskell)"
                 />
             </div>
+            {move || {
+                refusal.get().map(|why| view! { <p class="p101-hint p101-refusal" role="status">{why}</p> })
+            }}
             <Show when=move || problems.with(|p| !p.is_empty())>
                 <div class="p101-diag-list" role="list" aria-label="Problems in the source">
                     <For

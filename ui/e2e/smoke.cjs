@@ -354,6 +354,26 @@ async function fixtures(browser, origin) {
     }
     await page.close();
   }
+  // The editors stop at what a share link holds, with a word, and cut nothing.
+  const page = await newPage(context, errors, 'caps');
+  await page.goto(`${origin}${base}?fixture=expr`);
+  const tests = page.locator('[data-panel="tests"] .cm-content').first();
+  await tests.waitFor({ timeout: RUN_MS });
+  const was = await editorText(page, 'tests');
+  await tests.click();
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.insertText('x'.repeat(16 * 1024 + 1));
+  const said = await page.locator('[data-panel="tests"] .p101-refusal').waitFor({ timeout: 10000 }).then(() => true, () => false);
+  const now = await editorText(page, 'tests');
+  await check('caps: a test string past 16 KiB is refused with a word, the text kept', said && now === was, { said, len: now.length, was: was.length });
+  const add = page.locator('[data-panel="tests"] .p101-tab-add');
+  const tab = page.locator('[data-panel="tests"] .p101-tab');
+  for (let n = await tab.count(); n < 100; n++) await add.click();
+  const tabs = await tab.count();
+  const title = await add.getAttribute('title');
+  await check('caps: no test string past 100, and the add button says why', tabs === 100 && (await add.isDisabled()) && /^At most 100 /.test(title || ''),
+    { tabs, title });
+  await page.close();
   await check('fixtures: no page errors, console errors or failed requests', errors.length === 0, errors);
   await context.close();
 }
