@@ -40,6 +40,7 @@ web-sys = { version = "0.3.107", features = [
   "Headers",
   "MediaQueryList",
   "Storage",
+  "StorageEvent",
   "History",
   "Navigator",
   "Clipboard",

@@ -428,6 +428,7 @@ fn icon_paths(name: &str) -> &'static str {
         "rail" => r#"<rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M10 3v10"/>"#,
         "plus" => r#"<path d="M8 3.5v9M3.5 8h9"/>"#,
         "close" => r#"<path d="M5 5l6 6M11 5l-6 6"/>"#,
+        "file" => r#"<path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3M6 9h4M6 11.5h2.5"/>"#,
         "search" => r#"<circle cx="7" cy="7" r="4"/><path d="M10 10l3 3"/>"#,
         "lambda" => r#"<path d="M4 2.5h1.5L12 13.5M8 7.5L4 13.5"/>"#,
         "collapse" => {
@@ -441,7 +442,7 @@ fn icon_paths(name: &str) -> &'static str {
 }
 
 /// A 16px stroke icon (`.p101-icon`): match, debug, tests, share, export,
-/// theme, rail, plus, close, search, lambda, collapse, expand.
+/// theme, rail, plus, close, file, search, lambda, collapse, expand.
 #[component]
 pub fn Icon(#[prop(into)] name: Signal<&'static str>) -> impl IntoView {
     view! { <svg class="p101-icon" viewBox="0 0 16 16" aria-hidden="true" inner_html=move || icon_paths(name.get())></svg> }
