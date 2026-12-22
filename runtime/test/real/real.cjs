@@ -256,14 +256,20 @@ else (async () => {
   const typeText = h.driver.type.bind(h.driver);
   h.driver.type = (/** @type {string} */ t) => { if (recording) typed.push(t); typeText(t); };
   let editMs = 0;
+  // The serve loop reads ex/cancel after each run; a read it doesn't finish
+  // leaves the file open until a GC.
+  const FS = /** @type {any} */ (globalThis).Module.FS;
+  let cancelOpen = 0;
   for (let i = 0; i < 20; i++) {
     const t0 = performance.now();
     const r = await run(good, ['123' + i, 'x']);
     editMs += performance.now() - t0;
     if (r.phase !== 'run') { check('a test-string edit runs', false, r); break; }
     kept = Math.max(kept, h.driver.lines.reduce((/** @type {number} */ n, /** @type {string} */ l) => n + l.length, 0));
+    cancelOpen = Math.max(cancelOpen, FS.streams.filter((/** @type {any} */ x) => x && /ex\/cancel$/.test(x.path)).length);
   }
   recording = false;
+  check(`20 test-string edits leave ex/cancel closed (at most ${cancelOpen} open)`, cancelOpen === 0, cancelOpen);
   check(`20 test-string edits leave no printed lines behind (${kept} characters)`, kept === 0, kept);
   check(`20 test-string edits type only request lines (${Math.round(editMs / 20)} ms each)`, typed.length === 20 && typed.every((t) => /^r[0-9a-f]{16}\n$/.test(t)), typed.slice(0, 3));
   // Ctrl-C while the loop waits for a request is only a character to it.

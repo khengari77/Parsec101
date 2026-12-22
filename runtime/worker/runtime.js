@@ -100,10 +100,12 @@ settle restore io handler = do
 say :: String -> IO ()
 say s = putStrLn s >> hFlush stdout
 
+-- The whole file is read, so readFile closes it now: "0" == "1" stops at
+-- the first character, which would leave it open until a GC finds it.
 waitCancel :: IO ()
 waitCancel = do
   c <- readFile "ex/cancel"
-  if c == "1" then waitCancel else return ()
+  if length c \`seq\` c == "1" then waitCancel else return ()
 
 attempt :: IO a -> IO (Either SomeException a)
 attempt = try
