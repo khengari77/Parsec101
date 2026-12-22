@@ -267,10 +267,28 @@ pub struct Drafts {
     /// The slots changed since [`Drafts::take_changes`]: (draft and
     /// `outside`, prev).
     changed: (bool, bool),
+    /// Stored drafts that don't decode (too large for this page, or from a
+    /// later version), to keep elsewhere before either slot is written.
+    bad: Vec<String>,
 }
 
 #[cfg(any(test, target_arch = "wasm32"))]
 impl Drafts {
+    /// [`Drafts::new`] from the stored texts. A text that doesn't decode
+    /// counts as no draft, and is kept in [`Drafts::bad`].
+    #[must_use]
+    pub fn read(draft: Option<String>, prev: Option<String>, outside: bool, screen: Link) -> Self {
+        let mut bad = Vec::new();
+        let mut slot = |text: Option<String>| {
+            let text = text?;
+            decode(&text).map_err(|_| bad.push(text)).ok()
+        };
+        let (draft, prev) = (slot(draft), slot(prev));
+        let mut d = Self::new(draft, prev, outside, screen);
+        d.bad = bad;
+        d
+    }
+
     /// The saved work, for a page whose screen is `screen`: the draft, or
     /// the default grammar when there is none. Call [`Drafts::filled`]
     /// next when it came from a link instead.
@@ -283,6 +301,7 @@ impl Drafts {
             outside,
             gate: DraftGate::new(screen),
             changed: (false, false),
+            bad: Vec::new(),
         };
         // Set aside by a link that was left unedited: a copy of the draft,
         // which would only be offered back once the draft moves on.
@@ -346,10 +365,41 @@ impl Drafts {
     }
 
     /// Which slots to write to storage since the last call: (draft and
-    /// `outside`, prev).
+    /// `outside`, prev). None while a stored draft that doesn't decode
+    /// hasn't been kept elsewhere, so writing a slot can't destroy it.
     pub fn take_changes(&mut self) -> (bool, bool) {
-        std::mem::take(&mut self.changed)
+        if self.bad.is_empty() { std::mem::take(&mut self.changed) } else { (false, false) }
     }
+
+    /// The stored drafts that don't decode, to keep before anything else.
+    #[must_use]
+    pub fn bad(&self) -> &[String] {
+        &self.bad
+    }
+
+    /// They are kept: the slots may be written, and are, so the next visit
+    /// doesn't find the bad ones again.
+    pub fn bad_kept(&mut self) {
+        if !self.bad.is_empty() {
+            self.bad.clear();
+            self.changed = (true, true);
+        }
+    }
+}
+
+/// What the key for drafts that don't decode holds once `bad` is added to
+/// `kept`, its old value: one draft per line (base64url has no newline),
+/// none twice.
+#[cfg(any(test, target_arch = "wasm32"))]
+#[must_use]
+pub fn keep_bad(kept: Option<&str>, bad: &[String]) -> String {
+    let mut lines: Vec<&str> = kept.map_or_else(Vec::new, |k| k.lines().filter(|l| !l.is_empty()).collect());
+    for b in bad {
+        if !lines.contains(&b.as_str()) {
+            lines.push(b);
+        }
+    }
+    lines.join("\n")
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -358,7 +408,7 @@ pub use web::*;
 /// The browser half: the page's URL and the state.
 #[cfg(target_arch = "wasm32")]
 mod web {
-    use super::{Drafts, Link, LinkExample, LinkExpect, LinkOptions, decode, encode};
+    use super::{Drafts, Link, LinkExample, LinkExpect, LinkOptions, decode, encode, keep_bad};
     use crate::state::{AppState, Expect, Options};
     use leptos::prelude::*;
 
@@ -427,6 +477,9 @@ mod web {
     const PREV_KEY: &str = "p101-draft-prev";
     /// Present while the draft grew from a link or the gallery.
     const OUTSIDE_KEY: &str = "p101-draft-outside";
+    /// Stored drafts this page couldn't read, one per line, kept rather than
+    /// written over.
+    const BAD_KEY: &str = "p101-draft-bad";
 
     fn storage() -> Option<web_sys::Storage> {
         window().local_storage().ok().flatten()
@@ -448,7 +501,9 @@ mod web {
                 true
             }
             Err(why) => {
-                leptos::logging::warn!("Parsec101: ignoring the saved draft: {why}");
+                leptos::logging::warn!(
+                    "Parsec101: the saved draft doesn't read ({why}); it is kept under {BAD_KEY}"
+                );
                 false
             }
         }
@@ -489,6 +544,12 @@ mod web {
         fn store(self, screen: &Link) {
             let offer = self.drafts.try_update_value(|d| {
                 if let Some(s) = storage() {
+                    let bad = d.bad();
+                    if !bad.is_empty()
+                        && s.set_item(BAD_KEY, &keep_bad(read(BAD_KEY).as_deref(), bad)).is_ok()
+                    {
+                        d.bad_kept();
+                    }
                     let write = |key, link: Option<&Link>| {
                         let _ = match link {
                             Some(l) => s.set_item(key, &encode(l)),
@@ -527,9 +588,8 @@ mod web {
     pub fn autosave(state: AppState, from_link: bool) {
         let pending = StoredValue::new(None::<TimeoutHandle>);
         let screen = from_state(&state);
-        let link = |key| read(key).and_then(|t| decode(&t).ok());
         let mut drafts =
-            Drafts::new(link(DRAFT_KEY), link(PREV_KEY), read(OUTSIDE_KEY).is_some(), screen.clone());
+            Drafts::read(read(DRAFT_KEY), read(PREV_KEY), read(OUTSIDE_KEY).is_some(), screen.clone());
         if from_link {
             drafts.filled(screen.clone());
         }
@@ -727,6 +787,33 @@ mod tests {
         assert_eq!(d.swap(screen), Some(own.clone()));
         let (d, screen) = reload(&d);
         assert_eq!((screen, d.prev), (own, Some(edited)));
+    }
+
+    #[test]
+    fn a_draft_that_does_not_decode_is_kept_before_anything_is_saved() {
+        let bad = "not a draft this page reads".to_owned();
+        let default = module("default");
+        let mut d = Drafts::read(Some(bad.clone()), None, false, default.clone());
+        assert_eq!(d.draft, None);
+        assert_eq!(d.bad(), std::slice::from_ref(&bad));
+        // An edit, a gallery click and an edit: nothing may be written yet.
+        assert!(d.should_save(&module("edited")));
+        d.filled(module("gallery"));
+        assert!(d.should_save(&module("gallery, edited")));
+        assert_eq!(d.take_changes(), (false, false));
+        // Kept: now both slots are written, the bad draft's slot emptied.
+        d.bad_kept();
+        assert_eq!(d.take_changes(), (true, true));
+        assert_eq!(d.draft, Some(module("gallery, edited")));
+        // The key keeps every bad draft once, in a line of its own.
+        let prev = "an old prev, also unreadable".to_owned();
+        let d = Drafts::read(Some(encode(&default)), Some(prev.clone()), false, default);
+        assert_eq!((d.draft.is_some(), d.prev.as_ref(), d.bad()), (true, None, &[prev.clone()][..]));
+        let kept = keep_bad(None, std::slice::from_ref(&bad));
+        assert_eq!(kept, bad);
+        let kept = keep_bad(Some(&kept), &[prev.clone(), bad.clone()]);
+        assert_eq!(kept, format!("{bad}\n{prev}"));
+        assert_eq!(keep_bad(Some(&kept), &[bad]), kept);
     }
 
     #[test]
