@@ -240,13 +240,125 @@ impl DraftGate {
     }
 }
 
+/// The visitor's saved work, as the browser keeps it, and the rule that a
+/// link or the gallery never destroys it. There are two slots: the draft
+/// (what is on screen, saved once it is edited) and `prev`, the draft set
+/// aside when a link or the gallery filled the screen. The page offers
+/// `prev` back while it differs from the screen, and taking it swaps the
+/// two, so nothing is lost by changing one's mind.
+///
+/// With two slots and three pieces of work (the visitor's own draft, a link
+/// they tweaked, then another link), one has to go. It is never the
+/// visitor's own: `outside` says the draft grew from a link or the gallery,
+/// and then `prev` is the own work and stays.
+#[cfg(any(test, target_arch = "wasm32"))]
+#[derive(Debug)]
+pub struct Drafts {
+    /// The saved draft.
+    pub draft: Option<Link>,
+    /// The draft set aside.
+    pub prev: Option<Link>,
+    /// The saved draft grew from a link or the gallery.
+    pub outside: bool,
+    /// The screen grew from a link or the gallery: what `outside` becomes
+    /// at the next save.
+    from_outside: bool,
+    gate: DraftGate,
+    /// The slots changed since [`Drafts::take_changes`]: (draft and
+    /// `outside`, prev).
+    changed: (bool, bool),
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+impl Drafts {
+    /// The saved work, for a page whose screen is `screen`: the draft, or
+    /// the default grammar when there is none. Call [`Drafts::filled`]
+    /// next when it came from a link instead.
+    #[must_use]
+    pub fn new(draft: Option<Link>, prev: Option<Link>, outside: bool, screen: Link) -> Self {
+        let mut d = Self {
+            from_outside: outside && draft.is_some(),
+            draft,
+            prev,
+            outside,
+            gate: DraftGate::new(screen),
+            changed: (false, false),
+        };
+        // Set aside by a link that was left unedited: a copy of the draft,
+        // which would only be offered back once the draft moves on.
+        if d.prev.is_some() && d.prev == d.draft {
+            d.prev = None;
+            d.changed.1 = true;
+        }
+        d
+    }
+
+    /// A link or the gallery has just set the screen to `screen`. The
+    /// draft is set aside unless it is the screen, or grew from outside
+    /// while the own work is already set aside.
+    pub fn filled(&mut self, screen: Link) {
+        if self.draft.as_ref() == Some(&screen) {
+            // The visitor's own work again (their own link).
+            self.gate.restored(screen);
+            return;
+        }
+        if let Some(d) = &self.draft
+            && self.prev.as_ref() != Some(d)
+            && !(self.outside && self.prev.is_some())
+        {
+            self.prev = Some(d.clone());
+            self.changed.1 = true;
+        }
+        self.from_outside = true;
+        self.gate.restored(screen);
+    }
+
+    /// Whether to save `now`, the screen, as the draft (see [`DraftGate`]).
+    /// When it says yes, the draft is `now`.
+    pub fn should_save(&mut self, now: &Link) -> bool {
+        if !self.gate.should_save(now) {
+            return false;
+        }
+        self.draft = Some(now.clone());
+        self.outside = self.from_outside;
+        self.changed.0 = true;
+        true
+    }
+
+    /// Whether to offer the set-aside draft back while the screen is `screen`.
+    #[must_use]
+    pub fn offer(&self, screen: &Link) -> bool {
+        self.prev.as_ref().is_some_and(|p| p != screen)
+    }
+
+    /// Takes the set-aside draft back: it becomes the draft and the screen
+    /// (returned), and `screen` is set aside in its place.
+    pub fn swap(&mut self, screen: Link) -> Option<Link> {
+        let back = self.prev.take()?;
+        self.prev = Some(screen);
+        self.draft = Some(back.clone());
+        // One slot is the own work and the other grew from outside.
+        self.from_outside = !self.from_outside;
+        self.outside = self.from_outside;
+        self.gate.restored(back.clone());
+        self.changed = (true, true);
+        Some(back)
+    }
+
+    /// Which slots to write to storage since the last call: (draft and
+    /// `outside`, prev).
+    pub fn take_changes(&mut self) -> (bool, bool) {
+        std::mem::take(&mut self.changed)
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 pub use web::*;
 
 /// The browser half: the page's URL and the state.
 #[cfg(target_arch = "wasm32")]
 mod web {
-    use super::{DraftGate, Link, LinkExample, LinkExpect, LinkOptions, decode, encode};
+    use super::{Drafts, Link, LinkExample, LinkExpect, LinkOptions, decode, encode};
     use crate::state::{AppState, Expect, Options};
     use leptos::prelude::*;
 
@@ -311,15 +423,23 @@ mod web {
     /// Where the work in progress is kept between visits, in the link's
     /// encoding, so it is read back through the same checks as a link.
     const DRAFT_KEY: &str = "p101-draft";
+    /// The draft a link or the gallery set aside ([`Drafts`]).
+    const PREV_KEY: &str = "p101-draft-prev";
+    /// Present while the draft grew from a link or the gallery.
+    const OUTSIDE_KEY: &str = "p101-draft-outside";
 
     fn storage() -> Option<web_sys::Storage> {
         window().local_storage().ok().flatten()
     }
 
+    fn read(key: &str) -> Option<String> {
+        storage().and_then(|s| s.get_item(key).ok().flatten())
+    }
+
     /// Restores the work saved by [`autosave`]. `false` when there is none
     /// or it doesn't decode.
     pub fn restore_draft(state: &AppState) -> bool {
-        let Some(text) = storage().and_then(|s| s.get_item(DRAFT_KEY).ok().flatten()) else {
+        let Some(text) = read(DRAFT_KEY) else {
             return false;
         };
         match decode(&text) {
@@ -334,15 +454,88 @@ mod web {
         }
     }
 
+    /// The saved drafts, and whether to offer the set-aside one back, for
+    /// the header's button ([`SavedDrafts::take_back`]).
+    #[derive(Clone, Copy)]
+    pub struct SavedDrafts {
+        drafts: StoredValue<Drafts>,
+        offer: RwSignal<bool>,
+    }
+
+    impl SavedDrafts {
+        /// Whether a set-aside draft differs from the screen.
+        #[must_use]
+        pub fn offered(self) -> bool {
+            self.offer.get()
+        }
+
+        /// A link or the gallery has just filled the screen.
+        pub fn filled(self, state: &AppState) {
+            let screen = from_state(state);
+            self.drafts.update_value(|d| d.filled(screen.clone()));
+            self.store(&screen);
+        }
+
+        /// Puts the set-aside draft on screen, and sets the screen aside.
+        pub fn take_back(self, state: &AppState) {
+            let screen = from_state(state);
+            if let Some(back) = self.drafts.try_update_value(|d| d.swap(screen)).flatten() {
+                apply(state, back.clone());
+                self.store(&back);
+            }
+        }
+
+        /// Writes what changed, and updates the offer, for the screen `screen`.
+        fn store(self, screen: &Link) {
+            let offer = self.drafts.try_update_value(|d| {
+                if let Some(s) = storage() {
+                    let write = |key, link: Option<&Link>| {
+                        let _ = match link {
+                            Some(l) => s.set_item(key, &encode(l)),
+                            None => s.remove_item(key),
+                        };
+                    };
+                    let (draft, prev) = d.take_changes();
+                    if draft {
+                        write(DRAFT_KEY, d.draft.as_ref());
+                        let _ =
+                            if d.outside { s.set_item(OUTSIDE_KEY, "1") } else { s.remove_item(OUTSIDE_KEY) };
+                    }
+                    if prev {
+                        write(PREV_KEY, d.prev.as_ref());
+                    }
+                }
+                d.offer(screen)
+            });
+            self.offer.set(offer == Some(true));
+        }
+    }
+
+    /// The saved drafts, when the page keeps them (not in fixture mode).
+    #[must_use]
+    pub fn saved_drafts() -> Option<SavedDrafts> {
+        use_context()
+    }
+
     /// Keeps the page's state in step with the outside, half a second after
     /// the last edit: saves it as the draft once the visitor has changed it
-    /// ([`DraftGate`]), and drops a share fragment it no longer matches (a
+    /// ([`Drafts`]), and drops a share fragment it no longer matches (a
     /// reload would bring back the shared version). A link pasted into the
     /// address bar of an open page is restored. Call it after the state has
-    /// been restored.
-    pub fn autosave(state: AppState) {
+    /// been restored, with whether it came from a link, and before the
+    /// layout, which finds the drafts in the context.
+    pub fn autosave(state: AppState, from_link: bool) {
         let pending = StoredValue::new(None::<TimeoutHandle>);
-        let gate = StoredValue::new(DraftGate::new(from_state(&state)));
+        let screen = from_state(&state);
+        let link = |key| read(key).and_then(|t| decode(&t).ok());
+        let mut drafts =
+            Drafts::new(link(DRAFT_KEY), link(PREV_KEY), read(OUTSIDE_KEY).is_some(), screen.clone());
+        if from_link {
+            drafts.filled(screen.clone());
+        }
+        let saved = SavedDrafts { drafts: StoredValue::new(drafts), offer: RwSignal::new(false) };
+        saved.store(&screen);
+        provide_context(saved);
         Effect::new(move |_| {
             state.source.track();
             state.examples.track();
@@ -357,11 +550,10 @@ mod web {
                     if hash.len() > 1 && decode(&hash).ok().as_ref() != Some(&link) {
                         clear_fragment();
                     }
-                    if gate.try_update_value(|g| g.should_save(&link)) == Some(true)
-                        && let Some(s) = storage()
-                    {
-                        let _ = s.set_item(DRAFT_KEY, &encode(&link));
-                    }
+                    saved.drafts.update_value(|d| {
+                        d.should_save(&link);
+                    });
+                    saved.store(&link);
                 },
                 std::time::Duration::from_millis(500),
             );
@@ -369,7 +561,7 @@ mod web {
         });
         let listener = window_event_listener(leptos::ev::hashchange, move |_| {
             if restore(&state) {
-                gate.update_value(|g| g.restored(from_state(&state)));
+                saved.filled(&state);
             }
         });
         on_cleanup(move || listener.remove());
@@ -451,6 +643,116 @@ mod tests {
         gate.restored(edited.clone());
         assert!(!gate.should_save(&edited));
         assert!(gate.should_save(&shared));
+    }
+
+    /// A module `name`, for the drafts tests.
+    fn module(name: &str) -> Link {
+        Link { src: format!("-- {name}\n"), ..Link::default() }
+    }
+
+    /// A reload without a fragment: the page shows the saved draft, or the
+    /// default grammar.
+    fn reload(d: &Drafts) -> (Drafts, Link) {
+        let screen = d.draft.clone().unwrap_or_else(|| module("default"));
+        (Drafts::new(d.draft.clone(), d.prev.clone(), d.outside, screen.clone()), screen)
+    }
+
+    #[test]
+    fn a_link_and_an_edit_keep_the_draft_for_after_a_reload() {
+        let (own, shared, edited) = (module("own"), module("shared"), module("shared, edited"));
+        // Draft A, then a page opened from link B.
+        let mut d = Drafts::new(Some(own.clone()), None, false, shared.clone());
+        d.filled(shared.clone());
+        assert_eq!(d.take_changes(), (false, true), "set aside before anything is saved");
+        assert!(d.offer(&shared));
+        assert!(d.should_save(&edited));
+        assert_eq!(d.draft.as_ref(), Some(&edited));
+        // A reload without the fragment shows the edit and offers A back.
+        let (mut d, screen) = reload(&d);
+        assert_eq!(screen, edited);
+        assert!(d.offer(&screen));
+        assert_eq!(d.swap(screen), Some(own.clone()));
+        assert_eq!((d.draft.as_ref(), d.prev.as_ref()), (Some(&own), Some(&edited)));
+    }
+
+    #[test]
+    fn a_gallery_click_keeps_the_draft() {
+        let (own, grammar) = (module("own"), module("gallery"));
+        let mut d = Drafts::new(Some(own.clone()), None, false, own.clone());
+        d.filled(grammar.clone());
+        // Unedited, it isn't saved; edited, it is, and A stays set aside.
+        assert!(!d.should_save(&grammar));
+        assert!(d.offer(&grammar));
+        assert!(d.should_save(&module("gallery, edited")));
+        assert_eq!(d.prev.as_ref(), Some(&own));
+        assert_eq!(d.swap(module("gallery, edited")), Some(own));
+    }
+
+    #[test]
+    fn with_no_draft_nothing_is_offered() {
+        let default = module("default");
+        let mut d = Drafts::new(None, None, false, default.clone());
+        assert!(!d.offer(&default));
+        d.filled(module("gallery"));
+        assert!(!d.offer(&module("gallery")));
+        assert_eq!(d.take_changes(), (false, false));
+        assert_eq!(d.swap(module("gallery")), None);
+        assert_eq!(d.prev, None);
+        // A link opened and left unedited: after a reload the draft is the
+        // screen, and the set-aside copy of it isn't offered.
+        let own = module("own");
+        let mut d = Drafts::new(Some(own.clone()), None, false, module("shared"));
+        d.filled(module("shared"));
+        let (mut d, screen) = reload(&d);
+        assert!(!d.offer(&screen));
+        assert_eq!(d.prev, None);
+        assert_eq!(d.take_changes(), (false, true));
+        // Nor is anything when the link is the visitor's own work.
+        d.filled(own.clone());
+        assert!(!d.offer(&own));
+    }
+
+    #[test]
+    fn taking_the_draft_back_twice_loses_neither() {
+        let (own, edited) = (module("own"), module("shared, edited"));
+        let mut d = Drafts::new(Some(own.clone()), None, false, module("shared"));
+        d.filled(module("shared"));
+        assert!(d.should_save(&edited));
+        assert_eq!(d.swap(edited.clone()), Some(own.clone()));
+        assert!(d.offer(&own));
+        assert_eq!(d.swap(own.clone()), Some(edited.clone()));
+        assert_eq!((d.draft.as_ref(), d.prev.as_ref()), (Some(&edited), Some(&own)));
+        // And it survives a reload either way round.
+        let (mut d, screen) = reload(&d);
+        assert_eq!(d.swap(screen), Some(own.clone()));
+        let (d, screen) = reload(&d);
+        assert_eq!((screen, d.prev), (own, Some(edited)));
+    }
+
+    #[test]
+    fn the_own_draft_outlives_any_number_of_links_and_clicks() {
+        let own = module("own");
+        let mut d = Drafts::new(Some(own.clone()), None, false, own.clone());
+        for (i, name) in ["link", "gallery", "another link"].into_iter().enumerate() {
+            d.filled(module(name));
+            assert!(d.should_save(&module(&format!("{name}, edited"))));
+            if i == 1 {
+                d = reload(&d).0;
+            }
+            assert_eq!(d.prev.as_ref(), Some(&own), "after {name}");
+        }
+        // Taken back, it is the draft, and the next click sets it aside again.
+        assert_eq!(d.swap(module("another link, edited")), Some(own.clone()));
+        d.filled(module("gallery"));
+        assert!(d.should_save(&module("gallery, edited")));
+        assert_eq!(d.prev.as_ref(), Some(&own));
+        // Edits of the own work aren't saved as grown from outside.
+        let (mut d, _) = reload(&d);
+        assert_eq!(d.swap(module("gallery, edited")), Some(own.clone()));
+        assert!(d.should_save(&module("own, edited")));
+        assert!(!d.outside);
+        d.filled(module("link"));
+        assert_eq!(d.prev, Some(module("own, edited")));
     }
 
     #[test]
