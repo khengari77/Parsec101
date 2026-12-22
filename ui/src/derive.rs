@@ -21,7 +21,7 @@
     )
 )]
 
-use crate::bridge::marks::Mark;
+use crate::bridge::marks::{Mark, Text};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use trace_contract::{Attempt, Event, Example, ParseError, Span, SpanIndex, Status};
@@ -266,8 +266,10 @@ impl SpanMarks {
 
 /// One span's mark, its class `p101-span` then `state`.
 fn span_mark(conv: &Utf16, f: &FlatSpan, state: &str) -> Mark {
-    Mark::new(conv.at(f.start), conv.at(f.end), format!("p101-span{state}"))
-        .attr("data-depth", depth_attr(f.shown_depth).to_string())
+    const DEPTHS: [&str; 8] = ["1", "2", "3", "4", "5", "6", "7", "8"];
+    let class: Text = if state.is_empty() { "p101-span".into() } else { format!("p101-span{state}").into() };
+    Mark::new(conv.at(f.start), conv.at(f.end), class)
+        .attr("data-depth", DEPTHS[depth_attr(f.shown_depth) - 1])
         .attr("data-span", crate::shell::span_key(f.id))
         .attr("data-label", f.name.clone())
         .attr("data-range", range_text(f.start, f.end))
@@ -1119,7 +1121,12 @@ pub fn quote(cps: &[char], from: u64, to: u64) -> String {
 /// `at N` for an empty range, `from–to` otherwise.
 #[must_use]
 pub fn range_text(from: u64, to: u64) -> String {
-    if from == to { format!("at {from}") } else { format!("{from}\u{2013}{to}") }
+    use std::fmt::Write;
+    // Sized up front: a span mark has one each, and `format!` would grow
+    // most of them once.
+    let mut out = String::with_capacity(16);
+    let _ = if from == to { write!(out, "at {from}") } else { write!(out, "{from}\u{2013}{to}") };
+    out
 }
 
 /// Decodes a Haskell `show`n character or string literal for display
@@ -2099,6 +2106,52 @@ mod tests {
         assert_eq!(error_step(&doc.examples[0]), None);
     }
 
+    /// The test binary's allocator, counting each thread's allocations.
+    mod allocs {
+        use std::alloc::{GlobalAlloc, Layout, System};
+        use std::cell::Cell;
+
+        struct Counting;
+        thread_local!(static COUNT: Cell<usize> = const { Cell::new(0) });
+
+        // SAFETY: System's, with a count beside it.
+        unsafe impl GlobalAlloc for Counting {
+            unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+                let _ = COUNT.try_with(|c| c.set(c.get() + 1));
+                unsafe { System.alloc(l) }
+            }
+            unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+                unsafe { System.dealloc(p, l) }
+            }
+        }
+
+        #[global_allocator]
+        static A: Counting = Counting;
+
+        /// This thread's allocations so far.
+        pub fn count() -> usize {
+            COUNT.with(Cell::get)
+        }
+    }
+
+    #[test]
+    fn a_span_mark_allocates_only_the_text_of_its_span() {
+        // A long trace has tens of thousands of span marks, made at load.
+        let spans: Vec<Span> = (0..1000u32)
+            .map(|k| Span { name: format!("s{k}"), start: u64::from(k), end: u64::from(k) + 1, depth: 0 })
+            .collect();
+        let input = "x".repeat(1000);
+        let conv = Utf16::new(&input);
+        let flat = flatten_spans(&spans);
+        let before = allocs::count();
+        let marks: Vec<Mark> = flat.iter().map(|f| span_mark(&conv, f, "")).collect();
+        let n = allocs::count() - before;
+        // Each: its attribute list, its key, label and range; the class,
+        // the depth and the attribute names are shared. Plus the Vec.
+        assert!(n <= 4 * marks.len() + 1, "{n} allocations for {} marks", marks.len());
+        assert_eq!((&*marks[7].class, &marks[7].attrs["data-label"][..]), ("p101-span", "s7"));
+    }
+
     #[test]
     fn marks_skip_quiet_and_empty_spans() {
         let doc = golden("json");
@@ -2107,9 +2160,9 @@ mod tests {
         let second = SpanIndex::new(&e.spans).roots().nth(1).unwrap();
         let marks = highlight_marks(&e.input, &e.spans, Some(second), None);
         assert!(marks.iter().all(|m| m.to > m.from));
-        assert!(marks.iter().all(|m| m.attrs["data-label"] != "white space"));
+        assert!(marks.iter().all(|m| m.attrs.get("data-label") != Some("white space")));
         assert!(marks[0].class.contains("is-selected"));
-        assert_eq!(marks[0].attrs["data-depth"], "1");
+        assert_eq!(marks[0].attrs.get("data-depth"), Some("1"));
     }
 
     #[test]
@@ -2140,7 +2193,7 @@ mod tests {
         let keys = |selected, hovered| -> Vec<String> {
             highlight_marks("123456789", &spans, selected, hovered)
                 .iter()
-                .map(|m| m.attrs["data-span"].clone())
+                .map(|m| m.attrs["data-span"].to_string())
                 .collect()
         };
         let capped: Vec<String> = (0..MARK_DEPTH_CAP).map(crate::shell::span_key).collect();
@@ -2214,7 +2267,11 @@ mod tests {
         let got: Vec<_> = highlight_marks("123456789", &spans, None, None)
             .iter()
             .map(|m| {
-                (m.attrs["data-span"].clone(), m.attrs["data-label"].clone(), m.attrs["data-depth"].clone())
+                (
+                    m.attrs["data-span"].to_string(),
+                    m.attrs["data-label"].to_string(),
+                    m.attrs["data-depth"].to_string(),
+                )
             })
             .collect();
         let want = |k: &str, l: &str, d: &str| (k.to_string(), l.to_string(), d.to_string());
