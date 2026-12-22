@@ -8,6 +8,11 @@
 //! can't read (all of it or one entry) is kept under `p101-mine-bad`
 //! before the key is written again, as the draft's `p101-draft-bad` is.
 //!
+//! Another tab of the site may write the key too. So each change (a grammar
+//! made, removed or edited) is made to the list as stored at that moment,
+//! not to this page's copy, and the page reads the list again when another
+//! tab writes it.
+//!
 //! The rules ([`check_name`], [`Store`]) are pure and tested natively; the
 //! browser half (`MyGrammars`) is wasm only.
 
@@ -144,6 +149,8 @@ pub struct Store {
     pub list: Vec<Mine>,
     /// The stored value, when part of it didn't read.
     bad: Option<String>,
+    /// The key's value as this page last read or wrote it.
+    seen: Option<String>,
 }
 
 impl Store {
@@ -154,9 +161,26 @@ impl Store {
             return Self::default();
         };
         match from_text(&text) {
-            (list, true) => Self { list, bad: None },
-            (list, false) => Self { list, bad: Some(text) },
+            (list, true) => Self { list, bad: None, seen: Some(text) },
+            (list, false) => Self { list, bad: Some(text.clone()), seen: Some(text) },
         }
+    }
+
+    /// The key's value now, which another tab may have written: unless it
+    /// is what this page last read or wrote, the store is read from it
+    /// again (and a value that doesn't read is kept, as by [`Store::read`]).
+    /// Whether it was.
+    pub fn reread(&mut self, text: Option<String>) -> bool {
+        if text == self.seen {
+            return false;
+        }
+        *self = Self::read(text);
+        true
+    }
+
+    /// [`Store::to_write`]'s `text` is now the key's value.
+    pub fn wrote(&mut self, text: String) {
+        self.seen = Some(text);
     }
 
     /// The grammar named `name`.
@@ -284,6 +308,7 @@ mod web {
         ///
         /// What the hint line says.
         pub fn create(self, raw: &str) -> Result<(String, Link), String> {
+            self.reread();
             let name =
                 self.store.try_update_value(|s| s.create(raw)).unwrap_or_else(|| Err(String::new()))?;
             self.changed();
@@ -292,6 +317,7 @@ mod web {
 
         /// Removes the grammar named `name`.
         pub fn remove(self, name: &str) {
+            self.reread();
             if self.store.try_update_value(|s| s.remove(name)) == Some(true) {
                 if self.selected.get_untracked().as_deref() == Some(name) {
                     self.selected.set(None);
@@ -314,6 +340,11 @@ mod web {
 
         /// Saves the screen `link` into the selected grammar.
         pub fn saved(self, link: &Link) {
+            if self.selected.with_untracked(Option::is_none) {
+                return;
+            }
+            self.reread();
+            // It may have been removed in another tab.
             let Some(name) = self.selected.get_untracked() else {
                 return;
             };
@@ -331,8 +362,40 @@ mod web {
         }
 
         fn changed(self) {
-            self.names.set(self.store.with_value(|s| s.list.iter().map(|m| m.name.clone()).collect()));
+            self.list_changed();
             self.write();
+        }
+
+        fn list_changed(self) {
+            let names: Vec<String> =
+                self.store.with_value(|s| s.list.iter().map(|m| m.name.clone()).collect());
+            if self.names.with_untracked(|n| *n != names) {
+                self.names.set(names);
+            }
+        }
+
+        /// Reads the list again, as another tab may have changed it since.
+        /// A selected grammar that was removed there is no longer selected:
+        /// the screen keeps it, and the draft saves it as before. Not while
+        /// a write of this page's has failed: then its copy holds what
+        /// couldn't be saved, and the next change tries again with it.
+        fn reread(self) {
+            if self.problem.with_untracked(Option::is_some) {
+                return;
+            }
+            let Some(text) = storage().and_then(|s| s.get_item(KEY).ok()) else {
+                return;
+            };
+            if self.store.try_update_value(|s| s.reread(text)) != Some(true) {
+                return;
+            }
+            warn_if_bad(self.store);
+            self.list_changed();
+            if let Some(name) = self.selected.get_untracked()
+                && self.link(&name).is_none()
+            {
+                self.selected.set(None);
+            }
         }
 
         /// Writes the list, keeping a value that didn't read first; a write
@@ -349,7 +412,14 @@ mod web {
                     }
                     s.bad_kept();
                 }
-                s.to_write().is_none_or(|text| st.set_item(KEY, &text).is_err())
+                let Some(text) = s.to_write() else {
+                    return true;
+                };
+                if st.set_item(KEY, &text).is_err() {
+                    return true;
+                }
+                s.wrote(text);
+                false
             });
             let message = (failed != Some(false))
                 .then(|| "Couldn't save your grammars in this browser (storage full or blocked): they last until you close the tab.".to_owned());
@@ -359,16 +429,20 @@ mod web {
         }
     }
 
-    /// Reads the grammars and provides them; the one equal to `screen`
-    /// (the draft restored on a reload) is selected.
-    pub fn provide(screen: &Link) -> MyGrammars {
-        let text = storage().and_then(|s| s.get_item(KEY).ok().flatten());
-        let store = Store::read(text);
-        if store.bad().is_some() {
+    fn warn_if_bad(store: StoredValue<Store>) {
+        if store.with_value(|s| s.bad().is_some()) {
             leptos::logging::warn!(
                 "Parsec101: part of your saved grammars doesn't read; it is kept under {BAD_KEY}"
             );
         }
+    }
+
+    /// Reads the grammars and provides them; the one equal to `screen`
+    /// (the draft restored on a reload) is selected. When another tab
+    /// writes them, they are read again.
+    pub fn provide(screen: &Link) -> MyGrammars {
+        let text = storage().and_then(|s| s.get_item(KEY).ok().flatten());
+        let store = Store::read(text);
         let names = store.list.iter().map(|m| m.name.clone()).collect();
         let selected = store.list.iter().find(|m| m.link == *screen).map(|m| m.name.clone());
         let mine = MyGrammars {
@@ -377,6 +451,14 @@ mod web {
             selected: RwSignal::new(selected),
             problem: RwSignal::new(None),
         };
+        warn_if_bad(mine.store);
+        // Only other tabs' writes fire it; no key: the storage was cleared.
+        let listener = window_event_listener(leptos::ev::storage, move |e| {
+            if e.key().is_none_or(|k| k == KEY) {
+                mine.reread();
+            }
+        });
+        on_cleanup(move || listener.remove());
         provide_context(mine);
         mine
     }
@@ -504,6 +586,54 @@ mod tests {
         assert_eq!(Store::read(Some(bad_name)).list, Vec::new());
         // The bad key keeps each once, as the draft's does.
         assert_eq!(permalink::keep_bad(Some("x"), &["x".into(), "y".into()]), "x\ny");
+    }
+
+    #[test]
+    fn a_change_is_made_to_the_list_as_stored_now() {
+        // Two pages of the site, a and b, and the key they share: each
+        // change rereads the key, is made, and is written.
+        let mut key = None;
+        let mut a = Store::read(key.clone());
+        let mut b = Store::read(key.clone());
+        let write = |s: &mut Store, key: &mut Option<String>| {
+            let text = s.to_write().unwrap();
+            s.wrote(text.clone());
+            *key = Some(text);
+        };
+        let names = |s: &Store| s.list.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
+        assert!(!a.reread(key.clone()), "nothing new");
+        a.create("csv").unwrap();
+        write(&mut a, &mut key);
+        assert!(!a.reread(key.clone()), "its own write isn't read again");
+        // b read the key before csv was made; it makes ini, and csv stays.
+        assert!(b.reread(key.clone()));
+        b.create("ini").unwrap();
+        write(&mut b, &mut key);
+        // a edits csv, and ini stays.
+        let mut edited = starter();
+        edited.src.push_str("-- a\n");
+        assert!(a.reread(key.clone()));
+        assert_eq!(names(&a), ["csv", "ini"]);
+        assert!(a.edited("csv", &edited));
+        write(&mut a, &mut key);
+        // b removes ini, and a's edit of csv stays.
+        assert!(b.reread(key.clone()));
+        assert!(b.remove("ini"));
+        write(&mut b, &mut key);
+        // a's next edit of ini doesn't bring it back.
+        assert!(a.reread(key.clone()));
+        assert!(!a.edited("ini", &edited));
+        let now = Store::read(key.clone());
+        assert_eq!(names(&now), ["csv"]);
+        assert_eq!(now.find("csv").unwrap().link, edited);
+        // A taken name is refused against the list as stored now.
+        let mut c = Store::read(None);
+        assert!(c.reread(key.clone()));
+        assert_eq!(c.create("CSV"), Err("You already have \u{201c}csv\u{201d}.".into()));
+        // A value another tab wrote that doesn't read is kept, not written over.
+        assert!(c.reread(Some("not json".into())));
+        assert_eq!((c.list.len(), c.bad()), (0, Some("not json")));
+        assert!(c.to_write().is_none());
     }
 
     #[test]

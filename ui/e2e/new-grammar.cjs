@@ -5,7 +5,8 @@
 // runs, listed under "Your grammars"; its edits come back after another
 // grammar is clicked and after a reload; remove asks "Remove?" first; a
 // stored list that doesn't read is kept under p101-mine-bad. The "Saved in
-// this browser only" note is shown. No page or console errors.
+// this browser only" note is shown. Two tabs keep each other's grammars.
+// No page or console errors.
 // --shots DIR saves the rail in the light and the dark theme at each step.
 'use strict';
 /* global document -- used only in the functions that run in the page */
@@ -85,6 +86,21 @@ async function openField(p, name = 'the name field has the focus') {
   await newButton(p).click();
   await field(p).waitFor({ timeout: 5000 });
   return expect(name, () => focused(p), (f) => f === 'new-grammar-name');
+}
+/** Makes a grammar named `name` with New grammar, and waits until it is listed and selected. */
+async function create(p, name) {
+  await openField(p, `${name}: the name field has the focus`);
+  await p.keyboard.type(name);
+  await p.keyboard.press('Enter');
+  await expect(`${name} is made and selected`, () => entry(p, name).getAttribute('aria-current').catch(() => null), (c) => c === 'true');
+}
+const removeButton = (p, name) => p.locator(`[data-panel="gallery"] .p101-mine-row:has([data-mine="${name}"]) [data-testid="mine-remove"]`);
+/** Removes `name` with two presses of its ×. */
+async function removeByTwoPresses(p, name) {
+  await removeButton(p, name).click();
+  await expect(`${name}: the × asks "Remove?"`, () => removeButton(p, name).innerText(), (t) => t.includes('Remove?'));
+  await removeButton(p, name).click();
+  await expect(`${name}: a second press removes it`, () => entry(p, name).count(), (n) => n === 0);
 }
 /** Waits for the run of what's on screen: the status leaves "running" and stays out of it. */
 async function settled(p) {
@@ -261,6 +277,46 @@ async function badList({ p }) {
     (v) => v.bad === 'not json' && v.names === 'x');
 }
 
+/**
+ * 9. Two tabs: each change is made to the list as stored, and each tab
+ * shows what the other did. Make in one and edit in the other: both stay.
+ * Remove in one: an edit in the other doesn't bring it back, and the
+ * other, which had it selected, keeps it on screen.
+ */
+async function twoTabs({ p, site, ctx }) {
+  await create(p, 'csv');
+  await expect('two tabs: csv is stored', () => mine(p), (m) => Object.keys(m).join() === 'csv');
+  const q = await ctx.newPage(); watch(q, 'second tab');
+  await open(q, site);
+  await expect('two tabs: the second lists csv', () => entry(q, 'csv').count(), (n) => n === 1);
+  await create(p, 'ini');
+  await expect('two tabs: the first made ini, the second lists it', async () => ({ ini: await entry(q, 'ini').count(), stored: Object.keys(await mine(p)).join() }), (v) => v.ini === 1 && v.stored === 'csv,ini');
+  await entry(q, 'csv').click();
+  await expect('two tabs: the second selects csv', () => entry(q, 'csv').getAttribute('aria-current'), (c) => c === 'true');
+  await edit(q, '-- CSV IN THE SECOND\n');
+  await expect('two tabs: the second edits csv, and ini made in the first stays', async () => { const m = await mine(p); return { names: Object.keys(m).join(), csv: m.csv?.slice(0, 22) }; },
+    (v) => v.names === 'csv,ini' && v.csv === '-- CSV IN THE SECOND\nm');
+  // ini is still selected in the first.
+  await edit(p, '-- INI IN THE FIRST\n');
+  await expect('two tabs: the first edits ini, and the second\'s csv edit stays', async () => { const m = await mine(q); return { csv: m.csv?.slice(0, 21), ini: m.ini?.slice(0, 20) }; },
+    (v) => v.csv === '-- CSV IN THE SECOND\n' && v.ini === '-- INI IN THE FIRST\n');
+  await removeByTwoPresses(q, 'ini');
+  await expect('two tabs: removed in the second, ini leaves the first\'s list and selection', async () => ({ ini: await entry(p, 'ini').count(), current: await gallery(p).locator('[data-mine][aria-current="true"]').count(), header: (await p.locator('[data-testid="source-file"]').innerText()).trim() }),
+    (v) => v.ini === 0 && v.current === 0 && v.header === 'UserParser.hs');
+  check('two tabs: the first keeps ini\'s text on screen', (await source(p)).startsWith('-- INI IN THE FIRST'), (await source(p)).slice(0, 30));
+  await edit(p, '-- MORE\n');
+  await expect('two tabs: the first\'s next edit goes into its draft', async () => dec((await store(p)).draft)?.src.slice(0, 28), (t) => t === '-- MORE\n-- INI IN THE FIRST\n');
+  check('two tabs: ini doesn\'t come back, csv keeps the second\'s edit', Object.keys(await mine(p)).join() === 'csv' && (await mine(p)).csv?.startsWith('-- CSV IN THE SECOND'), await mine(p));
+  // And the other way: an edit in the first of a grammar that was removed meanwhile there.
+  await entry(p, 'csv').click();
+  await expect('two tabs: the first selects csv, with the second\'s edit', async () => (await source(p)).slice(0, 20), (t) => t === '-- CSV IN THE SECOND');
+  await removeByTwoPresses(q, 'csv');
+  await edit(p, '-- LATE\n');
+  await expect('two tabs: the first\'s edit after csv was removed goes into its draft', async () => dec((await store(p)).draft)?.src.slice(0, 8), (t) => t === '-- LATE\n');
+  check('two tabs: csv doesn\'t come back', Object.keys(await mine(q)).length === 0, await mine(q));
+  await q.close();
+}
+
 (async () => {
   const server = await serve();
   const site = `http://127.0.0.1:${server.address().port}/`;
@@ -269,6 +325,7 @@ async function badList({ p }) {
   const scenarios = [
     { seed: null, label: 'new', run: firstVisit },
     { seed: 'not json', label: 'bad', run: badList },
+    { seed: null, label: 'first tab', run: twoTabs },
   ];
   for (const { seed, label, run } of scenarios) {
     const ctx = await context(browser, seed);
