@@ -67,7 +67,10 @@ page.runaway = async ({ build, heap, timeoutMs, cases }) => {
     // The next run goes to the replacement worker, which has not compiled anything yet.
     const t = performance.now();
     const after = await c.run({ source: good, harness, examples: ['2026-12-19'] });
-    res.push({ name, phase: r.phase, reason: r.reason, wallMs: r.wallMs, swapMs: ev ? ev.swapMs : null,
+    // A program that throws in every example (ManyEmpty: parsec's own `many`
+    // check) is a run whose examples all have status "exception".
+    const statuses = r.phase === 'run' ? JSON.parse(r.json).examples.map((/** @type {any} */ x) => x.status) : [];
+    res.push({ name, phase: r.phase, reason: r.reason, statuses, wallMs: r.wallMs, swapMs: ev ? ev.swapMs : null,
                nextRunPhase: after.phase, nextRunMs: performance.now() - t });
   }
   // Time for a fresh spare to boot.

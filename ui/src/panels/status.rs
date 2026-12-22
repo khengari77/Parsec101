@@ -7,9 +7,10 @@
 
 use crate::layout::RailSection;
 use crate::runtime::{RawAnswer, RunClock, RunControl};
+use crate::shell;
 use crate::state::{AppState, RunPhase, RunResult, RunState, use_app_state};
 use leptos::prelude::*;
-use trace_contract::{Example, Span, Status, TraceDoc};
+use trace_contract::{Example, Status, TraceDoc};
 use worker_client::protocol::Diagnostic;
 
 /// The engine's event cap when the options leave it out.
@@ -29,10 +30,6 @@ struct Line {
 
 fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
-}
-
-fn count_spans(spans: &[Span]) -> usize {
-    spans.iter().map(|s| 1 + count_spans(&s.children)).sum()
 }
 
 /// The first line of a compiler message, which can run over several.
@@ -93,6 +90,9 @@ fn example_detail(i: usize, e: &Example) -> String {
     let len = e.input.chars().count();
     let attempts = plural(e.attempts.len(), "attempt", "attempts");
     match (&e.status, &e.error) {
+        (Status::Exception, _) => {
+            format!("#{} · threw: {} · {attempts}", i + 1, summary(e.exception.as_deref().unwrap_or("")))
+        }
         (Status::Fail, Some(err)) => format!(
             "#{} · line {}, column {} · consumed {}/{len} · {attempts}",
             i + 1,
@@ -103,7 +103,7 @@ fn example_detail(i: usize, e: &Example) -> String {
         _ => format!(
             "#{} · {} · {attempts} · consumed {}/{len}",
             i + 1,
-            plural(count_spans(&e.spans), "span", "spans"),
+            plural(e.spans.len(), "span", "spans"),
             e.consumed
         ),
     }
@@ -112,13 +112,21 @@ fn example_detail(i: usize, e: &Example) -> String {
 fn trace_line(state: AppState, doc: &TraceDoc) -> Line {
     let total = doc.examples.len();
     let ok = doc.examples.iter().filter(|e| e.status == Status::Ok).count();
-    let text = format!("{ok} of {total} examples parse");
+    let threw = doc.examples.iter().filter(|e| e.status == Status::Exception).count();
+    let text = if threw == 0 {
+        format!("{ok} of {total} examples parse")
+    } else {
+        format!("{ok} of {total} examples parse · {threw} threw")
+    };
     let selected = state.selected_example.get();
     let index = state.examples.with(|ex| ex.iter().position(|e| e.id == selected)).unwrap_or(0);
-    let input = state.examples.with(|ex| ex.get(index).map(|e| e.text.clone()));
-    let example = doc.examples.get(index).filter(|e| Some(&e.input) == input.as_ref());
+    let tab = state.examples.with(|ex| ex.get(index).map(|e| (e.id, e.text.clone())));
+    let example = tab.and_then(|(id, text)| {
+        state.trace_run.with(|run| shell::entry_for(&doc.examples, &run.ids, id, &text, false).cloned())
+    });
+    let example = example.as_ref();
     if let Some(t) = doc.examples.iter().position(|e| e.truncated) {
-        let cap = state.options.with(|o| o.cap).unwrap_or(DEFAULT_CAP);
+        let cap = state.trace_run.with(|r| r.cap).unwrap_or(DEFAULT_CAP);
         return Line {
             status: "warn",
             word: "truncated".into(),
@@ -126,10 +134,18 @@ fn trace_line(state: AppState, doc: &TraceDoc) -> Line {
             detail: Some(format!("#{}: event cap {cap} reached · spans may be incomplete", t + 1)),
         };
     }
-    let fails = example.is_some_and(|e| e.status == Status::Fail);
+    let status = example.map(|e| e.status);
+    let fails = status.is_some_and(|s| s != Status::Ok);
     Line {
         status: if fails { "fail" } else { "ok" },
-        word: if fails { "fail" } else { "ok" }.into(),
+        word: if status == Some(Status::Exception) {
+            "threw"
+        } else if fails {
+            "fail"
+        } else {
+            "ok"
+        }
+        .into(),
         text,
         detail: example.map(|e| example_detail(index, e)),
     }
@@ -162,6 +178,11 @@ fn line(state: AppState, run: &RunState) -> Line {
         RunPhase::Done(RunResult::Runtime(m)) => {
             l("fail", "runtime error", format!("the parser threw an exception: {}", exception_summary(m)))
         }
+        RunPhase::Done(RunResult::Internal(m)) => l(
+            "fail",
+            "internal error",
+            format!("Parsec101 failed, not your parser: {m}; please report it, with the share link"),
+        ),
         RunPhase::Done(RunResult::TimedOut) => l(
             "warn",
             "timed out",
@@ -192,9 +213,9 @@ fn full_message(state: AppState) -> Option<String> {
                 .collect::<Vec<_>>()
                 .join("\n\n"),
         ),
-        RunPhase::Done(RunResult::Runtime(m) | RunResult::Crashed(m) | RunResult::Broken(m)) => {
-            Some(m.clone())
-        }
+        RunPhase::Done(
+            RunResult::Runtime(m) | RunResult::Internal(m) | RunResult::Crashed(m) | RunResult::Broken(m),
+        ) => Some(m.clone()),
         _ => None,
     })
 }
@@ -228,6 +249,7 @@ pub fn StatusPanel() -> impl IntoView {
     let state = use_app_state();
     let clock = use_context::<RunClock>();
     let control = use_context::<RunControl>();
+    let notice = use_context::<crate::runtime::RuntimeNotice>();
     let line = Memo::new(move |_| {
         state.run.with(|r| {
             let l = line(state, r);
@@ -288,6 +310,24 @@ pub fn StatusPanel() -> impl IntoView {
                 <span class="p101-statusbar-sep">"·"</span>
                 <span title="The editors changed since this result; it reruns when you pause">"out of date"</span>
             </Show>
+            // The runtime in use still works; a new one can't start from this
+            // page's files any more.
+            {move || {
+                notice
+                    .and_then(|n| n.0.get())
+                    .map(|reason| {
+                        let title = format!(
+                            "{}. Runs go on in the runtime already started; reload the page before it is replaced. ({reason})",
+                            crate::runtime::UPDATED
+                        );
+                        view! {
+                            <span class="p101-statusbar-sep">"·"</span>
+                            <span class="p101-badge" data-status="warn" data-testid="runtime-notice" title=title>
+                                "site updated: reload the page"
+                            </span>
+                        }
+                    })
+            }}
             {move || {
                 (running.get() && control.is_some())
                     .then(|| {
@@ -323,6 +363,17 @@ pub fn StatusPanel() -> impl IntoView {
                 }}
                 <span>{move || format!("cap {}", state.options.with(|o| o.cap).unwrap_or(DEFAULT_CAP))}</span>
                 <span>"MicroHs · wasm worker"</span>
+                // A file next to index.html (ui/scripts/stage-build.sh), so a
+                // relative link works under any sub-path.
+                <a
+                    href="THIRD_PARTY_NOTICES.txt"
+                    target="_blank"
+                    rel="noopener"
+                    data-testid="licences"
+                    title="Third-party components and their licences"
+                >
+                    "Licences"
+                </a>
             </span>
         </footer>
     }

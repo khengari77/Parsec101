@@ -17,7 +17,13 @@
 -- QuickCheck settings (P101_QC_SCALE, P101_QC_SEED).
 module Main (main) where
 
-import Data.List (intercalate, isPrefixOf)
+import Control.Exception (bracket, finally)
+import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf)
+import GHC.IO.Handle (hDuplicate, hDuplicateTo)
+import System.Directory
+  (createDirectory, getTemporaryDirectory, removeDirectoryRecursive, removeFile, withCurrentDirectory)
+import System.IO (IOMode (WriteMode), hClose, hFlush, openTempFile, readFile', stdout, withFile)
+import System.IO.Unsafe (unsafePerformIO)
 import Test.QuickCheck
 import Test.Tasty (TestTree, defaultMain, testGroup)
 import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
@@ -25,6 +31,7 @@ import Text.Parsec
 import Text.Parsec.Pos (newPos)
 import Text.Parsec.String (Parser)
 import Text.Parsec.Trace
+import Text.Parsec.Trace.Run (runExamples)
 
 import Fork (withRest)
 import RandomParser
@@ -32,8 +39,12 @@ import RandomParser
 main :: IO ()
 main = do
   qc <- qcSettings 500
+  -- Before tasty starts: this case captures stdout, which tasty's reporter
+  -- writes to while tests run.
+  nonceRun <- inExDir [("n", "1"), ("0", ""), ("nonce", "0123abcd")] $
+    runExamples readsNonce >> readFile' "ex/nonce"
   defaultMain $ testGroup "parsec-traced trace"
-    [ testGroup "unit" units
+    [ testGroup "unit" (harnessNonce nonceRun : units)
     , testGroup "properties" (properties qc)
     ]
 
@@ -182,6 +193,44 @@ units =
           show p1 @?= "(line 1, column 2)"
           compare p1 (newPos "" 1 3) @?= LT
   ]
+
+-- | Issue #32: user code that gets IO past the worker's guard must not read
+-- the nonce and print a result of its own. 'readsNonce' does IO the way
+-- such code would. The arguments are what 'runExamples' printed with it,
+-- and what @ex/nonce@ held afterwards.
+harnessNonce :: (String, String) -> TestTree
+harnessNonce (out, left) = testCase "runExamples: the parser can't read ex/nonce" $ do
+  assertBool ("the markers carry the nonce: " ++ out) $
+    "@@BEGIN0123abcd@@{" `isPrefixOf` out && "}@@END0123abcd@@\n" `isSuffixOf` out
+  assertBool ("the parser read the file as empty: " ++ out) $
+    "\"value\":\"\\\"\\\"\"" `isInfixOf` out
+  left @?= ""
+
+-- | Reads @ex/nonce@ when its value is shown, after the parse.
+readsNonce :: Parser String
+readsNonce = return (unsafePerformIO (readFile' "ex/nonce"))
+{-# NOINLINE readsNonce #-}
+
+-- | Runs the action in a new directory under the temporary directory, with
+-- the files @ex/\<name>@ given, and returns what it printed on stdout.
+inExDir :: [(String, String)] -> IO a -> IO (String, a)
+inExDir files act = do
+  tmp <- getTemporaryDirectory
+  bracket (newDir tmp) removeDirectoryRecursive $ \d -> withCurrentDirectory d $ do
+    createDirectory "ex"
+    mapM_ (\(name, s) -> writeFile ("ex/" ++ name) s) files
+    hFlush stdout
+    saved <- hDuplicate stdout
+    a <- withFile "out" WriteMode $ \h -> do
+      hDuplicateTo h stdout
+      act `finally` (hFlush stdout >> hDuplicateTo saved stdout >> hClose saved)
+    out <- readFile' "out"
+    return (out, a)
+  where
+    newDir tmp = do
+      (f, h) <- openTempFile tmp "parsec-traced-run"
+      hClose h >> removeFile f >> createDirectory f
+      return f
 
 ------------------------------------------------------------------------------
 -- Properties

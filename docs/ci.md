@@ -25,8 +25,8 @@ Inside a job, every check runs even when an earlier one failed, so one run lists
 | Lint | Repository hygiene (no symlinks or submodules, no file over 1 MiB, no binaries judged by NUL bytes or invalid UTF-8, no conflict markers, no CRLF, `.sh` files executable and nothing else); actionlint on the workflows; shellcheck on every script; ESLint on the JavaScript, and `tsc --checkJs` (strict, except that implicit `any` is allowed) on that of `spike/`, `runtime/` and the e2e tests (not the CodeMirror bridge or its build script, whose packages this job doesn't install); Node unit tests; markdownlint; relative links and `#anchors` in Markdown |
 | Rust | Every `Cargo.toml` in the root workspace; rustfmt; clippy with warnings as errors, with and without features; extra lints on library code (truncating casts, since `usize` is 32 bits on wasm32, `dbg!`, `todo!`, printing, `mem::forget`, unsafe blocks without a `SAFETY:` comment); rustdoc with warnings as errors; cargo-deny; tests in release with debug assertions and overflow checks; the wasm32 build of `parse-check` against its size budget |
 | Haskell | builds `parsec-traced/` and runs its upstream test suites (tasty); then hlint (every hint fails) and GHC 9.4 `-Wall -Wcompat` and more, as errors, as Haskell2010 (the modules must also build under MicroHs), against `parsec-traced/`, on every module GHC can compile |
-| MicroHs | The web build from the pins; size budgets; the build is static files only; the native smoke test (mhs and GHC print the same JSON); the session tests in Node; headless Chrome: each grammar's output equals GHC's, 1k and 100k inputs parse, the four runaway programs are stopped and the next run works; QuickCheck of the browser build against GHC |
-| App | Exactly one app; the committed CodeMirror bundle is what `ui/js/build.mjs` builds from its source; `trunk build --release --locked` with the MicroHs web build staged in (the job fails if `build/mhs-embed.js` or `.wasm` is missing); the bundle is static files only and fits its size budget; clippy for wasm32, where the app builds; the smoke test `ui/e2e/smoke.cjs` in headless Chrome: with the real worker, the default grammar runs and marks the test string, a new test string reruns it, a syntax error gives a diagnostic and undoing it clears that, a span mark's hover card shows, and a Share link restores the source and test string in a fresh page; every fixture renders with no worker; no page errors, console errors or failed requests |
+| MicroHs | The web build from the pins; the guard's lexer port still matches the pinned MicroHs (see "The guard's lexer port"); size budgets; the build is static files only; the native smoke test (mhs and GHC print the same JSON); the session tests in Node; headless Chrome: each grammar's output equals GHC's, 1k and 100k inputs parse, the four runaway programs are stopped and the next run works; QuickCheck of the browser build against GHC |
+| App | Exactly one app; the committed CodeMirror bundle is what `ui/js/build.mjs` builds from its source; `trunk build --release --locked` with the MicroHs web build staged in (the job fails if `mhs-embed.js` or `.wasm` is missing); `ci/check-asset-urls.cjs`: the worker, the MicroHs build and the harness are served at URLs with a hash of their content in them, as `index.html` names them, and nowhere else; the bundle is static files only and fits its size budget; clippy for wasm32, where the app builds; the smoke test `ui/e2e/smoke.cjs` in headless Chrome: with the real worker, the default grammar runs and marks the test string, a new test string reruns it, a syntax error gives a diagnostic and undoing it clears that, a span mark's hover card shows, and a Share link restores the source and test string in a fresh page; every fixture renders with no worker; no page errors, console errors or failed requests |
 
 All Rust builds use `--locked`, so a stale `Cargo.lock` fails. Rust is pinned to `RUST_TOOLCHAIN` and Node to `NODE_VERSION` in the workflow; GHC, QuickCheck and hlint are the Ubuntu 24.04 packages (GHC 9.4.7), as in `spike/toolchain.env`.
 
@@ -35,7 +35,7 @@ All Rust builds use `--locked`, so a stale `Cargo.lock` fails. Rust is pinned to
 The app is one client-side bundle with one deployment. CI holds that line in two places:
 
 - `deny.toml` bans web-server crates (axum, actix-web, `leptos_axum`, `leptos_actix`, `tiny_http` and others), the server features of Leptos (`ssr`, `islands`), of `server_fn` and `leptos_server` (which Leptos always pulls in), and the server features of `hyper` and `hyper-util`. A minimal Leptos 0.8 app with the `csr` feature passes; the same app with `ssr` fails.
-- `ci/check-static-bundle.sh` fails on anything in a built bundle that isn't a static web asset: executables, scripts, `_worker.js`, `functions/` and other folders that make a static host run code, or `server.*` files.
+- `ci/check-static-bundle.sh` fails on anything in a built bundle that isn't a static web asset: executables, scripts, `_worker.js`, `functions/` and other folders that make a static host run code, or `server.*` files. On a site (a bundle with an `index.html`) it also fails if `THIRD_PARTY_NOTICES.txt` is missing or leaves out a third-party component: every Rust crate in the wasm's dependency graph, MicroHs and emscripten's parts, each Hackage package, parsec, and each npm package in the CodeMirror bundle (`ui/scripts/third-party-notices.cjs --check`).
 
 cargo-deny checks licences, bans and sources on every pull request. It checks RustSec advisories on `main` and in the weekly run only, so a pull request can't go red on an advisory published that day.
 
@@ -47,7 +47,28 @@ cargo-deny checks licences, bans and sources on every pull request. It checks Ru
 
 Pull requests and pushes use a fixed seed (`P101_QC_SEED` in the workflow), so a result never changes on a re-run and an unrelated pull request can't turn red by chance. The weekly run uses random seeds and multiplies every property's case count by `P101_QC_SCALE` (5). The differential test, the fork's QuickCheck suites (`parsec-traced-trace`, `parsec-traced-diff`) and the Rust property tests read both variables. A failure prints how to replay it: the differential test prints the seed it used (drawn at random when `P101_QC_SEED` is unset) as `Replay with: P101_QC_SEED=...`, and the Rust tests print the seed.
 
-Pull requests run 40 differential cases per grammar; the weekly run 300. The plain `json` and `expr` generators and the `ints` grammar are left out on purpose: they show the known MicroHs differences (Double rounding, 32-bit `Int`), issue #17. Add them back when that is fixed.
+The case count is exactly how many cases a Haskell property runs: the differential test and the fork's suites compare QuickCheck's own count with it and fail if they differ. Coverage (`cover`, for example that enough generated inputs parse) is checked in a separate QuickCheck run with `checkCoverage`, because `checkCoverage` doesn't stop at the case count: it runs until it is statistically sure the coverage holds or doesn't. That run starts at 100 cases and takes as many more as it needs, whatever `P101_QC_SCALE` is. In the differential test it checks only the generator (GHC parses the generated inputs), so it doesn't use the browser build; in the fork's suites it runs the whole property again.
+
+Pull requests run 40 differential cases per grammar; the weekly run 300 times `P101_QC_SCALE`, so 1500. The plain `json` and `expr` generators and the `ints` grammar are left out on purpose: they show the known MicroHs differences (Double rounding, 32-bit `Int`), issue #17. Add them back when that is fixed.
+
+## The guard's lexer port
+
+`runtime/worker/guard.js` checks a user module before MicroHs compiles it, and to know where a comment, string or operator ends it lexes the module with a hand port of MicroHs's lexer. A port that drifted from MicroHs could let a refused import or name through. `runtime/worker/guard-lexer.sha256` holds the sha256 of each MicroHs file the port follows (`src/MicroHs/Lex.hs`, `Compile.hs` for `hasLangCPP`, `Ident.hs`, `lib/Data/Char.hs` and its Unicode tables) at `MICROHS_COMMIT`, and `ci/check-guard-lexer.sh` in the MicroHs job fails when one differs. A pin bump that leaves them alone passes. One that changes them fails until someone has diffed each changed file between the two pins, ported the change to `guard.js` with a test, and updated the hash; the comment at the top of the hash file lists what each file covers. The check uses `$DEPS/MicroHs` when the job built MicroHs from the pins, and otherwise fetches just those files at the pinned commit.
+
+## Kani proofs
+
+`crates/trace-contract/src/proofs.rs` proves, with [Kani](https://model-checking.github.io/kani/), that `SpanIndex` is right for every list of up to four spans with any nesting: building and walking the index doesn't panic or index out of bounds, every loop ends, and parent, subtree end, children, roots and lineage are the tree as the trace contract defines it. One harness per length (`no_spans` to `four_spans`); a single harness over a length the solver doesn't know ran out of memory. For every length there is a written proof by induction in the doc of `SpanIndex::new`, and `src/invariant.rs` checks its invariant after every span of 3,000 short lists and seven long ones (a machine-checked proof for every length is planned, with Creusot). That the index needs no deeper stack for a deeper trace isn't a proof here: it has no recursion, and `tests/spans.rs` runs 100,000 nested spans on a 64 KiB stack.
+
+CI doesn't run them (Kani isn't installed there, and they take about 10 minutes). Run them after changing `SpanIndex`, one harness at a time on a machine with little memory:
+
+```sh
+cargo install --locked kani-verifier && cargo kani setup   # once
+for h in no_spans one_span two_spans three_spans four_spans; do
+  (ulimit -v 3500000; cargo kani -p trace-contract --harness "$h") || break
+done
+```
+
+On a 4-core 2.3 GHz laptop, Kani 0.68: `three_spans` about 3 minutes, `four_spans` about 6, each under 3.5 GB.
 
 ## Caches, reuse and cost
 
@@ -84,6 +105,7 @@ Every action is pinned to a full commit hash. The CI's own tools (actionlint, ly
 
 - `spike/hs/P101Driver.hs` uses MicroHs internals, so GHC skips it (`ci/ghc-skip.txt`), and CI only builds the `parsec` web variant, so nothing compiles it.
 - `ui/index.html` doesn't ask for `wasm-opt` (no `data-wasm-opt`), so the app's wasm is not run through it. Turning it on would make trunk download `wasm-opt` unless one is on `PATH`; pin it in `Trunk.toml` (`[tools] wasm_opt`) and in `ci/install-tools.sh` first.
+- CI doesn't run the Kani proofs (see "Kani proofs").
 - The smoke test runs only in Chrome. The worker's own browser tests (MicroHs job) also cover Firefox.
 - A pull request runs its own copy of the workflow, so a pull request can loosen its own gate. Read every change under `.github/`, `ci/` and `deny.toml` as closely as code.
 
@@ -99,6 +121,7 @@ npx --prefix ci/js eslint --max-warnings 0 -c ci/js/eslint.config.mjs $(git ls-f
 npx --prefix ci/js tsc -p ci/js/tsconfig.json
 npx --prefix ci/js markdownlint-cli2 --config ci/js/.markdownlint-cli2.jsonc
 ci/check-workspace.sh
+ci/check-guard-lexer.sh   # or ci/check-guard-lexer.sh path/to/MicroHs, a clone with the pinned commit
 cargo fmt --all -- --check && cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo deny --all-features --locked check
 ci/haskell-check.sh   # needs ghc with QuickCheck, tasty and tasty-hunit, and hlint

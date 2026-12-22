@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use std::collections::HashSet;
 
-use trace_contract::{Attempt, Event, Example, Span, Status, TraceDoc};
+use trace_contract::{Attempt, Event, Example, Span, SpanIndex, Status, TraceDoc};
 
 fn golden_files() -> Vec<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../parsec-traced/golden");
@@ -19,16 +19,33 @@ fn golden_files() -> Vec<PathBuf> {
     files
 }
 
-fn spans_ok(spans: &[Span], lo: u64, hi: u64, at: &str) {
-    let mut prev = lo;
-    for s in spans {
-        assert!(
-            prev <= s.start && s.start <= s.end && s.end <= hi,
-            "{at}: span {s:?} outside [{prev}, {hi}]"
-        );
-        spans_ok(&s.children, s.start, s.end, at);
-        prev = s.end;
+/// The flat spans are a forest in input order: a span's depth is the
+/// number of spans around it, siblings don't overlap, and children lie
+/// within their parent.
+fn spans_ok(spans: &[Span], hi: u64, at: &str) {
+    let index = SpanIndex::new(spans);
+    let depths = index.depths();
+    let mut seen = 0;
+    // (the siblings, the range they must lie in)
+    let mut todo: Vec<(Vec<usize>, u64, u64)> = vec![(index.roots().collect(), 0, hi)];
+    while let Some((sibs, lo, hi)) = todo.pop() {
+        let mut prev = lo;
+        for i in sibs {
+            let s = &spans[i];
+            seen += 1;
+            assert_eq!(
+                s.depth as usize, depths[i],
+                "{at}: span {i} {s:?}: depth is not the number of spans around it"
+            );
+            assert!(
+                prev <= s.start && s.start <= s.end && s.end <= hi,
+                "{at}: span {s:?} outside [{prev}, {hi}]"
+            );
+            todo.push((index.children(i).collect(), s.start, s.end));
+            prev = s.end;
+        }
     }
+    assert_eq!(seen, spans.len(), "{at}: the tree doesn't hold every span once");
 }
 
 fn example_ok(e: &Example, at: &str) {
@@ -37,7 +54,23 @@ fn example_ok(e: &Example, at: &str) {
         Status::Fail => {
             assert!(e.value.is_none() && e.error.is_some(), "{at}: fail needs an error and no value")
         }
+        Status::Exception => {
+            assert!(e.value.is_none() && e.error.is_none(), "{at}: an exception has no value and no error");
+            let text = e.exception.as_deref().unwrap_or_else(|| panic!("{at}: an exception needs its text"));
+            assert!(text.chars().count() <= 2003, "{at}: exception text over 2000 code points");
+            if e.attempts.is_empty() {
+                assert!(
+                    e.consumed == 0 && e.spans.is_empty() && !e.truncated,
+                    "{at}: a lost trace is all empty"
+                );
+            }
+        }
     }
+    assert_eq!(
+        e.exception.is_some(),
+        e.status == Status::Exception,
+        "{at}: exception text without the status"
+    );
     let len = e.input.chars().count() as u64;
     assert!(e.consumed <= len, "{at}: consumed {} > length {len}", e.consumed);
     if let Some(err) = &e.error {
@@ -46,7 +79,7 @@ fn example_ok(e: &Example, at: &str) {
     if e.status == Status::Fail {
         assert!(e.spans.is_empty(), "{at}: spans on a failed parse");
     }
-    spans_ok(&e.spans, 0, e.consumed, at);
+    spans_ok(&e.spans, e.consumed, at);
     for a in &e.attempts {
         assert_eq!(a.end.is_some(), a.ev.has_end(), "{at}: {a:?}");
         if let Some(end) = a.end {
@@ -97,12 +130,14 @@ fn attempts_nest(e: &Example, at: &str) {
 struct Coverage {
     events: HashSet<(Event, bool)>,
     truncated: bool,
+    /// Exceptions that lost the trace, and that kept it.
+    thrown: (bool, bool),
 }
 
 #[test]
 fn every_golden_file_decodes() {
     let files = golden_files();
-    assert!(files.len() >= 7, "expected the golden files, found {files:?}");
+    assert!(files.len() >= 8, "expected the golden files, found {files:?}");
     let mut cover = std::collections::HashMap::new();
     for f in &files {
         let text = std::fs::read_to_string(f).unwrap();
@@ -117,6 +152,9 @@ fn every_golden_file_decodes() {
             example_ok(e, &format!("{name} example {i}"));
             c.events.extend(e.attempts.iter().map(|a| (a.ev, a.token)));
             c.truncated |= e.truncated;
+            if e.status == Status::Exception {
+                if e.attempts.is_empty() { c.thrown.0 = true } else { c.thrown.1 = true }
+            }
         }
         cover.insert(f.file_stem().unwrap().to_string_lossy().into_owned(), c);
     }
@@ -130,6 +168,11 @@ fn every_golden_file_decodes() {
         assert!(choice.contains(&(ev, true)), "choice.json has no token {ev:?} event");
     }
     assert!(cover["capped"].truncated, "capped.json is not truncated");
+    assert_eq!(
+        cover["throws"].thrown,
+        (true, true),
+        "throws.json lacks an exception that lost or kept its trace"
+    );
     let unicode = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../parsec-traced/golden/unicode.json"),
     )
@@ -156,4 +199,18 @@ fn other_versions_and_missing_keys_are_refused() {
         let missing = ok.replace(key, "");
         assert!(serde_json::from_str::<TraceDoc>(&missing).is_err(), "accepted without {key}");
     }
+}
+
+/// A parser can move its position anywhere with `setPosition`, so parsec's
+/// line and column are any `Int`. This is what the web build printed for
+/// `setPosition (setSourceLine (setSourceColumn p (-5)) (-3)) >> char 'x'`
+/// on `y`.
+#[test]
+fn a_negative_line_and_column_decode() {
+    let doc = r#"{"version":1,"phase":"run","examples":[{"input":"y","status":"fail","value":null,"consumed":0,"spans":[],"attempts":[{"ev":"enter","label":"\"x\"","at":0,"depth":0},{"ev":"fail-empty","label":"\"x\"","at":0,"end":0,"depth":0}],"error":{"offset":0,"line":-3,"column":-5,"unexpected":["\"y\""],"expected":["\"x\""],"messages":[],"rendered":"(line -3, column -5):\nunexpected \"y\"\nexpecting \"x\""},"truncated":false}]}"#;
+    let d: TraceDoc = serde_json::from_str(doc).unwrap();
+    let e = d.examples[0].error.as_ref().unwrap();
+    assert_eq!((e.line, e.column), (-3, -5));
+    let back = serde_json::to_value(&d).unwrap();
+    assert_eq!(back, serde_json::from_str::<serde_json::Value>(doc).unwrap());
 }

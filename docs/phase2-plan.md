@@ -14,7 +14,7 @@ Concretely, all of these pass in CI:
 
 1. **Corpus equality.** For each grammar in `spike/grammars/` (date, json, expr, ints) and its examples, the JSON from the runtime in headless Chrome and headless Firefox, driven through the Rust worker client, is byte-identical to what GHC prints for the same harness. `ints` is run but listed as a known difference (32-bit `Int`, #17): it must differ only on inputs above 2^31.
 2. **QuickCheck.** The differential test (`spike/test/Differential.hs`) drives the Phase 2 worker code, not the spike's, and passes on `date`, `json` and `expr` (the full generators, since the MicroHs pin matches GHC on `Double`), with a per-case timeout so a hang fails instead of hanging (#18).
-3. **Runaways and recovery.** `Spin`, `Hog`, `LeftRecursion`, `ManyEmpty` and the `foldr` stack overflow from Phase 0 each end in the documented phase (`timeout`, `crash` with a kind, or `runtime-error`), and the next run returns correct JSON, in both browsers.
+3. **Runaways and recovery.** `Spin`, `Hog`, `LeftRecursion` and a recursion deeper than the stack each end in the documented phase (`timeout`, or `crash` with a kind); `ManyEmpty` gives every example status `exception` in a `run` document, since a parser that throws no longer ends the run; the `foldr` case from Phase 0 runs (`-K4M`); and the next run returns correct JSON, in both browsers. `ci/check-browser.cjs` gives each runaway case the ends it may have.
 4. **Protocol.** Shared fixtures decode the same way in JavaScript and Rust, and a version mismatch is reported, not hung on.
 
 WebKit runs too, but doesn't gate: Playwright's WebKit on Linux is not Safari, so its numbers would mislead.
@@ -89,7 +89,7 @@ UI (Leptos, Phase 3)
             ▼
 worker (JavaScript: runtime/worker/)
   ├─ worker.js      handshake, message loop, crash detection
-  ├─ guard.js       rejects source that could reach stdin or the FFI
+  ├─ guard.js       rejects source that could reach IO: MicroHs's tokens, an import allowlist
   ├─ repl-driver.js the MicroHs REPL driver, from spike/web/mhs-session.js
   └─ engine-v0.js   how to talk to the v0 harness (files in, marked JSON out)
        ▼
@@ -123,7 +123,7 @@ Messages from the worker:
 | `result` | `runId`, `phase`, and per phase: `json`, `diagnostics`, `message`, `output`; `timings` | One per run, always, unless the worker dies |
 | `crash` | `kind`, `reason` | The runtime is gone; the client must replace this worker |
 
-Result phases from the worker: `run` (the harness JSON, passed through as a string), `compile` (`diagnostics`: a list of `{ line, column, message }` parsed from MicroHs's error format, plus the raw lines), `runtime-error` (the parser threw: `error`, `undefined`, `head []`), `rejected` (the guard refused the source, with the line and column), `cancelled`.
+Result phases from the worker: `run` (the harness JSON, passed through as a string), `compile` (`diagnostics`: a list of `{ line, column, message }` parsed from MicroHs's error format, plus the raw lines), `runtime-error` (the harness ended without a document; at first this was the parser throwing, `error`, `undefined`, `head []`, which is now an example of status `exception` in a `run` document), `rejected` (the guard refused the source, with the line and column), `cancelled`.
 
 Phases the client adds, as the build plan's contract says: `timeout`, and `crash` with a kind: `oom` (`Out of memory`, `heap exhausted`), `stack` (`stack overflow`), `trap` (a wasm abort such as `unreachable`), `exit`, `boot` (no `ready` within the boot timeout), `load` (the scripts failed to load) or `protocol` (a version the client doesn't speak).
 
@@ -139,7 +139,7 @@ Rules:
 
 - **Boot timeout** (60 s, as now): no `ready` in time is a `crash` of kind `boot`, and the worker is replaced. Three boot failures in a row stop the respawning and report the failure, so a broken build can't spin the CPU forever.
 - **Run timeout** (5 s, a user setting): wall-clock, starting when the run is sent to a booted worker, so time queued behind another run doesn't count (as now).
-- **Cancel** (option C): the worker types Ctrl-C only while a run is in flight, so a stray Ctrl-C can never be read as input by the next command. It then waits for the REPL's prompt marker to resynchronise and answers `cancelled`. If the cancelled command was the `import`, the next run re-imports, because the module's compiled state is unknown.
+- **Cancel** (option C): the worker types Ctrl-C only while a run is in flight, so a stray Ctrl-C can never be read as input by the next command. It then waits for the REPL's prompt marker to resynchronise and answers `cancelled`. If the cancel came during the `import`, the import finishes and the module stays compiled (Ctrl-C is never sent to the import; see `docs/runtime-protocol.md`).
 - **Kill:** `terminate()`, then the spare (if `spare = warm` and it is alive) or a fresh worker. A late timer or message from the killed worker can never touch its replacement; this is the stale-timeout bug from PR #13, and the supervisor's QuickCheck simulation checks it.
 
 ### Heap cap and memory
@@ -158,7 +158,7 @@ Three sources, all ending in one `crash` with a kind: emscripten's `onAbort` (a 
 
 ### stdin and the guard (#18)
 
-User code shares stdin with the REPL, so code that reads stdin would swallow the REPL's next command. A parser of type `Parsec String () a` is pure, so it can only reach stdin through `unsafePerformIO` and friends, which the build plan already rejects for safety. The guard runs in the worker before compiling and returns `rejected`, with a line and column, for `foreign import`, `unsafePerformIO`, `unsafeDupablePerformIO`, `unsafeInterleaveIO`, `unsafeIOToST`, and imports of `System.IO.Unsafe`, `GHC.IO`, `GHC.IO.Unsafe` and `Foreign`. It scans tokens with comments and strings removed, so `-- unsafePerformIO` in a comment doesn't trip it. It is a filter against accidents and permalinks, not a sandbox: the sandbox is the worker itself, which has no DOM, and the CSP in Phase 5.
+User code shares stdin with the REPL, so code that reads stdin would swallow the REPL's next command, and code that reads the runtime's files could forge a result. A parser of type `Parsec String () a` is pure, so it can only reach IO through an escape hatch: `unsafePerformIO` and friends, MicroHs's `_primitive`, the FFI, the `ST` constructor, or the C preprocessor, which MicroHs runs through the shell. The guard (`runtime/worker/guard.js`) runs in the worker before compiling and returns `rejected`, with a line and column. It cuts the module into tokens exactly as MicroHs's lexer does (`src/MicroHs/Lex.hs` at the pinned commit), so a comment, string or operator ends where MicroHs says it ends. It then refuses `foreign`, `_primitive` and the unsafe names wherever they are tokens, including inside `s"..."` interpolations. It also refuses `{-# LANGUAGE CPP #-}` where MicroHs would see it. Imports are checked against an allowlist (`ALLOWED` in the guard) of modules that export no way into IO: the Prelude, the pure `Control.*`, `Data.*` and `Text.*` modules, and Parsec's public modules. Anything else is refused at the module's name, including modules that don't exist; MicroHs would only have said "not found" for those. Where MicroHs would stop with a lexical error the check stops too, because the compile fails there. Two things the port can't know are refused instead: a character this browser's Unicode tables don't have (MicroHs's might call it a symbol), and `(#` nested so deeply that MicroHs's look-ahead for `#)` would take too long to check. It is a filter against accidents and permalinks, not a sandbox: the sandbox is the worker itself, which has no DOM, and the CSP in Phase 5. In Node, the test host (`runtime/node/host.cjs`) gives emscripten's glue only `node:fs` and `node:crypto`, so a module that got past the guard still can't run a program through `system()`.
 
 This moves the guard from Phase 5 into Phase 2, because it closes #18's stdin item.
 

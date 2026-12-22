@@ -83,7 +83,7 @@ Embedding the packages adds about 0.98 MB to the wasm, and it barely compresses,
 
 ## Toolchain (issue #1)
 
-Pinned in `spike/toolchain.env` during Phase 0 (the MicroHs pin has since moved to `520515c6`, 0.18.3.0):
+Pinned in `spike/toolchain.env` during Phase 0 (the MicroHs pin has since moved to `6fc23994`, 0.18.3.0, with #634):
 
 - MicroHs `b71de37b` (0.18.2.0), built natively with gcc 13.3 in 10 s and installed with `make install`.
 - emsdk 7.0.5.

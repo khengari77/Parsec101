@@ -46,7 +46,7 @@ if (!distDir || !base.startsWith('/') || !base.endsWith('/') || (only && !['work
 const BOOT_MS = 240000; // first load: fetch and start MicroHs, compile, run
 const RUN_MS = 120000; // one edit: maybe a compile, then a run
 const QUIET_MS = 2500; // longer than the longest debounce (crates/edit-timing)
-const FIXTURES = ['json', 'date', 'expr', 'ints', 'choice', 'capped', 'unicode'];
+const FIXTURES = ['json', 'date', 'expr', 'ints', 'choice', 'capped', 'unicode', 'throws'];
 
 let failed = 0;
 /** @type {import('playwright').Page | null} */
@@ -192,6 +192,11 @@ async function worker(browser, origin) {
   const first = await marks(page);
   await check(`boot: the default grammar runs (${ms} ms)`, w === 'ok', await statusText(page));
   await check('boot: span marks in the test string', first.length > 0, first.length);
+  // The status bar's Licences link, resolved against the page, so under --base too.
+  const href = await page.locator('[data-testid="licences"]').evaluate((a) => /** @type {HTMLAnchorElement} */ (a).href).catch(() => '');
+  const notices = href ? await page.request.get(href) : null;
+  const noticesText = notices && notices.ok() ? await notices.text() : '';
+  await check('status bar: the Licences link opens THIRD_PARTY_NOTICES.txt', noticesText.startsWith('Third-party notices'), href);
 
   // 2. A new test string: it runs again, and the marks follow it.
   const tests = page.locator('[data-panel="tests"] .cm-content').first();
@@ -234,6 +239,11 @@ async function worker(browser, origin) {
   await page.mouse.move(0, 0);
 
   // 5. Share, then open the link in a fresh page.
+  /** @param {import('playwright').Page} p */
+  const draftOf = (p) => p.evaluate(() => localStorage.getItem('p101-draft'));
+  // The draft so far, which the shared version below differs from.
+  const ownDraft = await draftOf(page);
+  await check('draft: an edit saves a draft', typeof ownDraft === 'string' && ownDraft.length > 20, ownDraft);
   before = await runs(page);
   await source.click();
   await page.keyboard.press('ControlOrMeta+Home');
@@ -250,6 +260,8 @@ async function worker(browser, origin) {
 
   const fresh = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   await fresh.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+  // The fresh page's visitor has a draft of their own.
+  await fresh.addInitScript((d) => { if (d && !localStorage.getItem('p101-draft')) localStorage.setItem('p101-draft', d); }, ownDraft);
   const page2 = await newPage(fresh, errors, 'shared link');
   await page2.goto(link);
   ms = await settle(page2, 0, BOOT_MS);
@@ -259,6 +271,19 @@ async function worker(browser, origin) {
   await check('share: the source is restored', gotSource === sharedSource && gotSource.startsWith('-- shared by the smoke test'),
     { lines: gotSource.split('\n').length, want: sharedSource.split('\n').length, head: gotSource.slice(0, 60) });
   await check('share: the test string is restored', gotTest === sharedTest, { got: gotTest, want: sharedTest });
+  // Opening the link leaves the visitor's draft alone (autosave waits 500 ms
+  // after a change); their first edit replaces it.
+  await page2.waitForTimeout(1500);
+  let draft = await draftOf(page2);
+  await check('share: opening a link keeps the draft', draft === ownDraft, { got: (draft || '').slice(0, 60), want: (ownDraft || '').slice(0, 60) });
+  before = await runs(page2);
+  await page2.locator('[data-panel="source"] .cm-content').first().click();
+  await page2.keyboard.press('ControlOrMeta+Home');
+  await page2.keyboard.insertText('-- edited after opening the link\n');
+  await settle(page2, before, RUN_MS);
+  await page2.waitForTimeout(1000);
+  draft = await draftOf(page2);
+  await check('share: an edit after opening a link saves the draft', typeof draft === 'string' && draft !== ownDraft, (draft || '').slice(0, 60));
 
   await check('worker: no page errors, console errors or failed requests', errors.length === 0, errors);
   await fresh.close();
@@ -289,6 +314,19 @@ async function fixtures(browser, origin) {
     const src = await editorText(page, 'source').catch((e) => String(e));
     await check(`fixture ${name}: renders`, done && src.includes('module UserParser'), `${await statusText(page)} | ${src.split('\n')[0]}`);
     await check(`fixture ${name}: span marks or an error caret in the test string`, drawn, (await marks(page)).length);
+    if (name === 'throws') {
+      // Two of its four test strings throw; the other two keep their rows.
+      const bar = await statusText(page);
+      await check('fixture throws: the status line counts the exceptions', /2 of 4 examples parse · 2 threw/.test(bar), bar);
+      // Test string #2, "!", threw during the parse.
+      await page.locator('[data-panel="tests"] .p101-tab').nth(1).click();
+      const said = await page.waitForFunction(() => {
+        const t = document.querySelector('[data-panel="tests"]')?.textContent || '';
+        const s = document.querySelector('[data-panel="status"]')?.textContent || '';
+        return t.includes('throws an exception') && /#2 · threw: bang/.test(s);
+      }, null, { timeout: 10000, polling: 100 }).then(() => true, () => false);
+      await check('fixture throws: a string that threw says so in its bar and the status line', said, await statusText(page));
+    }
     await page.close();
   }
   await check('fixtures: no page errors, console errors or failed requests', errors.length === 0, errors);

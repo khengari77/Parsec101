@@ -15,7 +15,7 @@
 
 use crate::bridge::codemirror::{CodeEditor, MarkEvent, Variant};
 use crate::layout::Icon;
-use crate::shell::{lineage, parse_path, snippet, sync_text};
+use crate::shell::{entry_for, lineage, parse_span, snippet, sync_text};
 use crate::state::{AppState, ExampleInput, Expect, use_app_state};
 use crate::verdict::{self, Verdict, Want};
 use leptos::prelude::*;
@@ -39,27 +39,29 @@ fn expect_of(want: Want<'_>) -> Expect {
     }
 }
 
-/// The trace's result for example `i`, if it was run on this very text.
+/// The trace's result for example `i`, if it was run on this very tab and text.
 fn result_for(state: AppState, i: usize) -> Option<Example> {
-    let text = state.examples.with(|ex| ex.get(i).map(|e| e.text.clone()))?;
-    state.last_trace.with(|doc| doc.as_ref()?.examples.get(i).filter(|e| e.input == text).cloned())
+    let (id, text) = state.examples.with(|ex| ex.get(i).map(|e| (e.id, e.text.clone())))?;
+    state.trace_run.with(|run| {
+        state.last_trace.with(|doc| entry_for(&doc.as_ref()?.examples, &run.ids, id, &text, false).cloned())
+    })
 }
 
 /// Every example's verdict, `None` where there is no expectation or no
 /// result for its text.
 fn verdicts(state: AppState) -> Memo<Vec<Option<Verdict>>> {
     Memo::new(move |_| {
-        let limit = state.options.with(|o| o.limit);
-        state.examples.with(|ex| {
-            state.last_trace.with(|doc| {
-                ex.iter()
-                    .enumerate()
-                    .map(|(i, e)| {
-                        let w = want(&e.expect)?;
-                        let r = doc.as_ref()?.examples.get(i).filter(|r| r.input == e.text)?;
-                        Some(verdict::evaluate(w, r, limit))
-                    })
-                    .collect()
+        state.trace_run.with(|run| {
+            state.examples.with(|ex| {
+                state.last_trace.with(|doc| {
+                    ex.iter()
+                        .map(|e| {
+                            let w = want(&e.expect)?;
+                            let r = entry_for(&doc.as_ref()?.examples, &run.ids, e.id, &e.text, false)?;
+                            Some(verdict::evaluate(w, r, run.limit))
+                        })
+                        .collect()
+                })
             })
         })
     })
@@ -75,7 +77,7 @@ fn tally(vs: &[Option<Verdict>], examples: &[ExampleInput]) -> (usize, usize) {
 fn ok_status(e: &Example) -> &'static str {
     match e.status {
         Status::Ok => "ok",
-        Status::Fail => "fail",
+        Status::Fail | Status::Exception => "fail",
     }
 }
 
@@ -91,6 +93,7 @@ fn chip_words(e: &Example) -> String {
             }
         }
         Status::Fail => format!("fails at {}", e.error.as_ref().map_or(e.consumed, |r| r.offset)),
+        Status::Exception => "throws an exception".into(),
     }
 }
 
@@ -140,29 +143,26 @@ pub fn TestsPanel(
     // hovered range, shared with the analysis panels. None while the text on
     // screen is not the one the trace was made from.
     let marks = crate::panels::analysis::test_string_marks(state, text.into());
-    let span_range = move |path: &[usize]| {
-        spans.with_untracked(|s| {
-            lineage(s, path).and_then(|l| l.last().map(|(_, s)| (s.start as usize, s.end as usize)))
-        })
-    };
+    let span_range =
+        move |id: usize| spans.with_untracked(|s| s.get(id).map(|s| (s.start as usize, s.end as usize)));
     let on_mark = Callback::new(move |(event, key): (MarkEvent, String)| match event {
         MarkEvent::Hover => {
-            let path = parse_path(&key);
-            state.hovered_range.set(path.as_deref().and_then(span_range).map(|(a, b)| (a, b, None)));
-            state.hovered_span.set(path);
+            let id = parse_span(&key);
+            state.hovered_range.set(id.and_then(span_range).map(|(a, b)| (a, b, None)));
+            state.hovered_span.set(id);
         }
         MarkEvent::Leave => {
             state.hovered_span.set(None);
             state.hovered_range.set(None);
         }
         MarkEvent::Click => {
-            let path = parse_path(&key);
-            state.selected_span.update(|s| *s = if *s == path { None } else { path });
+            let id = parse_span(&key);
+            state.selected_span.update(|s| *s = if *s == id { None } else { id });
         }
     });
     let focus = RwSignal::new(0u32);
     let add = move |_| {
-        let id = state.examples.with_untracked(|ex| ex.iter().map(|e| e.id).max().map_or(0, |m| m + 1));
+        let id = state.new_example_id();
         state.examples.update(|ex| ex.push(ExampleInput { id, text: String::new(), expect: Expect::None }));
         state.selected_example.set(id);
         focus.update(|f| *f += 1);
@@ -216,6 +216,14 @@ pub fn TestsPanel(
                 <div class="p101-panel-meta">
                     <span>{move || code_points(text.with(|t| t.chars().count()))}</span>
                     <span class="p101-hint">"hover a span · click to select"</span>
+                    // The editors and links turn CR and CRLF into a newline
+                    // (`permalink::newlines`), so marks line up.
+                    <span
+                        class="p101-hint"
+                        title="A CR or CRLF you type, paste or open in a link becomes \\n, so the parser never sees \\r here: crlf, and endOfLine on \\r\\n, can't be tried."
+                    >
+                        "line breaks are \\n"
+                    </span>
                 </div>
             </header>
             <div class="p101-tabs-bar">
@@ -428,15 +436,15 @@ fn ExpectControl(
 fn Crumbs(spans: Memo<Vec<trace_contract::Span>>) -> impl IntoView {
     let state = use_app_state();
     let line = move || {
-        let path = state.selected_span.get()?;
+        let id = state.selected_span.get()?;
         spans.with(|s| {
-            let l = lineage(s, &path)?;
+            let l = lineage(s, id)?;
             let (_, last) = l.last()?;
             let range =
                 format!("{}\u{2013}{} · {}", last.start, last.end, code_points(last.end - last.start));
-            let items: Vec<(Vec<usize>, String, u64, u64)> =
-                l.iter().map(|(p, s)| (p.clone(), s.name.clone(), s.start, s.end)).collect();
-            Some((items, range, path))
+            let items: Vec<(usize, String, u64, u64)> =
+                l.iter().map(|&(i, s)| (i, s.name.clone(), s.start, s.end)).collect();
+            Some((items, range, id))
         })
     };
     move || {
@@ -447,14 +455,13 @@ fn Crumbs(spans: Memo<Vec<trace_contract::Span>>) -> impl IntoView {
                     {items
                         .into_iter()
                         .enumerate()
-                        .map(|(k, (path, name, start, end))| {
-                            let here = path == current;
-                            let p = path.clone();
+                        .map(|(k, (id, name, start, end))| {
+                            let here = id == current;
                             view! {
                                 <button
                                     class="p101-crumb"
                                     aria-current=here.then_some("true")
-                                    on:click=move |_| state.selected_span.set(Some(p.clone()))
+                                    on:click=move |_| state.selected_span.set(Some(id))
                                     on:mouseenter=move |_| {
                                         state.hovered_range.set(Some((start as usize, end as usize, None)))
                                     }
@@ -498,9 +505,11 @@ pub fn UnitTestsPanel() -> impl IntoView {
         }
     };
     let fill = move |_| {
-        let limit = state.options.with_untracked(|o| o.limit);
+        let limit = state.trace_run.with_untracked(|r| r.limit);
         let results: Vec<Option<Expect>> = state.examples.with_untracked(|ex| {
-            (0..ex.len()).map(|i| result_for(state, i).map(|r| expect_of(verdict::fill(&r, limit)))).collect()
+            (0..ex.len())
+                .map(|i| result_for(state, i).and_then(|r| verdict::fill(&r, limit).map(expect_of)))
+                .collect()
         });
         state.examples.update(|ex| {
             for (e, r) in ex.iter_mut().zip(results) {

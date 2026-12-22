@@ -22,7 +22,7 @@ ui/scripts/dev.sh                     # trunk serve on http://127.0.0.1:8101/, l
 ```
 
 - `http://127.0.0.1:8101/` boots the worker and runs the JSON grammar. The status line in the header shows the result. "Raw answer" shows the answer's JSON.
-- `http://127.0.0.1:8101/?fixture=json` loads `parsec-traced/golden/json.json`, with that grammar's source and examples, and never starts the worker. The names are `json`, `date`, `expr`, `ints`, `choice`, `capped` and `unicode`. Every panel must work in this mode.
+- `http://127.0.0.1:8101/?fixture=json` loads `parsec-traced/golden/json.json`, with that grammar's source and examples, and never starts the worker. The names are `json`, `date`, `expr`, `ints`, `choice`, `capped`, `unicode` and `throws`. Every panel must work in this mode.
 
 `dev.sh` sets these variables, each with a default for this machine:
 
@@ -70,14 +70,19 @@ P101_PUBLIC_URL=/parsec101/ ui/scripts/demo.sh       # the same under a sub-path
 | --- | --- | --- |
 | `index.html`, `ui-*.js`, `ui-*_bg.wasm` | `ui/src/` | trunk (cargo, then wasm-bindgen) |
 | `snippets/ui-*/js/dist/p101-codemirror.js` | `ui/js/codemirror.js` and CodeMirror | `ui/js/build.mjs` (esbuild, trunk's `pre_build` hook), then wasm-bindgen |
-| `worker/*.js` | `runtime/worker/` | `ui/scripts/stage-build.sh` (`post_build` hook) |
-| `build/mhs-embed.{js,wasm}` | `$P101_BUILD_DIR` | the same |
-| `build/Harness.hs.txt` | `spike/hs/Harness.hs` | the same |
+| `worker/<hash>/*.js` | `runtime/worker/` | `ui/scripts/stage-build.sh` (`post_build` hook) |
+| `build/<hash>/mhs-embed.{js,wasm}` | `$P101_BUILD_DIR` | the same |
+| `build/Harness.<hash>.hs.txt` | `spike/hs/Harness.hs` | the same |
 | `fixtures/golden/<name>.json` | `parsec-traced/golden/*.json` | the same |
 | `fixtures/grammars/<name>/` | `spike/grammars/`, `parsec-traced/golden/grammars/` | the same; `UserParser.hs` gets a `.txt` suffix, and `cap` and `tokens` become `options.json` |
 | `style/` | `ui/style/` (agent A), linked from `index.html` | the same |
+| `THIRD_PARTY_NOTICES.txt` | `cargo metadata` and the crates' licence files, `ui/notices/`, `parsec-traced/LICENSE`, `ui/js/node_modules` | `ui/scripts/third-party-notices.cjs`, run by `stage-build.sh` |
 
-Every file is copied, never linked, and has an extension a static host serves. CI's App job runs `ci/check-static-bundle.sh` on the release dist: it refuses symlinks, executables, other file types (`.hs`, no extension) and more than 6,000,000 bytes after brotli.
+`<hash>` is a hash of the content, so a deploy that changes the worker, the MicroHs build or the harness serves it at a new URL, and a browser never pairs a page with one it cached from another deploy. `stage-build.sh` writes the three URLs into `index.html` as `<meta name="p101-worker">`, `p101-build` and `p101-harness`, and the app reads them there. `ci/check-asset-urls.cjs` checks a staged site: the hashes match the content and there are no unhashed copies.
+
+Every file is copied, never linked, and has an extension a static host serves. CI's App job runs `ci/check-static-bundle.sh` on the release dist: it refuses symlinks, executables, other file types (`.hs`, no extension), more than 6,000,000 bytes after brotli, and a site whose `THIRD_PARTY_NOTICES.txt` is missing or doesn't list every third-party component (`third-party-notices.cjs --check` recomputes the list from `Cargo.lock`, `spike/toolchain.env` and `ui/js/package-lock.json`).
+
+The notices need `ui/js/node_modules` (`npm ci --prefix ui/js`, which `dev.sh` runs) for the npm packages' licence texts; without it the site builds with no notices and the check fails. The texts of MicroHs, emscripten's parts (its JS glue, musl, compiler-rt) and the Hackage packages are copied into `ui/notices/`, because CI's cached MicroHs build doesn't keep their sources. Each file is named after its pin in `spike/toolchain.env`, so a pin bump fails the build until the new text is copied in, for example `cp $DEPS/MicroHs/LICENSE ui/notices/MicroHs-<commit>.txt`.
 
 The release dist needs the MicroHs build. CI's App job gets it from the MicroHs job's cache, or builds it from the pins (`.github/actions/microhs-web`), and points `P101_BUILD_DIR` at it. Without it `stage-build.sh` warns, the site still loads, and fixture mode works, but no real runs.
 

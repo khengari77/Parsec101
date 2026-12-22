@@ -41,6 +41,19 @@ pub fn ErrorPanel() -> impl IntoView {
 
 fn body(state: AppState, c: Arc<Current>, said: Memo<Vec<Sentence>>) -> AnyView {
     let e = &c.example;
+    if let Some(text) = e.exception.clone() {
+        return view! {
+            <p class="p101-empty">
+                <strong>"Exception. "</strong>
+                "The parser threw on this test string; the other strings ran as usual."
+            </p>
+            <pre class="p101-value" dir="auto">{text}</pre>
+            {e.attempts.is_empty().then(|| view! {
+                <p class="p101-hint">"It threw during the parse, so its trace is lost too."</p>
+            })}
+        }
+        .into_any();
+    }
     let Some(er) = e.error.clone() else {
         let len = c.cps.len() as u64;
         let consumed = e.consumed;
@@ -121,7 +134,7 @@ fn body(state: AppState, c: Arc<Current>, said: Memo<Vec<Sentence>>) -> AnyView 
 
 /// The line holding the error, the caret before the character at the
 /// offset and a wavy line under the rest of the line.
-fn caret_line(cps: &[char], off: u64, line: u64) -> AnyView {
+fn caret_line(cps: &[char], off: u64, line: i64) -> AnyView {
     let len = cps.len();
     let o = usize::try_from(off).unwrap_or(len).min(len);
     let start = cps[..o].iter().rposition(|&c| c == '\n').map_or(0, |p| p + 1);
@@ -245,7 +258,7 @@ fn alternatives_view(state: AppState, c: &Arc<Current>, off: u64) -> AnyView {
                     .into_any(),
             );
             for a in &g.alts {
-                alt_rows(state, c, a, 0, &mut items);
+                items.push(alt_row(state, c, a));
             }
         }
         view! {
@@ -262,7 +275,8 @@ fn alternatives_view(state: AppState, c: &Arc<Current>, off: u64) -> AnyView {
     .into_any()
 }
 
-fn alt_rows(state: AppState, c: &Arc<Current>, a: &Alternative, depth: usize, out: &mut Vec<AnyView>) {
+fn alt_row(state: AppState, c: &Arc<Current>, a: &Alternative) -> AnyView {
+    let depth = a.depth;
     let n = c.tree.node(a.node);
     let (from, to) = n.range();
     let id = a.node;
@@ -295,34 +309,29 @@ fn alt_rows(state: AppState, c: &Arc<Current>, a: &Alternative, depth: usize, ou
         "display: block; padding-inline-start: calc({depth} * var(--p101-space-5) + var(--p101-space-3)){}",
         if in_message { "" } else { "; opacity: 0.7" }
     );
-    out.push(
-        view! {
-            <li>
-                <button
-                    class="p101-list-item"
-                    type="button"
-                    style=style
-                    title="Open it in the debugger"
-                    on:click=move |_| open_node(state, &c2, id, true)
-                    on:mouseenter=move |_| hover(state, Some((from, to)), Some(id))
-                    on:mouseleave=move |_| hover(state, None, None)
-                >
-                    <span style="display: flex; flex-wrap: wrap; align-items: center; gap: var(--p101-space-2)">
-                        <bdi>{a.label.clone()}</bdi>
-                        {tag_view(status, glyph, word)}
-                    </span>
-                    <span class="p101-hint" style="display: block">
-                        <span class="p101-sr-only">"In parsec's message? "</span>
-                        {verdict}
-                    </span>
-                </button>
-            </li>
-        }
-        .into_any(),
-    );
-    for x in &a.inner {
-        alt_rows(state, c, x, depth + 1, out);
+    view! {
+        <li>
+            <button
+                class="p101-list-item"
+                type="button"
+                style=style
+                title="Open it in the debugger"
+                on:click=move |_| open_node(state, &c2, id, true)
+                on:mouseenter=move |_| hover(state, Some((from, to)), Some(id))
+                on:mouseleave=move |_| hover(state, None, None)
+            >
+                <span style="display: flex; flex-wrap: wrap; align-items: center; gap: var(--p101-space-2)">
+                    <bdi>{a.label.clone()}</bdi>
+                    {tag_view(status, glyph, word)}
+                </span>
+                <span class="p101-hint" style="display: block">
+                    <span class="p101-sr-only">"In parsec's message? "</span>
+                    {verdict}
+                </span>
+            </button>
+        </li>
     }
+    .into_any()
 }
 
 /// "Why other alternatives did or did not run": the F5 and F6 sentences,

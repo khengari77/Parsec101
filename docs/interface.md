@@ -52,7 +52,7 @@ Helpers:
 
 ### 1.2 Span to node (`span_node`)
 
-A span is a label that succeeded on the final path, so it has an `ok` event. The mapping goes from a span path (`SpanPath`, e.g. `[0,2,1]`) to the **last** `ok` label node with the same `(name, start, end, depth)`, where depth is the span's depth in the span tree. In a truncated example the depth is ignored, because outer spans were dropped. The reverse map, node to path, comes from the same pass.
+A span is a label that succeeded on the final path, so it has an `ok` event. The mapping goes from a span (`SpanId`, its index in the example's flat `spans`) to the **last** `ok` label node with the same `(name, start, end, depth)`, where depth is the span's depth in the span tree. In a truncated example the depth is ignored, because outer spans were dropped. The reverse map, node to span, comes from the same pass.
 
 All 37 non-truncated golden examples map every span. The truncated `capped` examples map only the spans whose events fell under the cap; an unmapped span simply has no timeline link.
 
@@ -352,6 +352,7 @@ This lands on the last alternative that failed at the offset, before the failure
 | State | Display |
 | --- | --- |
 | Example parsed | "No error. The parser succeeded on this test string." If `consumed < length`: "It stopped at C and left the rest unread; end the parser with `<* eof` if the whole input should match." |
+| Example threw | "Exception. The parser threw on this test string; the other strings ran as usual." Then the exception's text. If the parse itself threw: "It threw during the parse, so its trace is lost too." The debugger says the same instead of "No events were recorded." |
 | Truncated | The chips and the message are complete, because the error comes from the result, not the log. "Tried at offset" says "The trace stops before the parse got here (it hit its cap). Raise the cap to see what was tried." |
 | No labelled alternative at O | "No labelled parser started here. Add `<?>` labels to see the alternatives." |
 | No chain | "No label had consumed input when the error happened: every alternative failed empty at this offset." |
@@ -372,7 +373,7 @@ The tests tab checks that every test string still does what it should, in the wa
 
 ### 4.2 Assertions and evaluation
 
-`ExampleInput.expect` holds the assertion for each test string. All fields come from the example in `last_trace.examples[i]`.
+`ExampleInput.expect` holds the assertion for each test string. All fields come from the tab's own entry in `last_trace` (found by its id, and only while its input is the tab's text).
 
 | expect | Pass when | Otherwise shows |
 | --- | --- | --- |
@@ -381,7 +382,9 @@ The tests tab checks that every test string still does what it should, in the wa
 | `Fails` | `status == "fail"` | `it parsed` |
 | `Shows(s)` | `status == "ok" && value == s` | `failed at O`, or "different value" with a diff |
 
-**Cut values**: the worker cuts `value` to the run's `limit` (default 200) and appends `...`. When `value` ends with `...`, is at least `limit` code points long, and `s` starts with `value` without the `...`, the verdict is **unknown**: "the value was cut at the run's limit (N); raise the limit". It is not a failure.
+An example of status `exception` fails every expectation, with "threw an exception". "Fill from current results" leaves its expectation as it was.
+
+**Cut values**: the worker keeps the first `limit` code points of a longer `value` and appends `...` (default 200; 0 cuts nothing). When `value` ends with `...`, is longer than the limit of the run that made it (not the one set now), and `s` starts with `value` without the `...`, the verdict is **unknown**: "the value was cut at the run's limit (N); raise the limit". It is not a failure.
 
 **Diff**: the first differing code point index k, then about 12 code points before k and 12 from k of each side, with the differing part marked:
 
@@ -440,11 +443,11 @@ The explanation is plain-language sentences generated from the trace: what match
 
 ```text
 Sentence { rule, level (0 = summary, 1.., indentation), parts, from, to,
-           path?: SpanPath, node?: NodeId }
+           span?: SpanId, node?: NodeId }
 Part = Str | Label(name) | Text{quoted, from, to} | Code(text)
 ```
 
-Views style the parts: labels bold and underlined, quoted input in monospace chips, code in the code colour. They never parse the text. `from`/`to` give the range highlighted on hover. `path` selects a span on click; `node` opens the step in the debugger. The rule id is shown faintly at the right, for debugging and this spec.
+Views style the parts: labels bold and underlined, quoted input in monospace chips, code in the code colour. They never parse the text. `from`/`to` give the range highlighted on hover. `span` selects a span on click; `node` opens the step in the debugger. The rule id is shown faintly at the right, for debugging and this spec.
 
 `explain(example, tree, ctx{runs, limit})` returns the sentences in this order. The text below is the template; `«…»` marks parts, `[…]` an optional piece.
 
@@ -457,7 +460,7 @@ Views style the parts: labels bold and underlined, quoted input in monospace chi
 
 **S6 truncated** (level 0, if `truncated`): "The trace hit its cap, so some spans may be missing (outer ones go first); the result above is complete."
 
-**S2 per span**, depth first, level = span depth + 1; range = the span; path = the span:
+**S2 per span**, depth first, level = span depth + 1; range = the span; span = the span:
 
 ```text
 «label» matched «text s..e» (s–e)  [S3]  [contents]  .
@@ -499,6 +502,14 @@ Views style the parts: labels bold and underlined, quoted input in monospace chi
 **F7 hint** (level 2, once per failure, after the first F6 that has a *who*): "If the next alternative should get a turn when «who» fails, wrap that parser in «code try»."
 
 **S6 truncated** (level 0, last, if truncated): "The trace hit its cap: events after it are missing, so these sentences may be incomplete. The error itself is complete."
+
+### 5.4a Exception rules
+
+An example of status `exception` gets these instead of the success or failure rules.
+
+**X1 summary** (level 0, range = the whole input): `The parser threw an exception: «code text».`
+
+**X2 trace kept** (level 0, if `attempts` isn't empty): "The trace was kept: the exception came after the parse, while its result was shown."
 
 ### 5.5 Explanation layout and interactions
 

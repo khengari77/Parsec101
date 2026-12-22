@@ -134,6 +134,7 @@ fn outcome(g: &mut Gen) -> Outcome {
         Outcome::Ran,
         Outcome::CompileError,
         Outcome::RuntimeError,
+        Outcome::Cancelled,
         Outcome::Timeout,
         Outcome::Crash,
     ])

@@ -105,6 +105,7 @@
       }
       case 'compiled':
         if (!isRunId(msg.runId)) return bad('compiled.runId must be a positive integer');
+        if (msg.cached != null && typeof msg.cached !== 'boolean') return bad('compiled.cached must be true or false');
         return typeof msg.ok === 'boolean' ? null : bad('compiled.ok must be true or false');
       case 'result':
         return checkResult(msg);

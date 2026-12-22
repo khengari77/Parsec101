@@ -18,10 +18,14 @@ use std::rc::{Rc, Weak};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
-/// Called with whether the run's module compiled, before its answer.
-pub type OnCompiled = Box<dyn FnMut(bool)>;
+/// Called with whether the run's module compiled, and whether the worker
+/// already held it and skipped the import, before its answer.
+pub type OnCompiled = Box<dyn FnMut(bool, bool)>;
 /// Called once with the run's answer.
 pub type OnDone = Box<dyn FnOnce(Answer)>;
+/// Called once if a recycle's replacement failed to load
+/// ([`Command::ReplacementFailed`]), with what it said.
+pub type OnReplacementFailed = Box<dyn FnMut(String)>;
 
 struct LiveWorker {
     worker: web_sys::Worker,
@@ -36,6 +40,7 @@ struct Inner {
     workers: HashMap<WorkerId, LiveWorker>,
     compiled: HashMap<RunId, OnCompiled>,
     done: HashMap<RunId, OnDone>,
+    on_replacement_failed: Option<OnReplacementFailed>,
     timer: Option<(f64, Closure<dyn FnMut()>)>,
     /// Commands not yet carried out, and whether `exec` is carrying them out.
     queue: VecDeque<Command>,
@@ -96,6 +101,7 @@ impl Client {
                 workers: HashMap::new(),
                 compiled: HashMap::new(),
                 done: HashMap::new(),
+                on_replacement_failed: None,
                 timer: None,
                 queue: VecDeque::new(),
                 draining: false,
@@ -125,10 +131,23 @@ impl Client {
         exec(&self.inner, cmds);
     }
 
+    /// Ends a run by terminating its worker (see [`Supervisor::terminate`]);
+    /// its answer still comes through its `on_done`.
+    pub fn terminate(&self, run: RunId) {
+        let cmds = self.inner.borrow_mut().sup.terminate(now(), run);
+        exec(&self.inner, cmds);
+    }
+
     /// Changes the settings (see [`Supervisor::set_config`]).
     pub fn set_config(&self, config: Config) {
         let cmds = self.inner.borrow_mut().sup.set_config(now(), config);
         exec(&self.inner, cmds);
+    }
+
+    /// Sets what to call if a recycle's replacement fails to load (most
+    /// likely, the site was redeployed since the page was opened).
+    pub fn on_replacement_failed(&self, f: OnReplacementFailed) {
+        self.inner.borrow_mut().on_replacement_failed = Some(f);
     }
 
     /// Where the runtime stands.
@@ -197,15 +216,22 @@ fn run_command(inner: &Rc<RefCell<Inner>>, cmd: Command) {
                 w.worker.terminate();
             }
         }
-        Command::Compiled { run, ok } => {
+        Command::Compiled { run, ok, cached } => {
             let cb = inner.borrow_mut().compiled.remove(&run);
             if let Some(mut cb) = cb {
-                cb(ok);
+                cb(ok, cached);
                 // Put back for a later compile, unless the run has its answer.
                 let mut i = inner.borrow_mut();
                 if i.done.contains_key(&run) {
                     i.compiled.insert(run, cb);
                 }
+            }
+        }
+        Command::ReplacementFailed { reason } => {
+            let cb = inner.borrow_mut().on_replacement_failed.take();
+            if let Some(mut cb) = cb {
+                cb(reason);
+                inner.borrow_mut().on_replacement_failed.get_or_insert(cb);
             }
         }
         Command::Finished { run, answer } => {
@@ -338,6 +364,17 @@ mod js {
         spare: Option<Spare>,
         /// A number, or `false` to never recycle.
         recycle_after: Option<serde_json::Value>,
+        /// The same, counting runs.
+        recycle_after_runs: Option<serde_json::Value>,
+    }
+
+    /// A recycle limit: a number, `false` for none, or unset (`default`).
+    fn limit(v: Option<serde_json::Value>, default: Option<u32>) -> Option<u32> {
+        match v {
+            Some(serde_json::Value::Bool(false)) => None,
+            Some(v) => v.as_u64().and_then(|n| u32::try_from(n).ok()).or(default),
+            None => default,
+        }
     }
 
     impl Settings {
@@ -354,13 +391,8 @@ mod js {
             c.cancel_grace = self.cancel_grace.unwrap_or(c.cancel_grace);
             c.supersede = self.supersede.unwrap_or(c.supersede);
             c.spare = self.spare.unwrap_or(c.spare);
-            match self.recycle_after {
-                Some(serde_json::Value::Bool(false)) => c.recycle_after = None,
-                Some(v) => {
-                    c.recycle_after = v.as_u64().and_then(|n| u32::try_from(n).ok()).or(c.recycle_after)
-                }
-                None => {}
-            }
+            c.recycle_after = limit(self.recycle_after, c.recycle_after);
+            c.recycle_after_runs = limit(self.recycle_after_runs, c.recycle_after_runs);
             c
         }
     }
@@ -376,7 +408,8 @@ mod js {
         /// `settings` is JSON: `{ engine: { id, buildUrl, harnessUrl,
         /// harnessVersion }, heap?, stack?, runTimeout?, bootTimeout?,
         /// cancelGrace?, supersede?: "wait" | "cancel" | "kill", spare?:
-        /// "none" | "warm", recycleAfter?: number | false }`.
+        /// "none" | "warm", recycleAfter?: number | false, recycleAfterRuns?:
+        /// number | false }`.
         ///
         /// # Errors
         /// When the settings don't parse.
@@ -386,7 +419,7 @@ mod js {
             Ok(JsClient { client: Client::new(worker_url, s.config()) })
         }
 
-        /// Starts a run. `on_compiled(ok)` may be called before
+        /// Starts a run. `on_compiled(ok, cached)` may be called before
         /// `on_done(answerJson)`, which is called exactly once. Returns the
         /// run's id.
         ///
@@ -403,8 +436,12 @@ mod js {
             let options: RunOptions = serde_json::from_str(options)?;
             let id = self.client.run(
                 Request { source, examples, options },
-                Box::new(move |ok| {
-                    let _ = on_compiled.call1(&JsValue::NULL, &JsValue::from_bool(ok));
+                Box::new(move |ok, cached| {
+                    let _ = on_compiled.call2(
+                        &JsValue::NULL,
+                        &JsValue::from_bool(ok),
+                        &JsValue::from_bool(cached),
+                    );
                 }),
                 Box::new(move |answer| {
                     let json = serde_json::to_string(&answer).unwrap_or_default();

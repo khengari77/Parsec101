@@ -44,6 +44,17 @@ pub struct Options {
     pub tokens: bool,
 }
 
+/// What `last_trace` was run on.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct TraceRun {
+    /// The tabs' ids, in the order of the trace's examples.
+    pub ids: Vec<u32>,
+    /// The run's value limit (`None`: the engine default).
+    pub limit: Option<u64>,
+    /// The run's event cap (`None`: the engine default).
+    pub cap: Option<u64>,
+}
+
 /// How a run ended, for the panels.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunResult {
@@ -53,6 +64,9 @@ pub enum RunResult {
     Compile(Vec<Diagnostic>),
     /// The parser threw while running.
     Runtime(String),
+    /// Parsec101 itself failed (the trace didn't decode): a bug of ours,
+    /// not the user's.
+    Internal(String),
     /// The source guard refused the module.
     Rejected(Vec<Diagnostic>),
     /// The run took too long.
@@ -95,9 +109,7 @@ pub struct RunState {
     pub timings: serde_json::Map<String, serde_json::Value>,
 }
 
-/// A node of the attempt tree (Phase 4, `derive::attempt_tree`). A
-/// placeholder until agent D's type lands.
-pub type NodeId = usize;
+pub use crate::derive::{NodeId, SpanId};
 
 /// The page's mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -123,16 +135,17 @@ pub enum Theme {
     System,
 }
 
-/// A span, as child indices from the example's top-level spans.
-pub type SpanPath = Vec<usize>;
-
 /// Every signal the panels share.
 #[derive(Clone, Copy)]
 pub struct AppState {
     /// The Haskell module.
     pub source: RwSignal<String>,
     /// The test strings, in order; the trace's examples line up with them.
+    /// Their ids come from [`AppState::new_example_id`].
     pub examples: RwSignal<Vec<ExampleInput>>,
+    /// Where new examples' ids come from: never one used before in this
+    /// page session, since results are paired with tabs by id.
+    pub example_ids: StoredValue<crate::shell::TabIds>,
     /// The id of the selected example.
     pub selected_example: RwSignal<u32>,
     /// The run's options.
@@ -141,6 +154,10 @@ pub struct AppState {
     pub run: RwSignal<RunState>,
     /// The last good trace. Written only by the runtime (runtime.rs) and the fixture loader.
     pub last_trace: RwSignal<Option<TraceDoc>>,
+    /// What `last_trace` was run on: a tab's entry is found by its id, and a
+    /// value is cut by the run's limit, not by the tabs and options now.
+    /// Written with `last_trace`, just before it.
+    pub trace_run: RwSignal<TraceRun>,
     /// `last_trace` is for an older state of the editors (an edit is
     /// waiting for its run, or its run is in flight): draw it dimmed.
     /// Written only by the runtime.
@@ -155,9 +172,9 @@ pub struct AppState {
     /// (Ctrl+Enter): `state.run_now.notify()`.
     pub run_now: Trigger,
     /// The selected span.
-    pub selected_span: RwSignal<Option<SpanPath>>,
+    pub selected_span: RwSignal<Option<SpanId>>,
     /// The span under the pointer.
-    pub hovered_span: RwSignal<Option<SpanPath>>,
+    pub hovered_span: RwSignal<Option<SpanId>>,
     /// A hovered code-point range, and the attempt-tree node it came from.
     /// Any view can set it, and every view shows it.
     pub hovered_range: RwSignal<Option<(usize, usize, Option<NodeId>)>>,
@@ -176,10 +193,12 @@ impl AppState {
         Self {
             source: RwSignal::new(String::new()),
             examples: RwSignal::new(Vec::new()),
+            example_ids: StoredValue::new(crate::shell::TabIds::default()),
             selected_example: RwSignal::new(0),
             options: RwSignal::new(Options::default()),
             run: RwSignal::new(RunState::default()),
             last_trace: RwSignal::new(None),
+            trace_run: RwSignal::new(TraceRun::default()),
             stale: RwSignal::new(false),
             problem: RwSignal::new(None),
             run_now: Trigger::new(),
@@ -192,12 +211,27 @@ impl AppState {
         }
     }
 
-    /// Replaces the examples with these texts, ids from 0, and selects the first.
-    pub fn set_example_texts(&self, texts: Vec<String>) {
-        let list: Vec<ExampleInput> =
-            (0u32..).zip(texts).map(|(id, text)| ExampleInput { id, text, expect: Expect::None }).collect();
+    /// A new example id, never used before in this page session.
+    pub fn new_example_id(&self) -> u32 {
+        let tabs: Vec<u32> = self.examples.with_untracked(|ex| ex.iter().map(|e| e.id).collect());
+        self.example_ids.try_update_value(|ids| ids.take(&tabs)).expect("the state lives as long as the page")
+    }
+
+    /// Replaces the examples, giving them new ids, and selects the first.
+    pub fn set_examples(&self, examples: impl IntoIterator<Item = (String, Expect)>) {
+        let list: Vec<ExampleInput> = examples
+            .into_iter()
+            .map(|(text, expect)| ExampleInput { id: self.new_example_id(), text, expect })
+            .collect();
+        let first = list.first().map_or(0, |e| e.id);
         self.examples.set(list);
-        self.selected_example.set(0);
+        self.selected_example.set(first);
+    }
+
+    /// Replaces the examples with these texts (new ids, no expectations)
+    /// and selects the first.
+    pub fn set_example_texts(&self, texts: Vec<String>) {
+        self.set_examples(texts.iter().map(|t| (crate::permalink::newlines(t), Expect::None)));
     }
 }
 

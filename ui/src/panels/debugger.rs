@@ -8,6 +8,7 @@
 //! `test_string_marks`.
 
 use super::analysis::{Current, claim_step, current, hover, parts_view, tag_view};
+use super::aria_level;
 use crate::derive::{self, NodeKind, Outcome, ROOT};
 use crate::state::{AppState, RunPhase, RunResult, use_app_state};
 use leptos::ev::KeyboardEvent;
@@ -143,7 +144,12 @@ pub fn DebuggerPanel() -> impl IntoView {
             return no_trace(state).into_any();
         };
         if c.example.attempts.is_empty() {
-            return view! { <p class="p101-empty">"No events were recorded."</p> }.into_any();
+            let text = if c.example.status == trace_contract::Status::Exception {
+                "No events: the parser threw an exception during the parse, and its trace was lost."
+            } else {
+                "No events were recorded."
+            };
+            return view! { <p class="p101-empty">{text}</p> }.into_any();
         }
         let len = c.example.attempts.len();
         let c_rows = Arc::clone(&c);
@@ -546,7 +552,6 @@ fn timeline(state: AppState, c: &Arc<Current>, rows: &[usize]) -> AnyView {
                 <li
                     class="p101-list-item"
                     role="treeitem"
-                    attr:aria-level=(depth + 1).to_string()
                     aria-selected=move || (state.debug_step.get() == Some(i)).to_string()
                     aria-label=aria
                     style="border-radius: 0; padding-block: var(--p101-space-1); font-size: var(--p101-text-sm)"
@@ -572,6 +577,7 @@ fn timeline(state: AppState, c: &Arc<Current>, rows: &[usize]) -> AnyView {
                     </span>
                 </li>
             }
+            .add_any_attr(aria_level(u64::from(depth)))
             .into_any()
         })
         .collect();

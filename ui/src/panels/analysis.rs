@@ -5,6 +5,7 @@
 use crate::bridge::marks::Mark;
 use crate::derive::{self, AttemptTree, ExplainCtx, Overlay, Part, Sentence};
 use crate::state::{AppState, Mode, use_app_state};
+use crate::{shell, verdict};
 use leptos::prelude::*;
 use std::sync::Arc;
 use trace_contract::Example;
@@ -12,7 +13,8 @@ use trace_contract::Example;
 /// The selected example of the last trace, with what every panel derives.
 #[derive(Debug, PartialEq)]
 pub struct Current {
-    /// Its index in the trace (and in `examples`).
+    /// The tab's index in `examples` (its entry in the trace can be at
+    /// another: the trace is paired by tab id).
     pub index: usize,
     /// The example.
     pub example: Example,
@@ -33,25 +35,24 @@ pub fn selected_index(state: AppState) -> Memo<usize> {
 }
 
 /// The selected example's entry in `last_trace`, or `None` when the trace
-/// has none for it. An entry for other text counts only while a run is
-/// pending (`stale`), when the panels show it dimmed as the last run's.
+/// has none for it (`shell::entry_for`: found by the tab's id, and for
+/// other text only while a run is pending, when the panels show it dimmed
+/// as the last run's).
 pub fn current(state: AppState) -> Memo<Option<Arc<Current>>> {
     let index = selected_index(state);
     Memo::new(move |_| {
         let i = index.get();
-        let text = state.examples.with(|ex| ex.get(i).map(|e| e.text.clone()))?;
+        let (id, text) = state.examples.with(|ex| ex.get(i).map(|e| (e.id, e.text.clone())))?;
         let stale = state.stale.get();
-        state.last_trace.with(|doc| {
-            let example = doc.as_ref()?.examples.get(i)?;
-            if !stale && example.input != text {
-                return None;
-            }
-            let example = example.clone();
-            let index = i;
-            let tree = derive::attempt_tree(&example.attempts);
-            let error_step = derive::error_step(&example);
-            let cps = example.input.chars().collect();
-            Some(Arc::new(Current { index, example, tree, cps, error_step }))
+        state.trace_run.with(|run| {
+            state.last_trace.with(|doc| {
+                let example = shell::entry_for(&doc.as_ref()?.examples, &run.ids, id, &text, stale)?.clone();
+                let index = i;
+                let tree = derive::attempt_tree(&example.attempts);
+                let error_step = derive::error_step(&example);
+                let cps = example.input.chars().collect();
+                Some(Arc::new(Current { index, example, tree, cps, error_step }))
+            })
         })
     })
 }
@@ -61,7 +62,7 @@ pub fn current(state: AppState) -> Memo<Option<Arc<Current>>> {
 pub fn sentences(state: AppState, cur: Memo<Option<Arc<Current>>>) -> Memo<Vec<Sentence>> {
     Memo::new(move |_| {
         let Some(c) = cur.get() else { return Vec::new() };
-        let limit = state.options.with(|o| o.limit).or(Some(200));
+        let limit = Some(state.trace_run.with(|r| r.limit).unwrap_or(verdict::DEFAULT_LIMIT));
         state.last_trace.with_untracked(|doc| {
             let trees: Vec<AttemptTree> = doc
                 .iter()
@@ -82,12 +83,13 @@ pub fn open_node(state: AppState, c: &Current, id: usize, close: bool) {
     open_step(state, c, step);
 }
 
-/// How many examples of the last trace failed, and how many there are.
+/// How many examples of the last trace failed or threw, and how many there
+/// are.
 pub fn fail_count(state: AppState) -> Memo<Option<(usize, usize)>> {
     Memo::new(move |_| {
         state.last_trace.with(|doc| {
             doc.as_ref().map(|d| {
-                let failed = d.examples.iter().filter(|e| e.status == trace_contract::Status::Fail).count();
+                let failed = d.examples.iter().filter(|e| e.status != trace_contract::Status::Ok).count();
                 (failed, d.examples.len())
             })
         })
@@ -170,8 +172,7 @@ pub fn test_string_marks(state: AppState, text: Signal<String>) -> Signal<Vec<Ma
         }
         let selected = state.selected_span.get();
         let hovered = state.hovered_span.get();
-        let mut marks =
-            derive::highlight_marks(&c.example.input, &c.example.spans, selected.as_ref(), hovered.as_ref());
+        let mut marks = derive::highlight_marks(&c.example.input, &c.example.spans, selected, hovered);
         let debugging = state.mode.get() == Mode::Debugger;
         let overlay = Overlay {
             debug_step: if debugging { state.debug_step.get() } else { None },

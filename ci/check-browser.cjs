@@ -6,8 +6,8 @@
 //  - 1k and 100k inputs parsed, and warm runs, example edits and the 1k input
 //    stay under loose ceilings (CI machines are slow and noisy: these catch a
 //    hang or a 5x slowdown, they are not the latency budget)
-//  - every runaway program was stopped (timeout or out of memory), the next
-//    run on the replacement worker worked, and the page stayed responsive
+//  - every runaway program ended the way it must (RUNAWAY_ENDS), the next
+//    run worked, and the page stayed responsive
 // Usage: node ci/check-browser.cjs BENCH.json RUNAWAY.json SMOKE_DIR
 'use strict';
 const fs = require('fs');
@@ -15,7 +15,17 @@ const path = require('path');
 
 // Exactly these must have run, so a grammar or case that silently drops out fails.
 const GRAMMARS = ['date', 'json', 'expr'];
-const RUNAWAY_CASES = ['LeftRecursion', 'ManyEmpty', 'Spin', 'Hog'];
+// How each runaway case may end. ManyEmpty ends at once: parsec raises an
+// error for many of a parser that accepts "", and that is an exception row
+// in every example (exception rows), on the same worker. The others run until the client
+// stops them and replaces the worker: Spin runs in constant space, so only
+// the timeout; Hog and LeftRecursion grow, so the timeout, or a crash (out
+// of memory, a stack overflow) on a machine fast enough to get there first.
+// No other case may end in an exception row: one that did would mean the
+// harness caught what used to stop it, and this gate would test nothing.
+/** @type {Record<string, string[]>} */
+const RUNAWAY_ENDS = { LeftRecursion: ['timeout', 'crash'], ManyEmpty: ['exception rows'], Spin: ['timeout'], Hog: ['timeout', 'crash'] };
+const RUNAWAY_CASES = Object.keys(RUNAWAY_ENDS);
 const CEILING_MS = { warmMedian: 6000, exampleEditMedian: 3000, input1kMedian: 4000, coldToFirst: 15000 };
 
 const [benchFile, runawayFile, smokeDir] = process.argv.slice(2);
@@ -58,8 +68,11 @@ const cases = runaway.results.filter((r) => 'phase' in r);
 const ranCases = cases.map((r) => r.name);
 check(`runaway ran exactly ${RUNAWAY_CASES.join(', ')}`, same(ranCases, RUNAWAY_CASES), 'ran ' + ranCases.join(', '));
 for (const r of cases) {
-  check(`runaway ${r.name}: stopped (${r.phase})`, ['timeout', 'oom', 'crash', 'runtime-error'].includes(r.phase), r.phase);
-  check(`runaway ${r.name}: next run on the new worker works`, r.nextRunPhase === 'run', r.nextRunPhase);
+  const threw = r.phase === 'run' && r.statuses?.length > 0 && r.statuses.every((/** @type {string} */ s) => s === 'exception');
+  const end = threw ? 'exception rows' : r.phase;
+  const ends = RUNAWAY_ENDS[r.name] ?? [];
+  check(`runaway ${r.name}: ended in ${end} (may end in ${ends.join(' or ')})`, ends.includes(end), JSON.stringify(r));
+  check(`runaway ${r.name}: the next run${r.phase === 'run' ? '' : ' on the new worker'} works`, r.nextRunPhase === 'run', r.nextRunPhase);
 }
 check('page responsive after the runaway cases', runaway.tabResponsive === true, String(runaway.tabResponsive));
 

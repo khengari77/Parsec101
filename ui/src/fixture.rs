@@ -13,14 +13,14 @@
 //! file was made with, always present so no fetch ends in a 404. (`.txt`: a
 //! static host serves only known types.)
 
-use crate::state::{AppState, RunPhase, RunResult, RunState};
+use crate::state::{AppState, RunPhase, RunResult, RunState, TraceRun};
 use leptos::prelude::*;
 use trace_contract::TraceDoc;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
 /// The fixtures there are.
-pub const NAMES: [&str; 7] = ["json", "date", "expr", "ints", "choice", "capped", "unicode"];
+pub const NAMES: [&str; 8] = ["json", "date", "expr", "ints", "choice", "capped", "unicode", "throws"];
 
 /// The value of a query parameter of the page's URL.
 #[must_use]
@@ -79,6 +79,11 @@ async fn try_load(state: AppState, name: &str) -> Result<(), String> {
     state.options.update(|o| {
         o.cap = cap;
         o.tokens = tokens;
+    });
+    state.trace_run.set(TraceRun {
+        ids: state.examples.with_untracked(|ex| ex.iter().map(|e| e.id).collect()),
+        limit: state.options.with_untracked(|o| o.limit),
+        cap: state.options.with_untracked(|o| o.cap),
     });
     state.last_trace.set(Some(doc.clone()));
     state.run.set(RunState { phase: RunPhase::Done(RunResult::Trace(doc)), ..RunState::default() });

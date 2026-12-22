@@ -8,17 +8,19 @@
 //! screen, marked stale, until a newer one replaces it; an error from a state
 //! the user has already left is never shown.
 //!
-//! One rule is added on top: a run that has been in the harness for longer
-//! than [`SUPERSEDE_AFTER_MS`] while a newer state waits is cancelled, so a
-//! looping parser doesn't make the fix wait for the timeout. A compile is
-//! never cancelled this way (it can't loop, and a cancel mid-compile costs
-//! a second import).
+//! One rule is added on top (`supersede.rs`): a run that has been in the
+//! harness for longer than [`SUPERSEDE_AFTER_MS`](crate::supersede::SUPERSEDE_AFTER_MS) while a newer state waits
+//! is cancelled, so a looping parser doesn't make the fix wait for the
+//! timeout; a compile well past the slowest seen, for a module the user has
+//! since edited, is terminated with its worker, since Ctrl-C would wait
+//! for it.
 //!
 //! Everything runs on the page's one thread. The client's callbacks only
 //! queue a microtask, so nothing here is re-entered while it holds the
 //! runtime's `RefCell`.
 
-use crate::state::{AppState, Options, RunPhase, RunResult, RunState};
+use crate::state::{AppState, Options, RunPhase, RunResult, RunState, TraceRun};
+use crate::supersede::{Act, InFlight, RUN_TIMEOUT_MS, RecentCompiles};
 use edit_timing::{
     Edit, Millis, Outcome as Ended, RunKind, Scheduler, Snapshot, StartRun, SyntaxHint, Timing,
 };
@@ -46,6 +48,13 @@ pub struct RunClock {
     pub elapsed: RwSignal<Option<f64>>,
 }
 
+/// Set, to what the worker said, once a recycle's replacement failed to
+/// load: the site was most likely redeployed since the page was opened. The
+/// worker in use carries on, so it is a notice in the status bar, not a
+/// failed run. Absent in fixture mode.
+#[derive(Clone, Copy)]
+pub struct RuntimeNotice(pub RwSignal<Option<String>>);
+
 /// What the status bar may ask of the runtime. Absent in fixture mode.
 #[derive(Clone, Copy)]
 pub struct RunControl {
@@ -53,33 +62,10 @@ pub struct RunControl {
     pub cancel: Trigger,
 }
 
-/// How long a run may take in a booted worker, compile included (the boot
-/// isn't counted: the supervisor starts the clock when it sends the run).
-///
-/// Phase 0 measured a warm JSON compile and run at 1.2 to 2 s in Chrome for
-/// Testing. The flatpak Chrome on the dev laptop, with other builds running,
-/// was much slower (UI clock, dev server, 2026-12-21): the first JSON run
-/// after boot took 10.3 s (compile 1.6 s, harness 8.7 s for the five
-/// examples), later ones 3 to 6 s, and MicroHs gets about 14 ms slower per
-/// compile until the worker is recycled after 20. The worker client's 5 s
-/// default would kill legitimate runs, and a killed run never shows a
-/// result, so the limit sits at twice the slowest run seen. A looping
-/// parser rarely waits for it: an edit cancels a long run after
-/// [`SUPERSEDE_AFTER_MS`], and the status bar has a Cancel button.
-const RUN_TIMEOUT_MS: u64 = 20_000;
-
 /// How long a cancelled run may take to stop before its worker is
 /// terminated. A cancel waits for a compile in progress, so this must cover
 /// a slow one; terminating costs a boot and a cold compile.
 const CANCEL_GRACE_MS: u64 = 4_000;
-
-/// A run that has spent this long in the harness (after its compile) while
-/// the editors hold a newer state is cancelled. Cancelling isn't free: the
-/// next run on that worker re-imports the module, a compile of 0.4 to 1.6
-/// s, so a run is only cut short once it has gone on long enough that it is
-/// likely to have that much left. Phase 0's harness ran the gallery
-/// grammars in 0.3 to 0.7 s, the slow laptop in 3 to 6 s at worst.
-const SUPERSEDE_AFTER_MS: f64 = 3_000.0;
 
 /// A first boot (fetching the 3 MB wasm, loading base and parsec) takes
 /// about this long: 0.6 to 0.9 s in Phase 0, 5.4 s on the slow laptop. The
@@ -90,19 +76,40 @@ const BOOT_EXPECTED_MS: f64 = 3_000.0;
 /// The status bar's clock ticks this often while a run is in flight.
 const TICK_MS: u64 = 100;
 
+/// A run the scheduler predicted as examples-only is shown as compiling if
+/// the worker hasn't said it holds the module this long after taking it: the
+/// worker was replaced (recycled, terminated, or killed when a cancel's
+/// grace ran out) and is importing it again. A worker that holds it says so
+/// within milliseconds.
+const KEPT_MODULE_SAYS_WITHIN_MS: f64 = 300.0;
+
 /// `path` resolved against the page's URL.
 fn url(path: &str) -> String {
     let base = web_sys::window().and_then(|w| w.location().href().ok()).unwrap_or_default();
     web_sys::Url::new_with_base(path, &base).map(|u| u.href()).unwrap_or_else(|_| path.to_owned())
 }
 
-/// The engine the site serves: `build/` holds the MicroHs web build and the
-/// harness (as `.txt`, a type every static host serves).
+/// The URL of a staged asset (`worker`, `build` or `harness`): the content of
+/// `<meta name="p101-NAME">`, which `ui/scripts/stage-build.sh` writes into
+/// index.html. The path has a hash of the asset's content in it, so a page
+/// never runs with a worker, MicroHs build or harness from another deploy.
+fn staged(name: &str) -> String {
+    let content = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.query_selector(&format!("meta[name=p101-{name}]")).ok().flatten())
+        .and_then(|m| m.get_attribute("content"));
+    // Without the meta (a site stage-build.sh didn't stage) the worker gets a
+    // URL that fails to load, and says so.
+    url(&content.unwrap_or_else(|| format!("{name}-not-staged")))
+}
+
+/// The engine the site serves: the MicroHs web build and the harness (as
+/// `.txt`, a type every static host serves).
 fn engine() -> Engine {
     Engine {
         id: "parsec-traced".into(),
-        build_url: url("build/"),
-        harness_url: url("build/Harness.hs.txt"),
+        build_url: staged("build"),
+        harness_url: staged("harness"),
         harness_version: 1,
     }
 }
@@ -130,8 +137,8 @@ fn millis(t: f64) -> Millis {
     t.max(0.0) as Millis
 }
 
-/// The editors' state as the scheduler's keys. The options count as part of
-/// the test strings: changing one reruns without a compile.
+/// The editors' state as the scheduler's keys; the test strings' key is
+/// [`crate::shell::examples_key`].
 fn snapshot(state: AppState) -> Snapshot {
     let source = state.source.with_untracked(|s| {
         let mut h = DefaultHasher::new();
@@ -139,12 +146,8 @@ fn snapshot(state: AppState) -> Snapshot {
         h.finish()
     });
     let examples = state.examples.with_untracked(|ex| {
-        let mut h = DefaultHasher::new();
-        for e in ex {
-            e.text.hash(&mut h);
-        }
-        state.options.with_untracked(|o| (o.limit, o.cap, o.tokens)).hash(&mut h);
-        h.finish()
+        let options = state.options.with_untracked(|o| (o.limit, o.cap, o.tokens));
+        crate::shell::examples_key(ex.iter().map(|e| (e.id, e.text.as_str())), options)
     });
     Snapshot { source, examples }
 }
@@ -173,6 +176,10 @@ struct Flight {
     compiled: Option<f64>,
     /// A cancel was sent for it.
     cancelling: bool,
+    /// Its worker is being terminated.
+    terminating: bool,
+    /// The tabs and limit it was sent.
+    on: TraceRun,
 }
 
 /// A run that ended, kept while the scheduler shows it.
@@ -181,6 +188,7 @@ struct Finished {
     cid: Option<worker_client::protocol::RunId>,
     result: RunResult,
     timings: serde_json::Map<String, serde_json::Value>,
+    on: TraceRun,
 }
 
 /// What `state.run` shows, cheap to compare, so the signal is written only
@@ -209,6 +217,12 @@ struct Runtime {
     ticker: Option<IntervalHandle>,
     /// When the client was first seen booting, for the progress estimate.
     boot_seen: Option<f64>,
+    /// The last few compiles, for the terminate limit
+    /// ([`RecentCompiles::terminate_limit`]).
+    compiles: RecentCompiles,
+    /// A worker has compiled a module: the runtime's files loaded once, so a
+    /// later load failure most likely means a deploy replaced them.
+    loaded: bool,
     // What the signals hold, to write them only on a change.
     shown: Option<Shown>,
     trace_id: Option<edit_timing::RunId>,
@@ -228,12 +242,14 @@ pub fn start(state: AppState) {
     provide_context(clock);
     let control = RunControl { cancel: Trigger::new() };
     provide_context(control);
+    let notice = RuntimeNotice(RwSignal::new(None));
+    provide_context(notice);
 
     // The default heap (32M cells, about 448 MiB of wasm memory).
     let mut config = Config::new(engine());
     config.run_timeout = RUN_TIMEOUT_MS;
     config.cancel_grace = CANCEL_GRACE_MS;
-    let client = Client::new(&url("worker/worker.js"), config);
+    let client = Client::new(&staged("worker"), config);
     let sched = Scheduler::new(Timing::default(), snapshot(state), SyntaxHint::Unknown);
     let rt: Rt = Rc::new(RefCell::new(Runtime {
         state,
@@ -247,6 +263,8 @@ pub fn start(state: AppState) {
         timer: None,
         ticker: None,
         boot_seen: None,
+        compiles: RecentCompiles::default(),
+        loaded: false,
         shown: None,
         trace_id: None,
         problem_id: None,
@@ -278,6 +296,8 @@ pub fn start(state: AppState) {
             cancel(&cancelling);
         }
     });
+    // A recycle's replacement that can't load: the status bar says so.
+    rt.borrow().client.on_replacement_failed(Box::new(move |reason| notice.0.set(Some(reason))));
     step(&rt);
 }
 
@@ -336,16 +356,22 @@ fn launch(rt: &Rt, start: StartRun, now: f64) {
             sent: None,
             compiled: None,
             cancelling: false,
+            terminating: false,
+            on: TraceRun {
+                ids: r.state.examples.with_untracked(|ex| ex.iter().map(|e| e.id).collect()),
+                limit: r.state.options.with_untracked(|o| o.limit),
+                cap: r.state.options.with_untracked(|o| o.cap),
+            },
         });
         (r.client.clone(), request(r.state))
     };
     let sid = start.id;
     let weak = Rc::downgrade(rt);
-    let on_compiled = Box::new(move |ok: bool| {
+    let on_compiled = Box::new(move |ok: bool, cached: bool| {
         let weak = weak.clone();
         queue_microtask(move || {
             if let Some(rt) = weak.upgrade() {
-                compiled(&rt, sid, ok);
+                compiled(&rt, sid, ok, cached);
             }
         });
     });
@@ -363,16 +389,21 @@ fn launch(rt: &Rt, start: StartRun, now: f64) {
     }
 }
 
-fn compiled(rt: &Rt, sid: edit_timing::RunId, ok: bool) {
+fn compiled(rt: &Rt, sid: edit_timing::RunId, ok: bool, cached: bool) {
     {
         let mut r = rt.borrow_mut();
         let now = clock();
+        let r = &mut *r;
         if let Some(f) = r.flight.as_mut().filter(|f| f.sid == sid) {
-            f.sent.get_or_insert(now);
+            let sent = *f.sent.get_or_insert(now);
             if ok {
                 f.compiled = Some(now);
             }
+            if !cached {
+                r.compiles.record(now - sent);
+            }
         }
+        r.loaded = true;
         r.sched.compiled(sid, ok);
     }
     step(rt);
@@ -384,7 +415,7 @@ fn classify(answer: Answer) -> (Ended, RunResult) {
         Answer::Done { outcome: Outcome::Run { json }, .. } => {
             match serde_json::from_str::<TraceDoc>(&json) {
                 Ok(doc) => (Ended::Ran, RunResult::Trace(doc)),
-                Err(e) => (Ended::RuntimeError, RunResult::Runtime(format!("the trace didn't decode: {e}"))),
+                Err(e) => (Ended::RuntimeError, RunResult::Internal(format!("the trace didn't decode: {e}"))),
             }
         }
         Answer::Done { outcome: Outcome::Compile { diagnostics, .. }, .. } => {
@@ -396,23 +427,46 @@ fn classify(answer: Answer) -> (Ended, RunResult) {
         Answer::Done { outcome: Outcome::Rejected { diagnostics }, .. } => {
             (Ended::CompileError, RunResult::Rejected(diagnostics))
         }
-        // A cancel, the user's or ours for a newer state. After one the
-        // worker imports the module again, which is what `Timeout` tells the
-        // scheduler. A superseded run is for a state the user has left, so
-        // the scheduler never shows it.
+        // A cancel, the user's or ours for a newer state. The worker keeps
+        // its module, so the next test-string edit needs no compile. A
+        // superseded run is for a state the user has left, so the scheduler
+        // never shows it.
         Answer::Done { outcome: Outcome::Cancelled, .. } | Answer::Cancelled | Answer::Superseded => {
-            (Ended::Timeout, RunResult::Cancelled)
+            (Ended::Cancelled, RunResult::Cancelled)
         }
         Answer::TimedOut => (Ended::Timeout, RunResult::TimedOut),
         Answer::Crashed { kind, reason } => (Ended::Crash, RunResult::Crashed(crash_message(kind, &reason))),
-        Answer::Broken { reason } => (Ended::Crash, RunResult::Broken(reason)),
+        Answer::Broken { reason, .. } => (Ended::Crash, RunResult::Broken(reason)),
+    }
+}
+
+pub use crate::shell::UPDATED;
+
+/// Whether `answer` failed because the runtime's files didn't load, or a
+/// worker spoke another protocol: what a deploy under the page looks like.
+fn load_failed(answer: &Answer) -> bool {
+    matches!(
+        answer,
+        Answer::Crashed { kind: CrashKind::Load | CrashKind::Protocol, .. }
+            | Answer::Broken { kind: Some(CrashKind::Load | CrashKind::Protocol), .. }
+    )
+}
+
+/// `result` with a hint to reload ([`crate::shell::with_update_hint`]).
+fn update_hint(result: RunResult, load: bool, loaded: bool) -> RunResult {
+    match result {
+        RunResult::Broken(m) => RunResult::Broken(crate::shell::with_update_hint(&m, true, load, loaded)),
+        RunResult::Crashed(m) => RunResult::Crashed(crate::shell::with_update_hint(&m, false, load, loaded)),
+        other => other,
     }
 }
 
 fn crash_message(kind: CrashKind, reason: &str) -> String {
     let why = match kind {
         CrashKind::Oom => "it ran out of memory",
-        CrashKind::Stack => "its stack overflowed (deep recursion, such as foldr over a long input)",
+        CrashKind::Stack => {
+            "its stack overflowed (recursion too deep, such as foldr over millions of elements)"
+        }
         CrashKind::Trap | CrashKind::Exit => "the runtime stopped",
         CrashKind::Load => "the runtime failed to load",
         CrashKind::Protocol | CrashKind::Internal => "the worker failed",
@@ -453,9 +507,11 @@ fn done(rt: &Rt, sid: edit_timing::RunId, answer: Answer) {
         if sent - f.requested >= 1.0 {
             timings.insert("boot".into(), ms(sent - f.requested));
         }
+        let load = load_failed(&answer);
         let (ended, result) = classify(answer);
+        let result = update_hint(result, load, r.loaded);
         r.sched.finished(sid, ended);
-        let fin = Finished { sid, cid: f.cid, result, timings };
+        let fin = Finished { sid, cid: f.cid, result, timings, on: f.on };
         if ended == Ended::Ran {
             r.results = Some(fin);
             r.problem = None;
@@ -466,32 +522,43 @@ fn done(rt: &Rt, sid: edit_timing::RunId, answer: Answer) {
     step(rt);
 }
 
-/// Cancels the run in flight if it has spent [`SUPERSEDE_AFTER_MS`] in the
-/// harness while the editors hold a newer state that is due to run. A run
-/// still waiting for a boot is cancelled at once: that costs nothing.
+/// Ends the run in flight early if the editors hold a newer state that is
+/// due to run ([`crate::supersede::decide`]).
 fn supersede(rt: &Rt, now: f64) {
-    let (client, cid) = {
+    let (client, cid, act) = {
         let mut r = rt.borrow_mut();
+        let r = &mut *r;
         let booting = r.client.status() == Status::Booting;
         let current = r.sched.current();
         let due = r.sched.due_at().is_some_and(|t| t <= millis(now));
+        let terminate_after = r.compiles.terminate_limit();
         let Some(f) = r.flight.as_mut() else { return };
         let Some(cid) = f.cid else { return };
-        if f.cancelling || f.snapshot == current || !due {
+        if f.snapshot == current || !due {
             return;
         }
-        let harness_since = match f.kind {
-            RunKind::Compile => f.compiled,
-            RunKind::ExamplesOnly => f.sent,
+        let seen = InFlight {
+            source: f.snapshot.source,
+            sent: f.sent,
+            compiled: f.compiled,
+            cancelling: f.cancelling,
+            terminating: f.terminating,
+            terminate_after,
         };
-        let long = harness_since.is_some_and(|t| now - t > SUPERSEDE_AFTER_MS);
-        if !(booting || long) {
-            return;
+        let act = crate::supersede::decide(&seen, current.source, booting, now);
+        match act {
+            Act::Leave => return,
+            Act::Cancel => f.cancelling = true,
+            Act::Terminate => {
+                f.terminating = true;
+                if let Some(sent) = f.sent {
+                    r.compiles.record_terminated(now - sent);
+                }
+            }
         }
-        f.cancelling = true;
-        (r.client.clone(), cid)
+        (r.client.clone(), cid, act)
     };
-    client.cancel(cid);
+    if act == Act::Terminate { client.terminate(cid) } else { client.cancel(cid) }
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0 to 95")]
@@ -518,7 +585,13 @@ fn render(rt: &Rt, now: f64) {
         (Some(_), ..) if status == Status::Booting => {
             Shown::Booting(Some(boot_progress(now - r.boot_seen.unwrap_or(now))))
         }
-        (Some(f), ..) if f.kind == RunKind::Compile && f.compiled.is_none() => Shown::Compiling(f.sid),
+        (Some(f), ..)
+            if f.compiled.is_none()
+                && (f.kind == RunKind::Compile
+                    || f.sent.is_some_and(|s| now - s > KEPT_MODULE_SAYS_WITHIN_MS)) =>
+        {
+            Shown::Compiling(f.sid)
+        }
         (Some(f), ..) => Shown::Running(f.sid),
         (None, Some(id), _) => Shown::Problem(id),
         (None, None, Some(id)) => Shown::Results(id),
@@ -531,7 +604,8 @@ fn render(rt: &Rt, now: f64) {
     }
     if trace_id.is_some() && trace_id != r.trace_id {
         r.trace_id = trace_id;
-        if let Some(Finished { result: RunResult::Trace(doc), .. }) = &r.results {
+        if let Some(Finished { result: RunResult::Trace(doc), on, .. }) = &r.results {
+            state.trace_run.set(on.clone());
             state.last_trace.set(Some(doc.clone()));
         }
     }

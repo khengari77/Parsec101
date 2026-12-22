@@ -1,18 +1,30 @@
 // Tests MhsSession against the web build in Node (review 2 of PR 13): a
-// parser that throws while the harness prints must give runtime-error, not
-// run with broken JSON; the session must recover; and an examples-only edit
-// (no re-import) must still give the right result.
+// parser that throws while the harness prints must give an exception row for
+// that example, with the other rows intact, not broken JSON; the session must
+// recover; and an examples-only edit (no re-import) must still give the right
+// result.
 // Usage: node web/session-test.cjs BUILD_DIR
 const fs = require('fs'), path = require('path');
 const { boot } = require('./node-run.cjs');
 
 const header = 'module UserParser (parser) where\n\nimport Text.Parsec\n\n';
+// Each case runs on ['123', 'x']; `rows` is what each example must be: its
+// status, then its value or the start of its exception text.
+/** @type {[string, string, string[][]][]} */
 const cases = [
-  ['undefined inside the result', 'parser :: Parsec String () [Int]\nparser = many1 digit >> return [1, undefined]\n', 'runtime-error'],
-  ['error as the parser', 'parser :: Parsec String () Int\nparser = error "boom"\n', 'runtime-error'],
-  ['head of an empty list', 'parser :: Parsec String () Int\nparser = (read . (: []) . head) <$> many digit\n', 'runtime-error'],
-  ['a good parser after the errors', 'parser :: Parsec String () [Int]\nparser = map (read . (: [])) <$> many1 digit\n', 'run'],
+  ['undefined inside the result', 'parser :: Parsec String () [Int]\nparser = many1 digit >> return [1, undefined]\n', [['exception', 'undefined'], ['fail']]],
+  ['error as the parser', 'parser :: Parsec String () Int\nparser = error "boom"\n', [['exception', 'boom'], ['exception', 'boom']]],
+  ['head of an empty list', 'parser :: Parsec String () Int\nparser = (read . (: []) . head) <$> many digit\n', [['ok', '1'], ['exception', 'head']]],
+  ['a good parser after the errors', 'parser :: Parsec String () [Int]\nparser = map (read . (: [])) <$> many1 digit\n', [['ok', '[1,2,3]'], ['fail']]],
 ];
+/** Whether an example is the row `want` describes. */
+function row(/** @type {any} */ e, /** @type {string[]} */ want) {
+  const [status, text] = want;
+  if (!e || e.status !== status) return false;
+  if (status === 'ok') return e.value === text && e.exception === undefined;
+  if (status === 'fail') return e.value === null && e.error !== null && e.exception === undefined;
+  return e.value === null && e.error === null && typeof e.exception === 'string' && e.exception.startsWith(text);
+}
 
 /** Where two strings first differ, with some context. */
 function firstDiff(/** @type {string} */ a, /** @type {string} */ b) {
@@ -30,15 +42,15 @@ function firstDiff(/** @type {string} */ a, /** @type {string} */ b) {
     console.log((cond ? 'ok   ' : 'FAIL ') + name + (cond ? '' : ': ' + detail));
     if (!cond) failed++;
   };
-  for (const [name, body, want] of cases) {
+  for (const [name, body, rows] of cases) {
     const r = await s.run({ source: header + body, harness, examples: ['123', 'x'] });
-    check(name + ' -> ' + want, r.phase === want, JSON.stringify(r).slice(0, 300));
+    check(name + ' -> run', r.phase === 'run', JSON.stringify(r).slice(0, 300));
     if (r.phase === 'run') {
       /** @type {any} */
       let parsed = null;
       try { parsed = JSON.parse(r.json); } catch (e) { /* checked below */ }
       check(name + ': JSON parses', parsed !== null, r.json);
-      check(name + ': values', parsed && parsed.examples[0].value === '[1,2,3]' && parsed.examples[1].status === 'fail', r.json);
+      check(name + ': rows', parsed && parsed.examples.length === 2 && rows.every((w, i) => row(parsed.examples[i], w)), r.json);
     }
   }
   // Values and errors that contain the markers can't end the result early.
@@ -57,7 +69,8 @@ function firstDiff(/** @type {string} */ a, /** @type {string} */ b) {
   const ft = forgeT.phase === 'run' ? JSON.parse(forgeT.json) : null;
   check('a traced fake result before a good one', ft && ft.examples[0].value === '"ok"', JSON.stringify(forgeT).slice(0, 300));
   const forgeX = await s.run({ source: header + traced + 'parser :: Parsec String () Int\nparser = trace forged (error "boom")\n', harness, examples: ['ok'] });
-  check('a traced fake result, then a throw -> runtime-error', forgeX.phase === 'runtime-error', JSON.stringify(forgeX).slice(0, 300));
+  const fx = forgeX.phase === 'run' ? JSON.parse(forgeX.json) : null;
+  check('a traced fake result, then a throw -> the real exception row', fx && !('forged' in fx) && row(fx.examples[0], ['exception', 'boom']), JSON.stringify(forgeX).slice(0, 300));
   // The golden-only grammars print what GHC printed into their golden
   // files: the same text once the output is decoded from UTF-8. They cover
   // non-ASCII input and labels as raw UTF-8 (#17), every event kind for

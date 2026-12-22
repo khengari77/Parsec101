@@ -10,7 +10,7 @@ fn engine() -> Engine {
 }
 
 fn config(supersede: Supersede, spare: Spare) -> Config {
-    Config { supersede, spare, recycle_after: None, ..Config::new(engine()) }
+    Config { supersede, spare, recycle_after: None, recycle_after_runs: None, ..Config::new(engine()) }
 }
 
 fn req(src: &str) -> Request {
@@ -107,8 +107,8 @@ fn a_run_waits_for_the_boot_and_is_answered_once() {
     let out = s.message(800, 1, ready());
     assert_eq!(posted_runs(&out), vec![(1, r)]);
     assert_eq!(s.status(), Status::Running);
-    let out = s.message(900, 1, FromWorker::Compiled { run_id: r, ok: true });
-    assert_eq!(out, vec![Command::Compiled { run: r, ok: true }]);
+    let out = s.message(900, 1, FromWorker::Compiled { run_id: r, ok: true, cached: false });
+    assert_eq!(out, vec![Command::Compiled { run: r, ok: true, cached: false }]);
     let out = s.message(1500, 1, result(r));
     assert_eq!(
         finished(&out),
@@ -141,8 +141,10 @@ fn cancel_policy_cancels_the_run_in_flight_and_keeps_the_worker() {
     let (a, _) = s.run(20, req("a"));
     let (b, out) = s.run(30, req("b"));
     assert_eq!(posted_cancels(&out), vec![(1, a)]);
-    // A compiled message for a cancelled run isn't passed on.
-    assert!(s.message(40, 1, FromWorker::Compiled { run_id: a, ok: true }).is_empty());
+    // A compiled message for a cancelled run is passed on: the worker keeps
+    // the module through the cancel.
+    let out = s.message(40, 1, FromWorker::Compiled { run_id: a, ok: true, cached: false });
+    assert_eq!(out, vec![Command::Compiled { run: a, ok: true, cached: false }]);
     let out = s.message(60, 1, cancelled(a));
     assert_eq!(finished(&out), vec![(a, Answer::Superseded)]);
     assert_eq!(posted_runs(&out), vec![(1, b)]);
@@ -184,6 +186,30 @@ fn kill_policy_terminates_at_once_and_uses_the_spare() {
     // A new spare after the next answer.
     let out = s.message(1500, 2, result(c));
     assert_eq!(spawned(&out), vec![3]);
+}
+
+#[test]
+fn terminate_ends_a_run_at_once_whatever_the_policy() {
+    // For a run Ctrl-C can't stop, such as one that is still compiling.
+    let mut s = booted(config(Supersede::Cancel, Spare::None));
+    let (a, _) = s.run(20, req("a"));
+    let out = s.terminate(500, a);
+    assert_eq!(finished(&out), vec![(a, Answer::Cancelled)]);
+    assert!(posted_cancels(&out).is_empty(), "no Ctrl-C");
+    assert_eq!(terminated(&out), vec![1]);
+    assert_eq!(spawned(&out), vec![2]);
+    let (b, out) = s.run(600, req("b"));
+    assert!(posted_runs(&out).is_empty(), "waits for the new worker");
+    let out = s.message(900, 2, ready());
+    assert_eq!(posted_runs(&out), vec![(2, b)]);
+    assert!(s.terminate(1000, a).is_empty(), "an answered run is ignored");
+    // A run whose cancel is pending keeps that cancel's answer.
+    let (c, _) = s.run(1100, req("c"));
+    let out = s.terminate(1200, b);
+    assert_eq!(finished(&out), vec![(b, Answer::Superseded)]);
+    let out = s.terminate(1300, c);
+    assert_eq!(finished(&out), vec![(c, Answer::Cancelled)], "a waiting run is dropped");
+    assert!(terminated(&out).is_empty());
 }
 
 #[test]
@@ -298,7 +324,7 @@ fn another_protocol_breaks_at_once() {
     let out = s.worker_error(10, 1, CrashKind::Protocol, "the worker speaks protocol 2".into());
     assert!(spawned(&out).is_empty());
     assert!(
-        matches!(&finished(&out)[..], [(r, Answer::Broken { reason })] if *r == a && reason.contains("protocol 2"))
+        matches!(&finished(&out)[..], [(r, Answer::Broken { reason, kind: Some(CrashKind::Protocol) })] if *r == a && reason.contains("protocol 2"))
     );
     assert_eq!(s.status(), Status::Broken);
 }
@@ -390,25 +416,160 @@ fn switching_the_spare_off_terminates_it() {
 }
 
 #[test]
+fn a_worker_that_ran_enough_is_replaced_even_without_compiles() {
+    // Each harness run is an expression the REPL compiles, and it grows the
+    // REPL too (about 3 ms a run, measured on the real build).
+    let mut s = booted(Config { recycle_after_runs: Some(3), ..config(Supersede::Cancel, Spare::None) });
+    for (i, t) in [20, 40].into_iter().enumerate() {
+        let (r, _) = s.run(t, req(&i.to_string()));
+        let out = s.message(t + 10, 1, result(r));
+        assert!(terminated(&out).is_empty(), "{} runs are not enough", i + 1);
+    }
+    // A cancelled run counts: the harness had started.
+    let (c, _) = s.run(60, req("c"));
+    s.cancel(65, c);
+    let out = s.message(70, 1, cancelled(c));
+    assert_eq!(spawned(&out), vec![2]);
+    let out = s.message(900, 2, ready());
+    assert_eq!(terminated(&out), vec![1]);
+}
+
+#[test]
+fn a_skipped_import_is_not_counted_as_a_compile() {
+    let mut s = booted(Config { recycle_after: Some(1), ..config(Supersede::Cancel, Spare::None) });
+    let (a, _) = s.run(20, req("a"));
+    let out = s.message(30, 1, FromWorker::Compiled { run_id: a, ok: true, cached: true });
+    assert_eq!(out, vec![Command::Compiled { run: a, ok: true, cached: true }]);
+    let out = s.message(40, 1, result(a));
+    assert!(terminated(&out).is_empty());
+}
+
+#[test]
 fn a_worker_that_compiled_enough_is_replaced_when_idle_with_nothing_waiting() {
     let mut s = booted(Config { recycle_after: Some(2), ..config(Supersede::Cancel, Spare::None) });
     let (a, _) = s.run(20, req("a"));
-    s.message(30, 1, FromWorker::Compiled { run_id: a, ok: true });
+    s.message(30, 1, FromWorker::Compiled { run_id: a, ok: true, cached: false });
     let out = s.message(40, 1, result(a));
     assert!(terminated(&out).is_empty(), "one compile is not enough");
     let (b, _) = s.run(50, req("b"));
-    s.message(60, 1, FromWorker::Compiled { run_id: b, ok: true });
+    s.message(60, 1, FromWorker::Compiled { run_id: b, ok: true, cached: false });
     // A run waits when b finishes: it goes to the same worker first.
     let (c, _) = s.run(70, req("c"));
     let out = s.message(80, 1, result(b));
     assert_eq!(posted_runs(&out), vec![(1, c)]);
     assert!(terminated(&out).is_empty());
-    // c only ran the harness (no compile); now the worker is idle and nothing waits.
+    // c only ran the harness (no compile); now the worker is idle and nothing
+    // waits. Its replacement boots first.
     let out = s.message(90, 1, result(c));
-    assert_eq!(terminated(&out), vec![1]);
     assert_eq!(spawned(&out), vec![2]);
-    assert_eq!(s.status(), Status::Booting);
-    let (d, _) = s.run(100, req("d"));
+    assert!(terminated(&out).is_empty());
     let out = s.message(900, 2, ready());
+    assert_eq!(terminated(&out), vec![1]);
+    let (d, out) = s.run(1000, req("d"));
     assert_eq!(posted_runs(&out), vec![(2, d)]);
+}
+
+fn replacement_failed(out: &[Command]) -> Vec<String> {
+    out.iter()
+        .filter_map(|c| match c {
+            Command::ReplacementFailed { reason } => Some(reason.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_recycle_switches_only_once_the_replacement_is_ready() {
+    // A tab left open across a deploy: the page's worker and build URLs are
+    // gone, so the replacement may never load. The worker that works stays
+    // until the one that replaces it has booted.
+    let mut s = booted(Config { recycle_after_runs: Some(1), ..config(Supersede::Cancel, Spare::None) });
+    let (a, _) = s.run(20, req("a"));
+    let out = s.message(30, 1, result(a));
+    assert_eq!(spawned(&out), vec![2]);
+    assert!(terminated(&out).is_empty(), "the old worker is kept while the new one boots");
+    assert_eq!(s.status(), Status::Idle);
+    // Runs go on to the old worker meanwhile.
+    let (b, out) = s.run(40, req("b"));
+    assert_eq!(posted_runs(&out), vec![(1, b)]);
+    // Ready while the old one runs: the switch waits for it to be idle.
+    assert!(terminated(&s.message(50, 2, ready())).is_empty());
+    let out = s.message(60, 1, result(b));
+    assert_eq!(finished(&out).len(), 1);
+    assert_eq!(terminated(&out), vec![1]);
+    assert_eq!(s.workers(), vec![2]);
+    let (c, out) = s.run(70, req("c"));
+    assert_eq!(posted_runs(&out), vec![(2, c)], "no boot to wait for");
+}
+
+#[test]
+fn a_replacement_that_fails_to_load_keeps_the_worker_and_stops_recycling() {
+    let mut s = booted(Config { recycle_after_runs: Some(1), ..config(Supersede::Cancel, Spare::None) });
+    let (a, _) = s.run(20, req("a"));
+    assert_eq!(spawned(&s.message(30, 1, result(a))), vec![2]);
+    let out = s.worker_error(40, 2, CrashKind::Load, "worker error: the worker script did not load".into());
+    assert_eq!(replacement_failed(&out), vec!["worker error: the worker script did not load".to_owned()]);
+    assert_eq!(terminated(&out), vec![2]);
+    assert!(finished(&out).is_empty());
+    assert_eq!(s.workers(), vec![1]);
+    assert_eq!(s.status(), Status::Idle);
+    assert_eq!(s.next_wakeup(), None, "no retry is scheduled");
+    // The next runs are ordinary runs on the old worker, which is no longer
+    // recycled.
+    for t in [100, 200] {
+        let (r, out) = s.run(t, req("b"));
+        assert_eq!(posted_runs(&out), vec![(1, r)]);
+        let out = s.message(t + 10, 1, result(r));
+        assert!(matches!(&finished(&out)[..], [(_, Answer::Done { .. })]));
+        assert!(spawned(&out).is_empty() && terminated(&out).is_empty());
+    }
+    // A crash still needs a new worker; the notice isn't sent again.
+    let (c, _) = s.run(300, req("c"));
+    let out = s.message(310, 1, FromWorker::Crash { kind: CrashKind::Trap, reason: "x".into() });
+    assert!(matches!(&finished(&out)[..], [(r, Answer::Crashed { .. })] if *r == c));
+    assert_eq!(spawned(&out), vec![3]);
+    assert!(replacement_failed(&s.worker_error(320, 3, CrashKind::Load, "404".into())).is_empty());
+}
+
+#[test]
+fn a_replacement_that_times_out_is_retried_after_the_next_run() {
+    // Only a load failure says the files are gone; a slow boot may not.
+    let mut s = booted(Config { recycle_after_runs: Some(1), ..config(Supersede::Cancel, Spare::None) });
+    let (a, _) = s.run(20, req("a"));
+    assert_eq!(spawned(&s.message(30, 1, result(a))), vec![2]);
+    let out = s.tick(30 + 60_000);
+    assert_eq!(terminated(&out), vec![2]);
+    assert!(replacement_failed(&out).is_empty());
+    let (b, _) = s.run(70_000, req("b"));
+    assert_eq!(spawned(&s.message(70_010, 1, result(b))), vec![3]);
+}
+
+#[test]
+fn a_compile_that_fails_through_a_cancel_answers_with_its_errors() {
+    // The worker has already said compiled(false), so the client won't run
+    // that module again until it is edited: a bare Cancelled or TimedOut
+    // would leave the user with no errors to look at.
+    let failed = |run| FromWorker::Result {
+        run_id: run,
+        outcome: Outcome::Compile { diagnostics: vec![], output: vec!["boom".into()] },
+        timings: serde_json::Map::new(),
+    };
+    let errors = Answer::Done {
+        outcome: Outcome::Compile { diagnostics: vec![], output: vec!["boom".into()] },
+        timings: serde_json::Map::new(),
+    };
+    let mut s = booted(config(Supersede::Cancel, Spare::None));
+    // The user's cancel.
+    let (a, _) = s.run(20, req("broken"));
+    assert_eq!(posted_cancels(&s.cancel(100, a)), vec![(1, a)]);
+    assert_eq!(finished(&s.message(200, 1, failed(a))), vec![(a, errors.clone())]);
+    // A timeout's.
+    let (b, _) = s.run(300, req("broken"));
+    assert_eq!(posted_cancels(&s.tick(5_300)), vec![(1, b)]);
+    assert_eq!(finished(&s.message(5_400, 1, failed(b))), vec![(b, errors)]);
+    // A superseded run's errors are for a state the user has left.
+    let (c, _) = s.run(6_000, req("broken"));
+    let (_, out) = s.run(6_100, req("fixed"));
+    assert_eq!(posted_cancels(&out), vec![(1, c)]);
+    assert_eq!(finished(&s.message(6_200, 1, failed(c))), vec![(c, Answer::Superseded)]);
 }

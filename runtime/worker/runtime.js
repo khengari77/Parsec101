@@ -18,7 +18,7 @@
    *   | { phase: 'cancelled' }} Outcome
    * @typedef {Outcome & { timings: Record<string, number> }} RunResult
    * @typedef {{ files: (req: RunRequest, nonce: string) => Record<string, string>,
-   *   result: (lines: string[], nonce: string) => Outcome }} Engine
+   *   result: (lines: string[], nonce: string, inputs: string[]) => Outcome }} Engine
    * @typedef {{ runId: number, cancelled: boolean, interruptNow: () => void }} RunState
    */
 
@@ -28,6 +28,13 @@
     globalThis.crypto.getRandomValues(b);
     return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
   }
+
+  // The text with each lone surrogate replaced by U+FFFD. Emscripten writes
+  // one as bytes that aren't UTF-8, and MicroHs then fails the whole run
+  // reading the file ("hGetContents: surrogate"). One UTF-16 unit stays one,
+  // so the guard's and the editor's columns don't move.
+  /** @param {string} s */
+  const wellFormed = (s) => s.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
 
   class Runtime {
     /**
@@ -51,10 +58,11 @@
 
     /**
      * Runs one request. onCompiled(ok) is called as soon as compiling ends,
-     * when this run compiles. Never throws for anything the user's code
+     * when this run compiles; onCompiled(true, true) when the module was
+     * already compiled and the import is skipped. Never throws for anything the user's code
      * does; a throw means the runtime itself is broken.
      * @param {RunRequest} req
-     * @param {(ok: boolean) => void} [onCompiled]
+     * @param {(ok: boolean, cached?: boolean) => void} [onCompiled]
      * @returns {Promise<RunResult>}
      */
     async run(req, onCompiled) {
@@ -77,6 +85,7 @@
         // IO if it gets past the guard, and could have overwritten it. The
         // same bytes don't make the REPL recompile (it checks by MD5).
         const files = Object.assign({ 'UserParser.hs': req.source, 'Harness.hs': this.harness, 'ex/cancel': '0' }, this.engine.files(req, nonce));
+        for (const k of Object.keys(files)) files[k] = wellFormed(files[k]);
         this.driver.writeFiles(files);
         const t1 = now();
         timings.write = t1 - t0;
@@ -90,18 +99,28 @@
           this.compiledSource = null;
           const out = await this.driver.command('import Harness');
           timings.compile = now() - t1;
-          if (run.cancelled) return done(await this.cancelled(run));
+          // Said even when a cancel came during the import: the import ran
+          // to its end, and the client counts compiles to recycle a REPL
+          // that grows with each one.
           const verdict = this.compileVerdict(out);
           if (onCompiled) onCompiled(verdict.ok);
+          // A failed compile is the answer even under a cancel: the client
+          // has heard compiled(false) and won't ask for this module again.
           if (!verdict.ok) return done({ phase: 'compile', diagnostics: verdict.diagnostics, output: out });
           this.compiledSource = req.source;
+          if (run.cancelled) return done(await this.cancelled(run));
+        } else if (onCompiled) {
+          // Said here too, so the client always knows when the harness
+          // starts: it may not know the module was kept (after a cancel
+          // whose answer came late, or a timeout that kept the worker).
+          onCompiled(true, true);
         }
         if (run.cancelled) return done(await this.cancelled(run));
         const t2 = now();
         const out = await this.harnessMain(run, nonce);
         timings.run = now() - t2;
         if (run.cancelled) return done(await this.cancelled(run));
-        return done(this.engine.result(out, nonce));
+        return done(this.engine.result(out, nonce, req.examples.map(wellFormed)));
       } finally {
         if (this.current === run) this.current = null;
       }
@@ -124,20 +143,27 @@
     //    the pending interrupt ends it. The cancel writes "1" before it
     //    sends Ctrl-C; JavaScript and the wasm share one thread, so the wait
     //    sees "1" only if Ctrl-C has been sent and wasn't used up yet.
-    // A cancel that comes before the harness starts waits for that line; the
-    // compile before it is short and can't loop.
+    // A cancel that comes before the harness starts waits for that line. The
+    // compile before it is usually short, but it can loop (MicroHs's
+    // instance resolution has no depth limit): then only terminating the
+    // worker stops it, which the client does after the cancel's grace.
     //
     // Only stdout lines switch user mode on or off. The user's code writes
     // to stderr (Debug.Trace), and the harness prints its result as one
     // stdout line, so the next stdout line after the RUN line is either the
-    // result, ending with END, or the REPL's report of an exception (joined
-    // to the harness's half-printed line when the parser threw mid-way).
+    // result, ending with END, or the REPL's report of an exception the
+    // harness doesn't catch (an exception of the parser's is an example of
+    // status exception): one reading ex/, before BEGIN, or the interrupt of
+    // a cancel, joined to the harness's half-printed line.
     /**
      * @param {RunState} run
      * @param {string} nonce
      */
     async harnessMain(run, nonce) {
-      const RUN = '@@RUN' + nonce + '@@', END = '@@END' + nonce + '@@';
+      // The RUN line is typed into the REPL, which saves every line it reads
+      // to ~/.mhsi, so it gets a token of its own: the nonce is never typed
+      // (#32). END is only printed, by the harness.
+      const RUN = '@@RUN' + newNonce() + '@@', END = '@@END' + nonce + '@@';
       let inUserCode = false;
       const fire = () => {
         inUserCode = false;
@@ -160,12 +186,13 @@
       }
     }
 
-    // After a cancel the next run imports again, to be safe about what the
-    // REPL holds compiled.
+    // A cancel leaves the compiled module as it was: Ctrl-C goes only to the
+    // harness, never to the import (see interruptNow), so an interrupted
+    // run can't leave half an import behind, and the next run with the
+    // same module skips the import.
     /** @param {RunState} run */
     async cancelled(run) {
       run.interruptNow = () => {};
-      this.compiledSource = null;
       return /** @type {Outcome} */ ({ phase: 'cancelled' });
     }
 

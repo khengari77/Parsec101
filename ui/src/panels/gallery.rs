@@ -12,7 +12,7 @@ use crate::{fixture, permalink};
 use leptos::prelude::*;
 
 /// Loads a grammar into the state.
-fn load(state: AppState, g: &'static Grammar) {
+fn load(state: AppState, g: &'static Grammar, saved: Option<permalink::SavedDrafts>) {
     // The test editor re-reads its text only when the selected example's
     // index changes, and a new list selects index 0 again. Select nothing
     // first and fill the list on the next tick, so the editor sees a change.
@@ -41,6 +41,10 @@ fn load(state: AppState, g: &'static Grammar) {
             state.source.set(g.source.to_owned());
             state.set_example_texts(g.examples());
             state.options.set(Options { cap: g.cap, tokens: g.tokens, ..Options::default() });
+            // Not the visitor's work: it mustn't replace their draft.
+            if let Some(saved) = saved {
+                saved.filled(&state);
+            }
         },
         std::time::Duration::ZERO,
     );
@@ -50,6 +54,7 @@ fn load(state: AppState, g: &'static Grammar) {
 #[component]
 pub fn GalleryPanel() -> impl IntoView {
     let state = use_app_state();
+    let saved = permalink::saved_drafts();
     let current = Memo::new(move |_| state.source.with(|s| GRAMMARS.iter().position(|g| g.source == s)));
     let items = GRAMMARS
         .iter()
@@ -61,7 +66,7 @@ pub fn GalleryPanel() -> impl IntoView {
                         class="p101-list-item"
                         title=g.blurb
                         aria-current=move || (current.get() == Some(i)).then_some("true")
-                        on:click=move |_| load(state, g)
+                        on:click=move |_| load(state, g, saved)
                     >
                         <svg class="p101-icon" viewBox="0 0 16 16" aria-hidden="true">
                             <path d="M4 2.5h1.5L12 13.5M8 7.5L4 13.5" />

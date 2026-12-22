@@ -23,7 +23,7 @@
 
 use crate::bridge::marks::Mark;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use trace_contract::{Attempt, Event, Example, ParseError, Span, Status};
+use trace_contract::{Attempt, Event, Example, ParseError, Span, SpanIndex, Status};
 
 /// The UTF-16 offset of code point `cp` in `text`, clamped to the end. The
 /// trace counts code points; CodeMirror counts UTF-16 units. This and the
@@ -61,8 +61,8 @@ impl Utf16 {
     }
 }
 
-/// A span, as child indices from the example's top-level spans.
-pub type SpanPath = Vec<usize>;
+/// A span: its index in the example's `spans`.
+pub type SpanId = usize;
 
 /// An index into [`AttemptTree::nodes`]. The root is [`ROOT`].
 pub type NodeId = usize;
@@ -80,8 +80,8 @@ pub const QUIET_LABELS: [&str; 2] = ["white space", "space"];
 /// One span of the span tree, flattened in document order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FlatSpan {
-    /// Its path from the top-level spans.
-    pub path: SpanPath,
+    /// Its index in the example's `spans`.
+    pub id: SpanId,
     /// The label.
     pub name: String,
     /// Start, code points.
@@ -97,40 +97,79 @@ pub struct FlatSpan {
     pub shown_depth: usize,
 }
 
-/// The spans in document order, with their paths and depths.
+/// The spans in document order, with their depths.
 #[must_use]
 pub fn flatten_spans(spans: &[Span]) -> Vec<FlatSpan> {
-    fn walk(spans: &[Span], path: &[usize], depth: usize, shown_above: usize, out: &mut Vec<FlatSpan>) {
-        for (k, s) in spans.iter().enumerate() {
-            let mut p = path.to_vec();
-            p.push(k);
-            let shown = s.end > s.start && !QUIET_LABELS.contains(&s.name.as_str());
-            out.push(FlatSpan {
-                path: p.clone(),
-                name: s.name.clone(),
-                start: s.start,
-                end: s.end,
-                depth,
-                shown,
-                shown_depth: shown_above + 1,
-            });
-            walk(&s.children, &p, depth + 1, shown_above + usize::from(shown), out);
-        }
+    let index = SpanIndex::new(spans);
+    let mut out: Vec<FlatSpan> = Vec::with_capacity(spans.len());
+    for (id, s) in spans.iter().enumerate() {
+        let shown = s.end > s.start && !QUIET_LABELS.contains(&s.name.as_str());
+        // A parent comes before its children, so it is already in `out`.
+        let (depth, shown_above) = match index.parent(id) {
+            Some(p) => (out[p].depth + 1, out[p].shown_depth - 1 + usize::from(out[p].shown)),
+            None => (1, 0),
+        };
+        out.push(FlatSpan {
+            id,
+            name: s.name.clone(),
+            start: s.start,
+            end: s.end,
+            depth,
+            shown,
+            shown_depth: shown_above + 1,
+        });
     }
-    let mut out = Vec::new();
-    walk(spans, &[], 1, 0, &mut out);
     out
 }
 
-/// The span at `path`, if there is one.
+/// One row of the span tree: a shown span, in document order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TreeRow {
+    /// The span.
+    pub id: SpanId,
+    /// The row of its nearest shown ancestor: a hidden span's children move
+    /// up to its parent.
+    pub parent: Option<usize>,
+    /// 0 for a row with no shown ancestor, plus one per shown ancestor.
+    pub level: usize,
+    /// Some row has this one as its parent.
+    pub has_kids: bool,
+}
+
+/// The span tree's rows: the shown spans of `flat` (from
+/// [`flatten_spans`] of `spans`), each with its nearest shown ancestor.
+/// One pass with a stack of open rows; nothing recurses.
 #[must_use]
-pub fn span_by_path<'a>(spans: &'a [Span], path: &[usize]) -> Option<&'a Span> {
-    let (first, rest) = path.split_first()?;
-    let mut s = spans.get(*first)?;
-    for k in rest {
-        s = s.children.get(*k)?;
+pub fn tree_rows(spans: &[Span], flat: &[FlatSpan]) -> Vec<TreeRow> {
+    let index = SpanIndex::new(spans);
+    let mut rows: Vec<TreeRow> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    for f in flat.iter().filter(|f| f.shown) {
+        // Close the rows whose subtree ended before this span.
+        while open.last().is_some_and(|&r| f.id >= index.end(rows[r].id)) {
+            open.pop();
+        }
+        let parent = open.last().copied();
+        if let Some(p) = parent {
+            rows[p].has_kids = true;
+        }
+        open.push(rows.len());
+        rows.push(TreeRow { id: f.id, parent, level: open.len() - 1, has_kids: false });
     }
-    Some(s)
+    rows
+}
+
+/// For each row of [`tree_rows`], whether it is hidden because a row above
+/// it is collapsed.
+#[must_use]
+pub fn hidden_rows(rows: &[TreeRow], collapsed: &HashSet<SpanId>) -> Vec<bool> {
+    let mut hidden: Vec<bool> = Vec::with_capacity(rows.len());
+    for r in rows {
+        // A parent comes before its children, so its answer is known.
+        let h = r.parent.is_some_and(|p| hidden[p] || collapsed.contains(&rows[p].id));
+        hidden.push(h);
+    }
+    hidden
 }
 
 /// `data-depth` for a span depth (1 for top level): `((depth - 1) mod 8) + 1`,
@@ -155,33 +194,44 @@ pub fn span_at(flat: &[FlatSpan], o: u64) -> Option<&FlatSpan> {
     best
 }
 
+/// How many levels of span marks the test string nests. CodeMirror draws a
+/// mark inside its parent's element and recurses once per level while it
+/// syncs the DOM, so a few thousand nested marks overflow the JS stack.
+/// Colours repeat every 8 levels, so no level past this one would look
+/// different anyway.
+pub const MARK_DEPTH_CAP: usize = 32;
+
 /// The span marks for the test string, UTF-16, outer spans first. Empty and
-/// quiet spans are left out; the rest get `p101-span`, `data-depth` (from
-/// the shown depth), `data-span` (the dot-joined path, as `shell::path_key`
+/// quiet spans are left out, and so are spans more than [`MARK_DEPTH_CAP`]
+/// shown levels down, unless selected or hovered (the tree still lists them).
+/// The rest get `p101-span`, `data-depth` (from
+/// the shown depth), `data-span` (the span's index, as `shell::span_key`
 /// writes it), `data-label`, `data-range` (`3–7`, for the hover card), and
 /// `is-selected` or `is-hovered` when they apply.
 #[must_use]
 pub fn highlight_marks(
     input: &str,
     spans: &[Span],
-    selected: Option<&SpanPath>,
-    hovered: Option<&SpanPath>,
+    selected: Option<SpanId>,
+    hovered: Option<SpanId>,
 ) -> Vec<Mark> {
     let conv = Utf16::new(input);
     flatten_spans(spans)
         .into_iter()
-        .filter(|f| f.shown)
+        .filter(|f| {
+            f.shown && (f.shown_depth <= MARK_DEPTH_CAP || selected == Some(f.id) || hovered == Some(f.id))
+        })
         .map(|f| {
             let mut class = String::from("p101-span");
-            if selected.is_some_and(|p| *p == f.path) {
+            if selected == Some(f.id) {
                 class.push_str(" is-selected");
             }
-            if hovered.is_some_and(|p| *p == f.path) {
+            if hovered == Some(f.id) {
                 class.push_str(" is-hovered");
             }
             Mark::new(conv.at(f.start), conv.at(f.end), class)
                 .attr("data-depth", depth_attr(f.shown_depth).to_string())
-                .attr("data-span", crate::shell::path_key(&f.path))
+                .attr("data-span", crate::shell::span_key(f.id))
                 .attr("data-label", f.name.clone())
                 .attr("data-range", range_text(f.start, f.end))
         })
@@ -212,6 +262,16 @@ pub struct StatusLine {
     pub length: u64,
     /// The trace hit its cap.
     pub truncated: bool,
+}
+
+/// `ok`, `fail` or `exception`, as the trace writes it.
+#[must_use]
+pub fn status_word(status: Status) -> &'static str {
+    match status {
+        Status::Ok => "ok",
+        Status::Fail => "fail",
+        Status::Exception => "exception",
+    }
 }
 
 /// The counts for one example.
@@ -562,7 +622,7 @@ pub fn error_step(example: &Example) -> Option<usize> {
 /// The attempt node behind each span: the last `ok` label node with the
 /// same name, start, end and depth (depth ignored when truncated).
 #[must_use]
-pub fn span_node(example: &Example, tree: &AttemptTree) -> BTreeMap<SpanPath, NodeId> {
+pub fn span_node(example: &Example, tree: &AttemptTree) -> BTreeMap<SpanId, NodeId> {
     let mut with_depth: HashMap<(&str, u64, u64, i64), NodeId> = HashMap::new();
     let mut without: HashMap<(&str, u64, u64), NodeId> = HashMap::new();
     for n in &tree.nodes {
@@ -575,21 +635,15 @@ pub fn span_node(example: &Example, tree: &AttemptTree) -> BTreeMap<SpanPath, No
         }
     }
     let mut out = BTreeMap::new();
-    let mut stack: Vec<(&Span, SpanPath, i64)> =
-        example.spans.iter().enumerate().rev().map(|(k, s)| (s, vec![k], 0)).collect();
-    while let Some((s, p, depth)) = stack.pop() {
+    let depths = SpanIndex::new(&example.spans).depths();
+    for (id, s) in example.spans.iter().enumerate() {
         let found = if example.truncated {
             without.get(&(s.name.as_str(), s.start, s.end))
         } else {
-            with_depth.get(&(s.name.as_str(), s.start, s.end, depth))
+            with_depth.get(&(s.name.as_str(), s.start, s.end, i64::try_from(depths[id]).unwrap_or(i64::MAX)))
         };
         if let Some(&n) = found {
-            out.insert(p.clone(), n);
-        }
-        for (k, c) in s.children.iter().enumerate().rev() {
-            let mut q = p.clone();
-            q.push(k);
-            stack.push((c, q, depth + 1));
+            out.insert(id, n);
         }
     }
     out
@@ -703,8 +757,9 @@ pub struct Alternative {
     pub via: Option<NodeId>,
     /// For [`Reason::Replaced`]: the label around it reported instead.
     pub by: Option<NodeId>,
-    /// Alternatives at the offset inside it.
-    pub inner: Vec<Alternative>,
+    /// 0 for one at the top of its group, plus one per alternative it ran
+    /// inside.
+    pub depth: usize,
 }
 
 /// Alternatives that ran inside one parent.
@@ -712,8 +767,18 @@ pub struct Alternative {
 pub struct AltGroup {
     /// The node they ran inside ([`ROOT`] for the top level).
     pub parent: NodeId,
-    /// The alternatives, in order.
+    /// The alternatives in order, each followed by the ones inside it (with
+    /// a greater `depth`): a flat list, so nothing that walks, copies or
+    /// drops it recurses.
     pub alts: Vec<Alternative>,
+}
+
+impl AltGroup {
+    /// The alternatives directly inside `alts[i]`.
+    pub fn inner(&self, i: usize) -> impl Iterator<Item = &Alternative> {
+        let d = self.alts[i].depth;
+        self.alts[i + 1..].iter().take_while(move |a| a.depth > d).filter(move |a| a.depth == d + 1)
+    }
 }
 
 /// The alternatives tried at one offset.
@@ -727,15 +792,17 @@ pub struct Alternatives {
     pub count: usize,
 }
 
+/// The first node below `n`, in document order, that is a reported label or
+/// token starting at `offset`. A loop with a stack, not recursion: the tree
+/// is as deep as the trace.
 fn find_via(tree: &AttemptTree, expected: &HashSet<&str>, offset: u64, n: NodeId) -> Option<NodeId> {
-    for &c in &tree.nodes[n].children {
+    let mut todo: Vec<NodeId> = tree.nodes[n].children.iter().rev().copied().collect();
+    while let Some(c) = todo.pop() {
         let cn = &tree.nodes[c];
         if cn.is_label_or_token() && expected.contains(cn.label.as_str()) && cn.at == offset {
             return Some(c);
         }
-        if let Some(d) = find_via(tree, expected, offset, c) {
-            return Some(d);
-        }
+        todo.extend(cn.children.iter().rev());
     }
     None
 }
@@ -789,36 +856,36 @@ pub fn alternatives_at(example: &Example, tree: &AttemptTree, offset: u64) -> Al
             Some(Outcome::FailConsumed) => AltOutcome::FailConsumed,
             _ => AltOutcome::OkEmpty,
         };
-        Alternative { node: id, label: n.label.clone(), outcome, reason, via, by, inner: Vec::new() }
+        Alternative { node: id, label: n.label.clone(), outcome, reason, via, by, depth: 0 }
     };
-    fn visit(
-        tree: &AttemptTree,
-        n: NodeId,
-        out: &mut Vec<Alternative>,
-        pick: &dyn Fn(&Node) -> bool,
-        make: &dyn Fn(NodeId) -> Alternative,
-    ) {
-        if pick(&tree.nodes[n]) {
-            let mut alt = make(n);
-            for &c in &tree.nodes[n].children {
-                visit(tree, c, &mut alt.inner, pick, make);
-            }
-            out.push(alt);
+    // The picked nodes in document order, each with the number of picked
+    // nodes above it: a loop with a stack, not recursion.
+    let mut picked: Vec<Alternative> = Vec::new();
+    let mut todo: Vec<(NodeId, usize)> = vec![(ROOT, 0)];
+    while let Some((n, depth)) = todo.pop() {
+        let below = if pick(&tree.nodes[n]) {
+            picked.push(Alternative { depth, ..make(n) });
+            depth + 1
         } else {
-            for &c in &tree.nodes[n].children {
-                visit(tree, c, out, pick, make);
-            }
-        }
+            depth
+        };
+        todo.extend(tree.nodes[n].children.iter().rev().map(|&c| (c, below)));
     }
-    let mut top = Vec::new();
-    visit(tree, ROOT, &mut top, &pick, &make);
-    let count = top.len();
+    let count = picked.iter().filter(|a| a.depth == 0).count();
     let mut groups: Vec<AltGroup> = Vec::new();
-    for alt in top {
+    // The group of the last top-level alternative: the inner ones go with it.
+    let mut at = 0;
+    for alt in picked {
+        if alt.depth > 0 {
+            groups[at].alts.push(alt);
+            continue;
+        }
         let parent = tree.nodes[alt.node].parent.unwrap_or(ROOT);
-        if let Some(g) = groups.iter_mut().find(|g| g.parent == parent) {
-            g.alts.push(alt);
+        if let Some(k) = groups.iter().position(|g| g.parent == parent) {
+            at = k;
+            groups[k].alts.push(alt);
         } else {
+            at = groups.len();
             groups.push(AltGroup { parent, alts: vec![alt] });
         }
     }
@@ -1045,7 +1112,7 @@ pub enum Part {
 /// One sentence of the explanation (docs/interface.md, 5.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sentence {
-    /// The rule id, S1..S6 or F1..F7.
+    /// The rule id, S1..S6, F1..F7 or X1..X2.
     pub rule: &'static str,
     /// 0 for the summary, then the indentation.
     pub level: usize,
@@ -1056,7 +1123,7 @@ pub struct Sentence {
     /// End of that range.
     pub to: u64,
     /// The span a click selects.
-    pub path: Option<SpanPath>,
+    pub span: Option<SpanId>,
     /// The node a click opens in the debugger.
     pub node: Option<NodeId>,
 }
@@ -1093,7 +1160,8 @@ pub fn plain_text(parts: &[Part]) -> String {
 pub struct ExplainCtx<'a> {
     /// Choice runs over the run, for the "elsewhere" hint.
     pub runs: Option<&'a ChoiceRuns>,
-    /// The run's value limit.
+    /// The run's value limit (0: none); `None` when it is not known, and
+    /// then no value is said to be cut.
     pub limit: Option<u64>,
 }
 
@@ -1196,7 +1264,7 @@ fn tried_before(tree: &AttemptTree, n: NodeId) -> (Vec<&str>, Vec<&str>) {
 }
 
 /// S4: a span's children and the unlabelled text between them.
-fn contents(s: &Span, p: &mut Parts<'_>) {
+fn contents(s: &Span, kids: &[&Span], p: &mut Parts<'_>) {
     enum Item<'a> {
         Gap(u64, u64),
         Name(&'a str, usize),
@@ -1204,7 +1272,7 @@ fn contents(s: &Span, p: &mut Parts<'_>) {
     let mut at = s.start;
     let mut items: Vec<Item> = Vec::new();
     let mut empties: Vec<&str> = Vec::new();
-    for c in &s.children {
+    for c in kids {
         if c.start > at {
             items.push(Item::Gap(at, c.start));
         }
@@ -1257,12 +1325,12 @@ pub fn explain(example: &Example, tree: &AttemptTree, ctx: ExplainCtx<'_>) -> Ve
     let len = cps.len() as u64;
     let mut out = Vec::new();
     let mut p = Parts::new(&cps);
-    let mut say = |rule, level, parts, from, to, path, node| {
-        out.push(Sentence { rule, level, parts, from, to, path, node });
+    let mut say = |rule, level, parts, from, to, span, node| {
+        out.push(Sentence { rule, level, parts, from, to, span, node });
     };
     if example.status == Status::Ok {
         let value = example.value.clone().unwrap_or_default();
-        let cut = ctx.limit.is_some_and(|l| l > 0 && value_is_cut(&value, l));
+        let cut = ctx.limit.is_some_and(|l| crate::verdict::is_cut(&value, Some(l)));
         if example.consumed == len {
             p.s(format!("The parser succeeded on the whole input ({len} code points) and returned "))
                 .c(&value)
@@ -1283,10 +1351,12 @@ pub fn explain(example: &Example, tree: &AttemptTree, ctx: ExplainCtx<'_>) -> Ve
             say("S6", 0, p.take(), 0, 0, None, None);
         }
         let nodes = span_node(example, tree);
-        let mut stack: Vec<(&Span, SpanPath, usize)> =
-            example.spans.iter().enumerate().rev().map(|(k, s)| (s, vec![k], 1)).collect();
-        while let Some((s, path, level)) = stack.pop() {
-            let n = nodes.get(&path).copied();
+        // In document order, each span before the spans inside it.
+        let index = SpanIndex::new(&example.spans);
+        let depths = index.depths();
+        for (id, s) in example.spans.iter().enumerate() {
+            let level = depths[id] + 1;
+            let n = nodes.get(&id).copied();
             if s.start == s.end {
                 p.l(&s.name).s(format!(" succeeded at {} without consuming input", s.start));
             } else {
@@ -1305,26 +1375,31 @@ pub fn explain(example: &Example, tree: &AttemptTree, ctx: ExplainCtx<'_>) -> Ve
                         .c("try");
                 }
             }
-            let kids = &s.children;
+            let kids: Vec<&Span> = index.children(id).map(|c| &example.spans[c]).collect();
             if kids.is_empty() {
                 p.s(".");
             } else if kids.len() == 1 && kids[0].start == s.start && kids[0].end == s.end {
                 p.s(": all of it as ").l(&kids[0].name).s(".");
             } else {
                 p.s(": ");
-                contents(s, &mut p);
+                contents(s, &kids, &mut p);
                 p.s(".");
             }
             let parts = p.take();
             if s.start < s.end || level == 1 {
                 let rule = if s.start == s.end { "S5" } else { "S2" };
-                say(rule, level, parts, s.start, s.end, Some(path.clone()), n);
+                say(rule, level, parts, s.start, s.end, Some(id), n);
             }
-            for (k, c) in kids.iter().enumerate().rev() {
-                let mut q = path.clone();
-                q.push(k);
-                stack.push((c, q, level + 1));
-            }
+        }
+        return out;
+    }
+    // ---- exceptions ----
+    if example.status == Status::Exception {
+        p.s("The parser threw an exception: ").c(example.exception.as_deref().unwrap_or("")).s(".");
+        say("X1", 0, p.take(), 0, len, None, None);
+        if !example.attempts.is_empty() {
+            p.s("The trace was kept: the exception came after the parse, while its result was shown.");
+            say("X2", 0, p.take(), 0, 0, None, None);
         }
         return out;
     }
@@ -1412,30 +1487,36 @@ pub fn explain(example: &Example, tree: &AttemptTree, ctx: ExplainCtx<'_>) -> Ve
     let alts = alternatives_at(example, tree, off);
     if alts.count > 0 {
         p.s(format!("At {off} it tried "));
-        let mut flat: Vec<(&Alternative, usize)> = Vec::new();
-        for a in alts.groups.iter().flat_map(|g| &g.alts).filter(|a| a.reason != Reason::LoopEnd) {
-            match flat.last_mut() {
-                Some((prev, k))
-                    if prev.label == a.label
-                        && prev.outcome == a.outcome
-                        && a.inner.is_empty()
-                        && prev.inner.is_empty() =>
-                {
-                    *k += 1;
+        // The top-level alternatives, each with the labels directly inside it.
+        let mut flat: Vec<(&Alternative, usize, Vec<&str>)> = Vec::new();
+        for g in &alts.groups {
+            for (i, a) in g.alts.iter().enumerate() {
+                if a.depth > 0 || a.reason == Reason::LoopEnd {
+                    continue;
                 }
-                _ => flat.push((a, 1)),
+                let inner: Vec<&str> = g.inner(i).map(|x| x.label.as_str()).collect();
+                match flat.last_mut() {
+                    Some((prev, k, prev_inner))
+                        if prev.label == a.label
+                            && prev.outcome == a.outcome
+                            && inner.is_empty()
+                            && prev_inner.is_empty() =>
+                    {
+                        *k += 1;
+                    }
+                    _ => flat.push((a, 1, inner)),
+                }
             }
         }
-        for (j, (a, k)) in flat.iter().enumerate() {
+        for (j, (a, k, inner)) in flat.iter().enumerate() {
             if j > 0 {
                 p.s(if j == flat.len() - 1 { " and " } else { ", " });
             }
             p.l(&a.label)
                 .s(if *k > 1 { format!(" \u{d7}{k} (") } else { " (".to_string() })
                 .s(a.outcome.words());
-            if !a.inner.is_empty() {
-                let inner: Vec<&str> = a.inner.iter().map(|x| x.label.as_str()).collect();
-                p.s(": it tried ").labels(&inner);
+            if !inner.is_empty() {
+                p.s(": it tried ").labels(inner);
             }
             p.s(")");
         }
@@ -1797,14 +1878,6 @@ pub fn overlay_caret(example: &Example, tree: Option<&AttemptTree>, overlay: &Ov
     None
 }
 
-/// Whether a value was cut at the run's limit: it ends in `...` and is at
-/// least `limit` code points long. A unit test on such a value counts as
-/// unknown, not as a failure.
-#[must_use]
-pub fn value_is_cut(value: &str, limit: u64) -> bool {
-    value.ends_with("...") && value.chars().count() as u64 >= limit
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1854,9 +1927,6 @@ mod tests {
             label(a.via, "via"),
             label(a.by, "by")
         );
-        for x in &a.inner {
-            show_alt(t, x, &format!("{ind}  "), out);
-        }
     }
 
     /// The lines `ui/design/phase4/check.cjs` prints, for one file.
@@ -1873,7 +1943,7 @@ mod tests {
                 out,
                 "\n=== {file}#{i} {} {} events={} nodes={} unmapped=0 spans={} mapped={} open={}{}",
                 serde_json::to_string(&e.input).unwrap(),
-                if e.status == Status::Ok { "ok" } else { "fail" },
+                status_word(e.status),
                 e.attempts.len(),
                 t.nodes.len() - 1,
                 flatten_spans(&e.spans).len(),
@@ -1887,7 +1957,7 @@ mod tests {
                         if g.parent == ROOT { "(top level)" } else { t.nodes[g.parent].label.as_str() };
                     let _ = writeln!(out, "  group {name}");
                     for a in &g.alts {
-                        show_alt(t, a, "    ", out);
+                        show_alt(t, a, &"  ".repeat(a.depth + 2), out);
                     }
                 }
             }
@@ -1928,6 +1998,33 @@ mod tests {
     }
 
     #[test]
+    fn an_exception_is_explained_with_its_text() {
+        let doc = golden("throws");
+        let said = |i: usize| -> Vec<(&'static str, String)> {
+            let e = &doc.examples[i];
+            explain(e, &attempt_tree(&e.attempts), ExplainCtx { runs: None, limit: None })
+                .into_iter()
+                .map(|s| {
+                    let words = s.parts.iter().map(|p| match p {
+                        Part::Str(w) | Part::Label(w) | Part::Code(w) => w.as_str(),
+                        Part::Text { quoted, .. } => quoted.as_str(),
+                    });
+                    (s.rule, words.collect())
+                })
+                .collect()
+        };
+        assert_eq!(status_word(doc.examples[1].status), "exception");
+        // Thrown in the parse: the text, and nothing about a trace.
+        assert_eq!(said(1), vec![("X1", "The parser threw an exception: bang.".to_string())]);
+        // Thrown in show: the trace was kept.
+        let kept = said(2);
+        assert_eq!(kept.iter().map(|s| s.0).collect::<Vec<_>>(), ["X1", "X2"]);
+        assert!(kept[0].1.ends_with("lazy."), "{kept:?}");
+        // The others are as without the throws.
+        assert_eq!(said(0)[0].0, "S1");
+    }
+
+    #[test]
     fn error_step_on_json3() {
         let doc = golden("json");
         // docs/interface.md, 3.8: json#3 lands on step 119 (index 118).
@@ -1939,7 +2036,9 @@ mod tests {
     fn marks_skip_quiet_and_empty_spans() {
         let doc = golden("json");
         let e = &doc.examples[0];
-        let marks = highlight_marks(&e.input, &e.spans, Some(&vec![1]), None);
+        // The second top-level span (the first is quiet white space).
+        let second = SpanIndex::new(&e.spans).roots().nth(1).unwrap();
+        let marks = highlight_marks(&e.input, &e.spans, Some(second), None);
         assert!(marks.iter().all(|m| m.to > m.from));
         assert!(marks.iter().all(|m| m.attrs["data-label"] != "white space"));
         assert!(marks[0].class.contains("is-selected"));
@@ -1949,14 +2048,14 @@ mod tests {
     #[test]
     fn mark_keys_lead_back_to_their_spans() {
         // The test-string editor reads a hovered mark's `data-span` with
-        // shell::parse_path and shell::lineage: each key must lead back to
+        // shell::parse_span and shell::lineage: each key must lead back to
         // the span the mark was drawn for.
         use crate::shell;
         for name in ["json", "expr", "unicode", "capped"] {
             for e in &golden(name).examples {
                 for m in highlight_marks(&e.input, &e.spans, None, None) {
-                    let path = shell::parse_path(&m.attrs["data-span"]).expect(name);
-                    let lineage = shell::lineage(&e.spans, &path).expect(name);
+                    let id = shell::parse_span(&m.attrs["data-span"]).expect(name);
+                    let lineage = shell::lineage(&e.spans, id).expect(name);
                     let (_, s) = lineage.last().expect(name);
                     assert_eq!(m.attrs["data-label"], s.name, "{name}");
                     assert_eq!(m.attrs["data-range"], format!("{}\u{2013}{}", s.start, s.end), "{name}");
@@ -1966,18 +2065,35 @@ mod tests {
     }
 
     #[test]
+    fn deep_spans_stop_nesting_marks_at_the_cap_unless_picked() {
+        let n: usize = 5000;
+        let spans: Vec<Span> = (0..n)
+            .map(|d| Span { name: format!("s{d}"), start: 0, end: 9, depth: u32::try_from(d).unwrap() })
+            .collect();
+        let keys = |selected, hovered| -> Vec<String> {
+            highlight_marks("123456789", &spans, selected, hovered)
+                .iter()
+                .map(|m| m.attrs["data-span"].clone())
+                .collect()
+        };
+        let capped: Vec<String> = (0..MARK_DEPTH_CAP).map(crate::shell::span_key).collect();
+        assert_eq!(keys(None, None), capped);
+        let mut picked = capped.clone();
+        picked.extend([crate::shell::span_key(100), crate::shell::span_key(n - 1)]);
+        assert_eq!(keys(Some(n - 1), Some(100)), picked);
+    }
+
+    #[test]
     fn quiet_and_empty_spans_draw_nothing_nor_count_for_depth() {
-        let leaf = |n: &str, a, b| Span { name: n.into(), start: a, end: b, children: vec![] };
-        let spans = vec![Span {
-            name: "value".into(),
-            start: 0,
-            end: 9,
-            children: vec![
-                leaf("white space", 0, 1),
-                Span { name: "space".into(), start: 1, end: 9, children: vec![leaf("number", 2, 4)] },
-                leaf("eof", 9, 9),
-            ],
-        }];
+        let span = |n: &str, start, end, depth| Span { name: n.into(), start, end, depth };
+        // value [white space, space [number], eof]
+        let spans = vec![
+            span("value", 0, 9, 0),
+            span("white space", 0, 1, 1),
+            span("space", 1, 9, 1),
+            span("number", 2, 4, 2),
+            span("eof", 9, 9, 1),
+        ];
         let got: Vec<_> = highlight_marks("123456789", &spans, None, None)
             .iter()
             .map(|m| {
@@ -1985,7 +2101,51 @@ mod tests {
             })
             .collect();
         let want = |k: &str, l: &str, d: &str| (k.to_string(), l.to_string(), d.to_string());
-        assert_eq!(got, vec![want("0", "value", "1"), want("0.1.0", "number", "2")]);
+        assert_eq!(got, vec![want("0", "value", "1"), want("3", "number", "2")]);
+    }
+
+    #[test]
+    fn tree_rows_skip_hidden_spans_and_collapse_hides_descendants() {
+        let span = |n: &str, start, end, depth| Span { name: n.into(), start, end, depth };
+        // a [space [b [c]], d], space [e]: `space` is quiet, so b and d sit
+        // under a, and e, whose parent is hidden and top level, is a root.
+        let spans = vec![
+            span("a", 0, 9, 0),
+            span("space", 0, 5, 1),
+            span("b", 1, 4, 2),
+            span("c", 2, 3, 3),
+            span("d", 6, 8, 1),
+            span("space", 9, 12, 0),
+            span("e", 10, 11, 1),
+        ];
+        let flat = flatten_spans(&spans);
+        let rows = tree_rows(&spans, &flat);
+        let got: Vec<_> = rows.iter().map(|r| (r.id, r.parent, r.level, r.has_kids)).collect();
+        assert_eq!(
+            got,
+            vec![
+                (0, None, 0, true),
+                (2, Some(0), 1, true),
+                (3, Some(1), 2, false),
+                (4, Some(0), 1, false),
+                (6, None, 0, false)
+            ]
+        );
+        assert_eq!(hidden_rows(&rows, &HashSet::new()), vec![false; 5]);
+        assert_eq!(hidden_rows(&rows, &HashSet::from([2])), vec![false, false, true, false, false]);
+        assert_eq!(hidden_rows(&rows, &HashSet::from([0])), vec![false, true, true, true, false]);
+    }
+
+    #[test]
+    fn tree_rows_take_a_hundred_thousand_nested_spans() {
+        let n = 100_000;
+        let spans: Vec<Span> =
+            (0..n).map(|d| Span { name: "x".into(), start: d, end: 2 * n - d, depth: d as u32 }).collect();
+        let flat = flatten_spans(&spans);
+        let rows = tree_rows(&spans, &flat);
+        assert_eq!(rows.len(), n as usize);
+        assert_eq!(rows.last().unwrap().level, n as usize - 1);
+        assert!(hidden_rows(&rows, &HashSet::from([0]))[1..].iter().all(|&h| h));
     }
 
     #[test]

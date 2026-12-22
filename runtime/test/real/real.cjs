@@ -17,8 +17,8 @@ const grammars = path.join(root, 'spike', 'grammars');
 const runaway = path.join(root, 'spike', 'bench', 'runaway');
 const head = 'module UserParser (parser) where\n\nimport Text.Parsec\n\n';
 // How long a cancelled run may take to answer. A cancel that comes while the
-// REPL compiles waits for the compile (it can't loop, and Ctrl-C there would
-// end the REPL), so this covers a compile; runaway code stops in
+// REPL compiles waits for the compile (Ctrl-C there would end the REPL), so
+// this covers a compile that ends (one that loops is checked at the end); runaway code stops in
 // milliseconds (RUNAWAY_MS).
 const GRACE_MS = 1500;
 const RUNAWAY_MS = 250;
@@ -36,28 +36,49 @@ function check(name, ok, detail) {
 /** @param {number} ms */
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
-// The Integer case, in its own process because the crash ends it.
-async function integerFoldr(/** @type {string} */ buildDir) {
-  const h = await boot({ build: buildDir, heap: '32M', stack: '4M' });
+// A stack overflow, in its own process because the crash ends it, and with a
+// 64K stack so it comes quickly (past -K4M it takes minutes).
+async function smallStack(/** @type {string} */ buildDir) {
+  const h = await boot({ build: buildDir, heap: '32M', stack: '64K' });
   h.crash.then((c) => { console.log('CRASH ' + c.kind); process.exit(0); });
-  await h.runtime.run({ runId: 1, source: head + 'parser :: Parsec String () Integer\nparser = return (foldr (+) 0 [1 .. 10000])\n', examples: ['x'] });
+  await h.runtime.run({ runId: 1, source: head + 'parser :: Parsec String () Int\nparser = return (foldr (+) 0 [1 .. 100000])\n', examples: ['x'] });
   console.log('NO CRASH');
   process.exit(0);
 }
 
-if (process.argv[2] === '--integer-foldr') integerFoldr(process.argv[3]);
+// A compile that never ends, in its own process because nothing but ending
+// the process stops it: MicroHs's instance resolution has no depth limit
+// (GHC stops at 200), and the worker sends Ctrl-C only to the user's code.
+// So the UI terminates the worker of a long compile it no longer needs
+// (ui/src/supersede.rs). If this ever prints ANSWERED, MicroHs gained a
+// limit and that rule can go.
+async function loopingCompile(/** @type {string} */ buildDir) {
+  const h = await boot({ build: buildDir, heap: '32M', stack: '4M' });
+  h.crash.then((c) => { console.log('CRASH ' + c.kind); process.exit(0); });
+  const src = head + 'class C a where c :: a -> ()\ninstance C [[a]] => C [a] where c _ = ()\n\nparser :: Parsec String () ()\nparser = return (c [()])\n';
+  /** @type {unknown} */
+  let answer = null;
+  h.runtime.run({ runId: 1, source: src, examples: ['x'] }).then((r) => { answer = r; });
+  await sleep(500);
+  h.runtime.cancel(1);
+  await sleep(LOOP_WAIT_MS);
+  console.log(answer ? 'ANSWERED ' + JSON.stringify(answer).slice(0, 300) : 'STILL COMPILING');
+  process.exit(0);
+}
+const LOOP_WAIT_MS = 6000;
+
+if (process.argv[2] === '--small-stack') smallStack(process.argv[3]);
+else if (process.argv[2] === '--looping-compile') loopingCompile(process.argv[3]);
 else (async () => {
   const [buildDir, smokeDir] = process.argv.slice(2);
   if (!buildDir) { console.error('usage: node runtime/test/real/real.cjs BUILD_DIR [SMOKE_DIR]'); process.exit(2); }
   const h = await boot({ build: buildDir, heap: '32M', stack: '4M' });
   /** @type {{ kind: string, reason: string } | null} */
   let crashed = null;
-  let expectCrash = false;
   // An unexpected crash ends the test at once, with what the REPL printed
   // last; otherwise the pending run would never answer.
   h.crash.then((c) => {
     crashed = c;
-    if (expectCrash) return;
     console.log('FAIL unexpected crash: ' + JSON.stringify(c) + '\n  last lines: ' + JSON.stringify(h.driver.lines.slice(-10)));
     process.exit(1);
   });
@@ -92,11 +113,24 @@ else (async () => {
   const type = await run(head + 'parser :: Parsec String () Int\nparser = many1 digit\n', ['1']);
   check('type error -> compile, line 6 column 10', type.phase === 'compile' && type.diagnostics[0].line === 6 && type.diagnostics[0].column === 10, type);
   const missing = await run(head + 'import Nowhere.At.All\nparser = many1 digit\n', ['1']);
-  check('missing module -> compile', missing.phase === 'compile' && /Module not found/.test(missing.diagnostics[0].message), missing);
+  // The guard allows only the modules it knows, so an unknown one never gets
+  // as far as the compiler.
+  check('missing module -> rejected at its name', missing.phase === 'rejected' && missing.diagnostics.length === 1 && missing.diagnostics[0].line === 5 && missing.diagnostics[0].column === 8 && /^importing `Nowhere\.At\.All`/.test(missing.diagnostics[0].message), missing);
+  // A parser that throws: the example's row says so, with the message, and
+  // the other examples keep theirs.
+  /** @param {any} r @returns {any[]} */
+  const rows = (r) => (r.phase === 'run' ? JSON.parse(r.json).examples : []);
   const boom = await run(head + 'parser :: Parsec String () Int\nparser = error "boom"\n', ['1']);
-  check('error -> runtime-error with the message', boom.phase === 'runtime-error' && /boom$/.test(boom.message), boom);
+  const bj = rows(boom);
+  check('error -> an exception row with the message', bj.length === 1 && bj[0].status === 'exception' && /boom$/.test(bj[0].exception), boom);
   const manyEmpty = await run(fs.readFileSync(path.join(runaway, 'ManyEmpty.hs'), 'utf8'), ['x']);
-  check('many on an empty parser -> runtime-error', manyEmpty.phase === 'runtime-error' && /many/.test(manyEmpty.message), manyEmpty);
+  const mj = rows(manyEmpty);
+  check('many on an empty parser -> an exception row', mj.length === 1 && mj[0].status === 'exception' && /many/.test(mj[0].exception), manyEmpty);
+  const mixed = await run(head + 'parser :: Parsec String () Int\nparser = do\n  c <- anyChar <?> "c"\n  if c == \'!\' then error "bang" else return ((\\n -> if n == 63 then error "lazy" else n) (fromEnum c))\n', ['a', '!', '?', 'b']);
+  const xj = rows(mixed);
+  check('one example throws, the others keep their rows', xj.length === 4 && xj[0].status === 'ok' && xj[0].value === '97' && xj[3].status === 'ok' && xj[3].value === '98', mixed);
+  check('  the throw in the parse is an exception row', xj.length === 4 && xj[1].status === 'exception' && /bang$/.test(xj[1].exception) && xj[1].value === null && xj[1].error === null, xj[1] || mixed);
+  check('  a throw in show keeps the trace', xj.length === 4 && xj[2].status === 'exception' && /lazy$/.test(xj[2].exception) && xj[2].consumed === 1 && xj[2].attempts.length > 0, xj[2] || mixed);
   const unsafe = await run(head + 'import System.IO.Unsafe (unsafePerformIO)\nparser = unsafePerformIO getLine `seq` digit\n', ['1']);
   check('unsafePerformIO -> rejected', unsafe.phase === 'rejected' && unsafe.diagnostics.length === 3 && unsafe.diagnostics[0].column === 8, unsafe);
 
@@ -137,11 +171,10 @@ else (async () => {
   // harness has started (its @@RUN line), since a cancel during the compile
   // waits for the compile, which takes longer on a loaded machine.
   for (const name of ['Spin', 'Hog', 'LeftRecursion']) {
-    const from = h.driver.lines.length;
     const p = run(fs.readFileSync(path.join(runaway, name + '.hs'), 'utf8'), ['1+2']);
     const myId = id;
     const started = performance.now();
-    while (!h.driver.lines.slice(from).some((/** @type {string} */ l) => l.startsWith('@@RUN')) && performance.now() - started < 30000) await sleep(10);
+    while (!h.driver.lines.some((/** @type {string} */ l) => l.startsWith('@@RUN')) && performance.now() - started < 30000) await sleep(10);
     await sleep(300);
     const t0 = performance.now();
     rt.cancel(myId);
@@ -152,20 +185,50 @@ else (async () => {
     const after = await run(good, ['123', 'x']);
     check(`${name}: the next run gives the reference`, after.phase === 'run' && after.json === ref.json, after);
   }
+  // A cancel keeps the module compiled: the REPL gets Ctrl-C only in the
+  // user's code, so the next test-string edit runs without an import and
+  // gives the right answer.
+  const loops = head + 'parser :: Parsec String () Int\nparser = do\n  s <- many1 anyChar\n  return (if s == "loop" then length [1 :: Int ..] else length s)\n';
+  const warm = await run(loops, ['ab']);
+  check('a module that loops on one input runs on another', warm.phase === 'run', warm);
+  {
+    const p = run(loops, ['loop']);
+    const myId = id;
+    const started = performance.now();
+    while (!h.driver.lines.some((/** @type {string} */ l) => l.startsWith('@@RUN')) && performance.now() - started < 30000) await sleep(10);
+    await sleep(300);
+    rt.cancel(myId);
+    const r = await p;
+    check('its looping input is cancelled', r.phase === 'cancelled', r);
+    const after = await run(loops, ['abc']);
+    check('then the next input runs without compiling again', after.phase === 'run' && after.timings.compile === undefined && JSON.parse(after.json).examples[0].value === '3', after);
+  }
+
+  // A session of test-string edits keeps nothing: the driver used to hold
+  // every line the REPL ever printed, a whole trace document for each run.
+  let kept = 0;
+  for (let i = 0; i < 20; i++) {
+    const r = await run(good, ['123' + i, 'x']);
+    if (r.phase !== 'run') { check('a test-string edit runs', false, r); break; }
+    kept = Math.max(kept, h.driver.lines.reduce((/** @type {number} */ n, /** @type {string} */ l) => n + l.length, 0));
+  }
+  check(`20 test-string edits leave no printed lines behind (${kept} characters)`, kept === 0, kept);
+
+  // Long Integer chains run on MicroHs's own stack (MicroHs #634). Before it
+  // each pending (+) took a C frame, and V8's stack ran out at about 1,000.
+  const sum = await run(head + 'parser :: Parsec String () Integer\nparser = return (foldr (+) 0 [1 .. 100000])\n', ['x']);
+  check('foldr over 100,000 Integers runs', sum.phase === 'run' && JSON.parse(sum.json).examples[0].value === '5000050000', sum);
+  const terms = await run(head + 'parser :: Parsec String () Integer\nparser = chainl1 (read <$> many1 digit) (char \'+\' >> return (+))\n', [Array(1000).fill('1').join('+')]);
+  check('chainl1 over 1,000 Integer terms runs', terms.phase === 'run' && JSON.parse(terms.json).examples[0].value === '1000', terms);
   check('no crash so far', crashed === null, crashed);
 
-  // Last: a stack overflow even -K4M can't hold is a crash of kind stack.
-  expectCrash = true;
-  const over = run(head + 'parser :: Parsec String () Int\nparser = return (foldr (+) 0 [1 .. 20000000])\n', ['x']);
-  const c = await Promise.race([h.crash, over.then((r) => ({ kind: 'no crash', reason: JSON.stringify(r) })), sleep(60000).then(() => ({ kind: 'hang', reason: '' }))]);
-  check('a deeper recursion crashes with kind stack', c.kind === 'stack', c);
+  // A recursion deeper than MicroHs's stack is a crash of kind stack.
+  const overflow = spawnSync(process.execPath, [__filename, '--small-stack', buildDir], { encoding: 'utf8', timeout: 120000 });
+  const line = (overflow.stdout || '').split('\n').find((l) => l.startsWith('CRASH ') || l === 'NO CRASH');
+  check('a recursion deeper than the stack crashes with kind stack', line === 'CRASH stack', (overflow.stdout || '').slice(-300) + (overflow.stderr || '').slice(-300));
 
-  // A recursion deep in C instead: foldr over Integers exhausts V8's own
-  // stack long before MicroHs's (at about 1,000 elements in Node). It must
-  // still be a crash of kind stack, in a fresh process.
-  const child = spawnSync(process.execPath, [__filename, '--integer-foldr', buildDir], { encoding: 'utf8', timeout: 120000 });
-  const line = (child.stdout || '').split('\n').find((l) => l.startsWith('CRASH '));
-  check('foldr over 10,000 Integers crashes with kind stack', line === 'CRASH stack', (child.stdout || '').slice(-300) + (child.stderr || '').slice(-300));
+  const loop = spawnSync(process.execPath, [__filename, '--looping-compile', buildDir], { encoding: 'utf8', timeout: 120000 });
+  check(`a looping compile is still compiling ${LOOP_WAIT_MS} ms after its cancel`, (loop.stdout || '').includes('STILL COMPILING'), (loop.stdout || '').slice(-300) + (loop.stderr || '').slice(-300));
 
   console.log(failed ? failed + ' failed' : 'all passed');
   process.exit(failed ? 1 : 0);

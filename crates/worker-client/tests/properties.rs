@@ -117,6 +117,11 @@ struct Sim {
     /// What each run's worker said it ended with, for checking Done answers.
     sent_outcome: BTreeMap<RunId, Outcome>,
     spare_policy: Spare,
+    /// Whether workers are recycled: a recycle boots its replacement before
+    /// it terminates the old worker, so two can be alive without a spare.
+    recycles: bool,
+    /// Whether a ReplacementFailed was sent (at most once).
+    replacement_failed: bool,
     /// Runs the test cancelled.
     user_cancelled: BTreeSet<RunId>,
     /// When each run times out, from when it was sent and the run timeout
@@ -193,9 +198,10 @@ impl Sim {
                             if plan < 60 {
                                 if self.rng.chance(70) {
                                     let ok = self.rng.chance(80);
+                                    let cached = ok && self.rng.chance(30);
                                     self.schedule(
                                         t / 2 + self.now / 2,
-                                        Event::Msg(worker, FromWorker::Compiled { run_id, ok }),
+                                        Event::Msg(worker, FromWorker::Compiled { run_id, ok, cached }),
                                     );
                                 }
                                 let outcome = if self.rng.chance(80) {
@@ -253,6 +259,12 @@ impl Sim {
                         return Err(format!("compiled for {run}, which no live worker runs"));
                     }
                 }
+                Command::ReplacementFailed { .. } => {
+                    if self.replacement_failed {
+                        return Err("ReplacementFailed sent twice".into());
+                    }
+                    self.replacement_failed = true;
+                }
                 Command::Finished { run, answer } => {
                     if !self.requested.contains(&run) {
                         return Err(format!("answer for unknown run {run}"));
@@ -274,7 +286,7 @@ impl Sim {
             }
         }
         let alive = self.workers.values().filter(|w| w.alive).count();
-        let limit = if self.spare_policy == Spare::Warm { 2 } else { 1 };
+        let limit = if self.spare_policy == Spare::Warm || self.recycles { 2 } else { 1 };
         if alive > limit {
             return Err(format!("{alive} workers alive, limit {limit}"));
         }
@@ -415,8 +427,18 @@ fn simulate(session: &Session) -> Check {
     } else {
         Some(u32::try_from(session.seed % 5).expect("small") + 1)
     };
-    let mut config =
-        Config { supersede: session.supersede, spare: session.spare, recycle_after, ..Config::new(engine()) };
+    let recycle_after_runs = if session.seed.is_multiple_of(2) {
+        None
+    } else {
+        Some(u32::try_from(session.seed % 7).expect("small") + 2)
+    };
+    let mut config = Config {
+        supersede: session.supersede,
+        spare: session.spare,
+        recycle_after,
+        recycle_after_runs,
+        ..Config::new(engine())
+    };
     let (s, out) = Supervisor::new(config.clone(), 0);
     let mut sim = Sim {
         s,
@@ -430,6 +452,8 @@ fn simulate(session: &Session) -> Check {
         answered: BTreeMap::new(),
         sent_outcome: BTreeMap::new(),
         spare_policy: session.spare,
+        recycles: recycle_after.is_some() || recycle_after_runs.is_some(),
+        replacement_failed: false,
         user_cancelled: BTreeSet::new(),
         deadline: BTreeMap::new(),
         run_timeout: config.run_timeout,
@@ -459,9 +483,15 @@ fn simulate(session: &Session) -> Check {
                     let pick = ids[usize::try_from(sim.rng.below(ids.len() as u64)).expect("small")];
                     let before = sim.answered.contains_key(&pick);
                     sim.user_cancelled.insert(pick);
-                    let out = sim.s.cancel(sim.now, pick);
+                    let out = if sim.rng.chance(25) {
+                        sim.s.terminate(sim.now, pick)
+                    } else {
+                        sim.s.cancel(sim.now, pick)
+                    };
                     if before && !out.is_empty() {
-                        return Err(format!("cancel of answered run {pick} did something: {out:?}"));
+                        return Err(format!(
+                            "cancel or terminate of answered run {pick} did something: {out:?}"
+                        ));
                     }
                     sim.apply(out)?;
                 }

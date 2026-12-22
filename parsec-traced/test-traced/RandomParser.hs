@@ -5,9 +5,10 @@
 -- shrink it. Parsers.inc turns it into a real parser; Trace.hs also has a
 -- model of what it does.
 --
--- P101_QC_SCALE multiplies the number of cases (default 1). P101_QC_SEED
--- fixes the seed (CI sets it on pull requests); without it a seed is drawn
--- at random. A failure prints the seed, so it can be replayed.
+-- P101_QC_SCALE multiplies the number of cases each property runs (default
+-- 1); its coverage is checked in a run of its own after that ('check').
+-- P101_QC_SEED fixes the seed (CI sets it on pull requests); without it a
+-- seed is drawn at random. A failure prints the seed, so it can be replayed.
 module RandomParser
   ( P (..), alphabet, labelNames, genP, genC, shrinkP
   , Case (..)
@@ -124,11 +125,22 @@ qcSettings base = do
   qcSeed <- maybe (generate (choose (0, maxBound :: Int))) return given
   return (QC (base * qcScale) qcSeed)
 
--- | Runs a property, with its coverage checked; a failure names the seed.
+-- | Runs a property for exactly the number of cases in 'QC', then checks
+-- its coverage (its 'cover' lines) in a second run; a failure names the
+-- seed.
+--
+-- The two are separate because 'checkCoverage' doesn't stop at
+-- 'maxSuccess': it goes on until QuickCheck is statistically sure the
+-- coverage holds (or that it doesn't). So the count is the first run's,
+-- exactly, and the coverage run (from 100 cases, as many more as the
+-- statistics need) doesn't depend on P101_QC_SCALE.
 check :: Testable p => QC -> p -> Assertion
 check (QC n qcSeed) f = do
-  res <- quickCheckWithResult
-           stdArgs { maxSuccess = n, chatty = False, replay = Just (mkQCGen qcSeed, 0) }
-           (checkCoverage f)
-  unless (isSuccess res) $
-    assertFailure (output res ++ "\nreplay with P101_QC_SEED=" ++ show qcSeed)
+  let args = stdArgs { maxSuccess = n, chatty = False, replay = Just (mkQCGen qcSeed, 0) }
+      replayWith = "\nreplay with P101_QC_SEED=" ++ show qcSeed
+  res <- quickCheckWithResult args f
+  unless (isSuccess res) $ assertFailure (output res ++ replayWith)
+  unless (numTests res == n) $
+    assertFailure ("ran " ++ show (numTests res) ++ " cases, not the " ++ show n ++ " asked for")
+  cov <- quickCheckWithResult args { maxSuccess = 100 } (checkCoverage f)
+  unless (isSuccess cov) $ assertFailure ("coverage run: " ++ output cov ++ replayWith)

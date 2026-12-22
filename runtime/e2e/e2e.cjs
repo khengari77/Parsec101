@@ -103,7 +103,7 @@ function serve() {
   // against hangs only. Their times are recorded, with a warning past the
   // runtime's default run timeout (5 s), what a user gets.
   const t0 = Date.now();
-  await page.evaluate(() => /** @type {any} */ (globalThis).p101.make('corpus', { runTimeout: 20000, recycleAfter: false }));
+  await page.evaluate(() => /** @type {any} */ (globalThis).p101.make('corpus', { runTimeout: 20000, recycleAfter: false, recycleAfterRuns: false }));
   /** @type {Record<string, number>} */
   const firstMs = {};
   for (const g of ['date', 'json', 'expr']) {
@@ -117,18 +117,28 @@ function serve() {
   record('coldToFirstMs', firstMs.date);
   record('bootAndCorpusWallMs', Date.now() - t0);
   record('corpusFirstRunMs', firstMs);
+  // The reference every later "gives the reference" check compares with,
+  // taken here, with the 20 s timeout: on a slow machine the 3 s 'main'
+  // client's first run times out, and comparing with its missing JSON let
+  // any run that also timed out pass.
+  const refRun = await run('corpus', good, ['123', 'x']);
+  const refJson = refRun.answer.outcome?.json;
+  check('the reference module runs', refRun.answer.answer === 'done' && typeof refJson === 'string' && JSON.parse(refJson).examples[0].value === '[1,2,3]', refRun.answer);
   check('corpus: one worker answered them all', (await workers('corpus')) === 1, await workers('corpus'));
   await drop('corpus');
 
   // The defaults, but a 3 s run timeout keeps the runaway checks short, and no
   // recycling (tested on 'rc' below).
-  await page.evaluate((t) => /** @type {any} */ (globalThis).p101.make('main', { runTimeout: t, recycleAfter: false }), RUN_TIMEOUT);
+  await page.evaluate((t) => /** @type {any} */ (globalThis).p101.make('main', { runTimeout: t, recycleAfter: false, recycleAfterRuns: false }), RUN_TIMEOUT);
 
   // Errors.
   const syntax = await run('main', head + 'parser = (\n', ['1']);
   check('a syntax error is a compile answer at line 6', syntax.answer.outcome?.phase === 'compile' && syntax.answer.outcome.diagnostics[0].line === 6, syntax.answer);
   const thrown = await run('main', head + 'parser :: Parsec String () Int\nparser = error "boom"\n', ['1']);
-  check('error is a runtime-error answer', thrown.answer.outcome?.phase === 'runtime-error' && /boom$/.test(thrown.answer.outcome.message), thrown.answer);
+  // An exception is the example's, not the run's: the run answers, and the
+  // example has status "exception" (docs/build-plan.md).
+  const thrownEx = thrown.answer.outcome?.phase === 'run' ? JSON.parse(thrown.answer.outcome.json).examples[0] : undefined;
+  check('error is the example\'s exception', thrownEx?.status === 'exception' && /boom$/.test(thrownEx.exception), thrown.answer);
   const unsafe = await run('main', head + 'import System.IO.Unsafe (unsafePerformIO)\nparser = digit\n', ['1']);
   check('unsafePerformIO is rejected', unsafe.answer.outcome?.phase === 'rejected', unsafe.answer);
   const arabic = await run('main', head + 'parser :: Parsec String () String\nparser = many1 digit <?> "رقم"\n', ['x']);
@@ -136,8 +146,7 @@ function serve() {
 
   // A reference, and how fast an unchanged module answers in this browser.
   const ref = await run('main', good, ['123', 'x']);
-  check('reference run', ref.answer.answer === 'done', ref.answer);
-  const refJson = ref.answer.outcome?.json;
+  check('reference run', ref.answer.outcome?.json === refJson, ref.answer);
 
   // Runaways: each times out (soft cancel), and the same worker answers the
   // next run.
@@ -171,24 +180,34 @@ function serve() {
   record('cancelMs', cancelMs);
   check(`cancel stops a running loop (${cancelMs} ms)`, cancelled.answer.answer === 'cancelled' && cancelMs < 1500, cancelled.answer);
 
-  // A recursion deep in C exhausts the engine's stack: a crash of kind
-  // stack, and a new worker answers the next run.
+  // Long Integer chains run on MicroHs's own stack (MicroHs #634; before it
+  // each pending (+) took C stack and 1,000 of them crashed the worker).
+  const chain = await run('main', head + 'parser :: Parsec String () Integer\nparser = return (foldr (+) 0 [1 .. 100000])\n', ['x']);
+  check('foldr over 100,000 Integers runs', chain.answer.outcome?.phase === 'run' && JSON.parse(chain.answer.outcome.json).examples[0].value === '5000050000', chain.answer);
+  await drop('main');
+
+  // A recursion deeper than MicroHs's stack is a crash of kind stack, and a
+  // new worker answers the next run. A 64K stack, so the overflow is quick.
+  await page.evaluate(() => /** @type {any} */ (globalThis).p101.make('deep', { runTimeout: 20000, stack: '64K', recycleAfter: false, recycleAfterRuns: false }));
   const beforeCrash = await spawned();
-  const deep = await run('main', head + 'parser :: Parsec String () Integer\nparser = return (foldr (+) 0 [1 .. 100000])\n', ['x']);
-  check('foldr over 100,000 Integers crashes with kind stack', deep.answer.answer === 'crashed' && deep.answer.kind === 'stack', deep.answer);
-  const afterCrash = await run('main', good, ['123', 'x']);
+  const deep = await run('deep', head + 'parser :: Parsec String () Int\nparser = return (foldr (+) 0 [1 .. 1000000])\n', ['x']);
+  check('a recursion deeper than the stack crashes with kind stack', deep.answer.answer === 'crashed' && deep.answer.kind === 'stack', deep.answer);
+  const afterCrash = await run('deep', good, ['123', 'x']);
   check(`after a crash a new worker answers (${Math.round(afterCrash.ms)} ms)`, afterCrash.answer.outcome?.json === refJson, afterCrash.answer);
   record('afterCrashMs', afterCrash.ms);
   check('the crash started a new worker', (await spawned()) - beforeCrash === 1, (await spawned()) - beforeCrash);
-  await drop('main');
+  await drop('deep');
 
-  // Recycling: after 2 compiles the idle worker is replaced, and the next run
-  // is answered by the new one.
+  // Recycling: after 2 compiles the idle worker is replaced once its
+  // replacement has booted (kept meanwhile, so a replacement that can't load
+  // never costs it), and the next run is answered by the new one.
   await page.evaluate((t) => /** @type {any} */ (globalThis).p101.make('rc', { runTimeout: t, recycleAfter: 2 }), RUN_TIMEOUT);
   const rc1 = await run('rc', good, ['123']);
   const rc2 = await run('rc', good + '\n-- edited\n', ['123']);
   const rcStatus = await page.evaluate(() => /** @type {any} */ (globalThis).p101.status('rc'));
-  check('after 2 compiles the worker is replaced', rc1.answer.answer === 'done' && rc2.answer.answer === 'done' && rcStatus === 'booting', { rc1: rc1.answer, rc2: rc2.answer, rcStatus });
+  const rcWorkers = await page.evaluate(() => /** @type {any} */ (globalThis).p101.workers('rc'));
+  await page.waitForFunction(() => /** @type {any} */ (globalThis).p101.workers('rc') === 1, undefined, { timeout: 60000 });
+  check('after 2 compiles the worker is replaced once the new one is ready', rc1.answer.answer === 'done' && rc2.answer.answer === 'done' && rcStatus === 'idle' && rcWorkers === 2, { rc1: rc1.answer, rc2: rc2.answer, rcStatus, rcWorkers });
   const rc3 = await run('rc', good, ['123', 'x']);
   check(`a recycled runtime answers the next run (${Math.round(rc3.ms)} ms)`, rc3.answer.outcome?.json === refJson, rc3.answer);
   record('afterRecycleMs', rc3.ms);

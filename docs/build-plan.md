@@ -80,7 +80,7 @@ main = runExamples parser  -- reads the examples, prints the JSON trace
 - `limit`: the cut for `value`, 200 by default, 0 for none;
 - `cap`: the trace's cap on events and spans, 2000 by default;
 - `tokens`: `1` adds token-level events;
-- `nonce`: the marker suffix.
+- `nonce`: the marker suffix. The harness empties this file once it has read it, before the parser runs, so user code that gets IO can't read it.
 
 An empty `limit`, `cap` or `tokens` file means the default.
 
@@ -89,6 +89,8 @@ It prints the document on one line, between `@@BEGIN<nonce>@@` and `@@END<nonce>
 ## Trace contract (JSON, version 1)
 
 One JSON document per run is the only interface between the Haskell engine and the Rust UI. It is versioned, so either side can change behind it. Rust decodes it with serde; golden files pin its shape.
+
+Version 1 changed shape before the first deploy (`children` became `depth`, `status` gained `exception`) and kept its number: it was never released, and the UI, worker and harness deploy together behind hashed URLs. The first change to the shape after the first deploy makes it 2.
 
 A successful example:
 
@@ -103,10 +105,10 @@ A successful example:
       "value": "Date 2026 12 19",
       "consumed": 10,
       "spans": [
-        { "name": "date", "start": 0, "end": 10, "children": [
-          { "name": "year",  "start": 0, "end": 4,  "children": [] },
-          { "name": "month", "start": 5, "end": 7,  "children": [] },
-          { "name": "day",   "start": 8, "end": 10, "children": [] } ] }
+        { "name": "date",  "start": 0, "end": 10, "depth": 0 },
+        { "name": "year",  "start": 0, "end": 4,  "depth": 1 },
+        { "name": "month", "start": 5, "end": 7,  "depth": 1 },
+        { "name": "day",   "start": 8, "end": 10, "depth": 1 }
       ],
       "attempts": [
         { "ev": "enter", "label": "date", "at": 0, "depth": 0 },
@@ -131,10 +133,18 @@ A failed example has `"status": "fail"`, `"value": null` and an error object. `m
 }
 ```
 
+An example whose parse or value throws (`error`, `undefined`, a `many` of a parser that accepts nothing) has `"status": "exception"`, `"value": null`, `"error": null` and the exception's text in `exception`, a key that only such an example has. The other examples are as if nothing threw. If only the value's `show` threw, the trace is kept; if the parse itself threw, `consumed` is 0 and `spans` and `attempts` are empty:
+
+```json
+{ "input": "!", "status": "exception", "value": null, "consumed": 0, "spans": [], "attempts": [],
+  "error": null, "exception": "bang", "truncated": false }
+```
+
 **Rules**
 
 - Offsets are code points from the start of the input; `end` is exclusive.
-- Spans nest by containment; siblings are in input order. Only committed spans appear: those on the path the parse finally took. A failed parse has none.
+- `line` and `column` are parsec's own, from 1, and can be 0 or negative: a parser can set any position with `setPosition`. Offsets are counted by the harness and never negative.
+- Spans nest by containment; siblings are in input order. They come as one flat list in document order (a span before the spans inside it), each with its `depth` (0 at the top); a span's parent is the nearest span before it with a smaller depth. The list is flat, not nested, so no reader recurses however deep the parse went. Only committed spans appear: those on the path the parse finally took. A failed parse has none.
 - `attempts` lists every event in order, backtracked ones included. `ev` is one of these:
   - `enter`;
   - `ok`, `fail-empty` or `fail-consumed`;
@@ -147,16 +157,18 @@ A failed example has `"status": "fail"`, `"value": null` and an error object. `m
 - These rules assume a parser that moves only forwards. `setParserState`, `setInput` and `setPosition` can break the ordering and the nesting.
 - `runExamples` takes a `Parsec String () a`: `String` input, no user state.
 - `value` is the `show` output, truncated.
+- `exception` is cut to 2000 code points. For `error "..."` it is the message alone, the same under GHC and MicroHs; for other exceptions it is `displayException`, which can differ between the two. Only an asynchronous exception (the interrupt that cancels a run) still stops the document midway, so the line has no END marker.
 - Strings are UTF-8, with non-ASCII written raw. `@` is escaped as `\u0040`, so no string can contain a marker. A surrogate code point, which UTF-8 cannot carry, becomes U+FFFD.
 - `rendered` is parsec’s own error text, so users see the message the library itself produces.
 - `"phase": "compile"` replaces `examples` with `diagnostics`: a list of `{ line, column, message }` from MicroHs.
 - Timeouts and worker crashes are reported by the worker client, not the engine, as `"phase": "timeout"` or `"phase": "crash"`.
 
-The Rust types in `crates/trace-contract` define the `run` document. Their structs refuse unknown fields and any version but 1. `parsec-traced/golden/*.json` are the documents GHC prints for the spike grammars and three golden-only grammars:
+The Rust types in `crates/trace-contract` define the `run` document. Their structs refuse unknown fields and any version but 1. `parsec-traced/golden/*.json` are the documents GHC prints for the spike grammars and four golden-only grammars:
 
 - `choice` covers every event kind, for labels and for tokens, and a `fail` message.
 - `unicode` covers non-ASCII input and labels, and a surrogate in a label.
 - `capped` covers the cap.
+- `throws` covers exceptions: one in the parse, which loses the trace, and one in `show`, which keeps it.
 
 `ci/golden.sh` rewrites the golden files, and `ci/golden.sh --check` fails on any difference. The contract crate's tests decode every golden file and check the rules above. The MicroHs job's session test checks that the browser build prints the same text for the golden-only grammars, decoded from UTF-8.
 
@@ -210,7 +222,7 @@ The layout follows regex101: settings on the left, source on top, test strings b
 - Rust with Leptos in client-side rendering mode, built with trunk.
 - CodeMirror 6 through a small JS module bound with wasm-bindgen. Pure-Rust editors are not mature enough for highlighting and lint markers.
 - The worker client in Rust through web-sys. The worker itself is the emscripten JS loader plus the driver.
-- Permalinks: source, examples and options compressed and base64url-encoded in the URL fragment, so nothing is sent to a server.
+- Permalinks: source, examples and options compressed and base64url-encoded in the URL fragment, so nothing is sent to a server. A link's CR and CRLF become newlines when it is read, as the editors make them, so a test string's marks and `consumed` count the characters the editor shows. A test string can't hold a CR; `endOfLine` and `crlf` still work inside the parser's own `parse` calls.
 - Hosting on any static host, such as GitHub Pages.
 
 ## Roadmap

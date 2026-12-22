@@ -15,6 +15,9 @@ const notMarker = (/** @type {string} */ l) => !/^:delete p101-[0-9a-f]{16}$/.te
 
 const GOOD = 'module UserParser (parser) where\nimport Text.Parsec\nparser = many1 digit\n';
 
+// The input of each row of a run's document.
+const inputs = (/** @type {any} */ r) => JSON.parse(r.json).examples.map((/** @type {any} */ e) => e.input);
+
 function setup() {
   const driver = new ReplDriver();
   const fake = fakeRepl(driver);
@@ -27,9 +30,9 @@ function setup() {
  * @param {any} req
  */
 async function run(runtime, req) {
-  /** @type {boolean[]} */
+  /** @type {(boolean | 'cached')[]} */
   const compiled = [];
-  const r = await runtime.run(req, (/** @type {boolean} */ ok) => compiled.push(ok));
+  const r = await runtime.run(req, (/** @type {boolean} */ ok, /** @type {boolean | undefined} */ cached) => compiled.push(cached ? 'cached' : ok));
   return { r, compiled };
 }
 
@@ -37,7 +40,7 @@ test('a good module compiles, says so first, then runs', async () => {
   const { runtime, log, files } = setup();
   const { r, compiled } = await run(runtime, { runId: 1, source: GOOD, examples: ['12', 'x'] });
   assert.strictEqual(r.phase, 'run');
-  assert.deepStrictEqual(JSON.parse(r.json).examples, ['12', 'x']);
+  assert.deepStrictEqual(inputs(r), ['12', 'x']);
   assert.deepStrictEqual(compiled, [true]);
   assert.deepStrictEqual(log.filter(notMarker), ['import Harness', 'Harness.main']);
   assert.strictEqual(files['Harness.hs'], '-- harness');
@@ -52,19 +55,58 @@ test('harness files: options become ex/limit, ex/cap and ex/tokens; unset ones a
   assert.strictEqual(engine.files({ examples: [], options: { tokens: false } }, 'N')['ex/tokens'], '0');
 });
 
-test('a result of another harness version is a runtime-error', () => {
-  const r = engine.result(['@@BEGINN@@{"version":0,"examples":[]}@@ENDN@@'], 'N');
-  assert.strictEqual(r.phase, 'runtime-error');
-  assert.strictEqual(engine.result(['@@BEGINN@@{"version":1,"examples":[]}@@ENDN@@'], 'N').phase, 'run');
+test('a lone surrogate is written as U+FFFD, in the source and in test strings', async () => {
+  // Emscripten writes a lone surrogate as bytes that aren't UTF-8, and
+  // MicroHs then fails the whole run reading the file (hGetContents:
+  // surrogate). A pair is a real character and stays.
+  const { runtime, files } = setup();
+  const source = GOOD + '-- \uD800 \uDC00x \uD83D\uDE00\n';
+  const { r } = await run(runtime, { runId: 1, source, examples: ['a\uD800b', '\uDFFF', '\uD83D\uDE00'] });
+  assert.strictEqual(r.phase, 'run');
+  assert.strictEqual(files['UserParser.hs'], GOOD + '-- \uFFFD \uFFFDx \uD83D\uDE00\n');
+  assert.deepStrictEqual([files['ex/0'], files['ex/1'], files['ex/2']], ['a\uFFFDb', '\uFFFD', '\uD83D\uDE00']);
 });
 
-test('an examples-only edit skips the import and the compiled message', async () => {
+test('a result of another harness version is a runtime-error', () => {
+  const r = engine.result(['@@BEGINN@@{"version":0,"examples":[]}@@ENDN@@'], 'N', []);
+  assert.strictEqual(r.phase, 'runtime-error');
+  assert.strictEqual(engine.result(['@@BEGINN@@{"version":1,"examples":[]}@@ENDN@@'], 'N', []).phase, 'run');
+});
+
+test('a document whose rows are not the test strings is a runtime-error: an added row or a changed input', async () => {
+  // A parser that gets IO past the guard can print into the harness's
+  // line between two examples, inside the genuine markers.
+  for (const forge of ['FORGE-ROW', 'FORGE-INPUT']) {
+    const { runtime } = setup();
+    const { r } = await run(runtime, { runId: 1, source: GOOD + '-- ' + forge + '\n', examples: ['12', 'x'] });
+    assert.strictEqual(r.phase, 'runtime-error', forge);
+    assert.strictEqual(r.message, 'the harness printed rows that are not the test strings', forge);
+  }
+  const doc = (/** @type {unknown[]} */ rows) => ['@@BEGINN@@' + JSON.stringify({ version: 1, examples: rows }) + '@@ENDN@@'];
+  assert.strictEqual(engine.result(doc([{ input: 'a' }]), 'N', []).phase, 'runtime-error', 'a row with no test string');
+  assert.strictEqual(engine.result(doc([]), 'N', ['a']).phase, 'runtime-error', 'a test string with no row');
+  assert.strictEqual(engine.result(doc(['a']), 'N', ['a']).phase, 'runtime-error', 'a row that is not an object');
+  assert.strictEqual(engine.result(doc([{ input: 'a' }, { input: 'b' }]), 'N', ['b', 'a']).phase, 'runtime-error', 'rows out of order');
+});
+
+test('rows match their test strings as written: empty, spaces, unicode, a lone surrogate, the harness\'s escapes', async () => {
+  const { runtime } = setup();
+  const examples = ['', '  12  ', ' ', 'ä€😀\u200b', 'a\uD800b', '@"\\\t\n\u0001', '\uFEFFx'];
+  const { r } = await run(runtime, { runId: 1, source: GOOD, examples });
+  assert.strictEqual(r.phase, 'run');
+  assert.deepStrictEqual(inputs(r), ['', '  12  ', ' ', 'ä€😀\u200b', 'a\uFFFDb', '@"\\\t\n\u0001', '\uFEFFx']);
+  // The harness escapes '@' and control characters as \u00XX.
+  const line = '@@BEGINN@@{"version":1,"examples":[{"input":"\\u0040\\u0001\\t"}]}@@ENDN@@';
+  assert.strictEqual(engine.result([line], 'N', ['@\u0001\t']).phase, 'run');
+});
+
+test('an examples-only edit skips the import and says the module was already compiled', async () => {
   const { runtime, log } = setup();
   await run(runtime, { runId: 1, source: GOOD, examples: ['1'] });
   log.length = 0;
   const { r, compiled } = await run(runtime, { runId: 2, source: GOOD, examples: ['2'] });
   assert.strictEqual(r.phase, 'run');
-  assert.deepStrictEqual(compiled, []);
+  assert.deepStrictEqual(compiled, ['cached']);
   assert.deepStrictEqual(log.filter(notMarker), ['Harness.main']);
 });
 
@@ -92,10 +134,10 @@ test('output from the user\'s code that looks like a marker, an exception or a r
   // guessed marker, an exception line and a fatal-looking line.
   const { r } = await run(runtime, { runId: 1, source: GOOD + '-- SPOOF\n', examples: ['12'] });
   assert.strictEqual(r.phase, 'run');
-  assert.deepStrictEqual(JSON.parse(r.json).examples, ['12']);
+  assert.deepStrictEqual(inputs(r), ['12']);
   const next = await run(runtime, { runId: 2, source: GOOD, examples: ['3'] });
   assert.strictEqual(next.r.phase, 'run', 'the REPL and the driver are still in step');
-  assert.deepStrictEqual(JSON.parse(next.r.json).examples, ['3']);
+  assert.deepStrictEqual(inputs(next.r), ['3']);
 });
 
 test('an exception line on stderr does not turn the cancel off', async () => {
@@ -146,7 +188,7 @@ test('the guard refuses before anything is typed or written', async () => {
   assert.deepStrictEqual(files, {});
 });
 
-test('cancel of a running harness sends one Ctrl-C, answers cancelled, and the next run imports again', async () => {
+test('cancel of a running harness sends one Ctrl-C, answers cancelled, and a new module imports', async () => {
   const { runtime, log } = setup();
   const slow = GOOD + '-- SLOW\n';
   const p = runtime.run({ runId: 1, source: slow, examples: ['1'] });
@@ -164,6 +206,31 @@ test('cancel of a running harness sends one Ctrl-C, answers cancelled, and the n
   assert.deepStrictEqual(log.filter(notMarker), ['import Harness', 'Harness.main']);
 });
 
+test('after a cancel the same module runs new test strings without importing again', async () => {
+  // Ctrl-C goes only to the harness, never to the import, so the module the
+  // REPL holds is known: a cancel during the harness or during the import
+  // leaves it compiled.
+  for (const at of ['harness', 'import']) {
+    const { runtime, log } = setup();
+    const slow = GOOD + '-- SLOW\n';
+    const p = runtime.run({ runId: 1, source: slow, examples: ['1'] });
+    if (at === 'harness') await new Promise((r) => { setTimeout(r, 30); });
+    assert.strictEqual(runtime.cancel(1), true);
+    assert.strictEqual((await p).phase, 'cancelled');
+    log.length = 0;
+    // The fake's SLOW harness runs until it is interrupted: cancel it once
+    // it has started, and look at what was typed.
+    /** @type {(boolean | 'cached')[]} */
+    const compiled = [];
+    const next = runtime.run({ runId: 2, source: slow, examples: ['5'] }, (/** @type {boolean} */ ok, /** @type {boolean | undefined} */ cached) => compiled.push(cached ? 'cached' : ok));
+    await new Promise((r) => { setTimeout(r, 30); });
+    runtime.cancel(2);
+    assert.strictEqual((await next).phase, 'cancelled', at);
+    assert.deepStrictEqual(compiled, ['cached'], at);
+    assert.deepStrictEqual(log.filter(notMarker).filter((l) => l !== '^C'), ['Harness.main'], at);
+  }
+});
+
 test('a cancel that comes before the harness starts sends no Ctrl-C into the compile', async () => {
   const { runtime, log } = setup();
   const p = runtime.run({ runId: 1, source: GOOD + '-- SLOW\n', examples: ['1'] });
@@ -173,6 +240,50 @@ test('a cancel that comes before the harness starts sends no Ctrl-C into the com
   assert.strictEqual(r.phase, 'cancelled');
   assert.ok(!log.includes('^C'), log.join(','));
   assert.ok(!log.includes('Harness.main'), 'the harness is never started');
+});
+
+test('a compile that a cancel catches still says it compiled, so the client counts it for recycling', async () => {
+  // The import runs to the end whatever the cancel; the REPL has grown by
+  // a module either way.
+  const { runtime } = setup();
+  /** @type {boolean[]} */
+  const compiled = [];
+  const p = runtime.run({ runId: 1, source: GOOD + '-- SLOW\n', examples: ['1'] }, (/** @type {boolean} */ ok) => compiled.push(ok));
+  assert.strictEqual(runtime.cancel(1), true);
+  const r = await p;
+  assert.strictEqual(r.phase, 'cancelled');
+  assert.deepStrictEqual(compiled, [true]);
+});
+
+test('a cancel during a compile that fails still answers with the diagnostics', async () => {
+  // The client has heard compiled(false) and won't run the module again, so
+  // a bare cancelled would leave the user with no errors to look at.
+  const { runtime } = setup();
+  /** @type {boolean[]} */
+  const compiled = [];
+  const p = runtime.run({ runId: 1, source: GOOD + 'BROKEN\n', examples: ['1'] }, (/** @type {boolean} */ ok) => compiled.push(ok));
+  assert.strictEqual(runtime.cancel(1), true);
+  const r = await p;
+  assert.strictEqual(r.phase, 'compile');
+  assert.deepStrictEqual(r.diagnostics, [{ line: 3, column: 1, message: 'syntax\n    found:    ;' }]);
+  assert.deepStrictEqual(compiled, [false]);
+});
+
+test('no line typed into the REPL carries the nonce', async () => {
+  // MicroHs's REPL appends every line it reads to ~/.mhsi before running
+  // it, so a nonce typed there could be read back by IO that got past the
+  // guard, and used to mark a forged result (#32).
+  const { runtime, driver, files } = setup();
+  /** @type {string[]} */
+  const typed = [];
+  const command = driver.command.bind(driver);
+  driver.command = (/** @type {string} */ l) => { typed.push(l); return command(l); };
+  const { r } = await run(runtime, { runId: 1, source: GOOD, examples: ['1'] });
+  assert.strictEqual(r.phase, 'run');
+  const nonce = files['ex/nonce'];
+  assert.match(nonce, /^[0-9a-f]{16}$/);
+  assert.ok(typed.some((l) => l.includes('Harness.main')), JSON.stringify(typed));
+  for (const l of typed) assert.ok(!l.includes(nonce), l);
 });
 
 test('the harness output given to the engine leaves out the start line', async () => {

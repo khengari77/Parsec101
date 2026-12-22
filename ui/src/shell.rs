@@ -2,7 +2,8 @@
 //! `panels/tests.rs`), kept apart so they are tested natively. Owned by
 //! agent B.
 
-use trace_contract::Span;
+use crate::derive::SpanId;
+use trace_contract::{Example, Span, SpanIndex};
 
 /// `UserParser.hs:12:5` (or `UserParser.hs:12:`) in a runtime message.
 pub fn location_in(message: &str) -> Option<(u32, Option<u32>)> {
@@ -23,32 +24,76 @@ pub fn parser_type(source: &str) -> Option<String> {
     })
 }
 
-/// A path as a `data-span` value: `0.2.1`.
+/// A span's `data-span` value: its index in the example's `spans`.
 #[must_use]
-pub fn path_key(path: &[usize]) -> String {
-    path.iter().map(ToString::to_string).collect::<Vec<_>>().join(".")
+pub fn span_key(id: SpanId) -> String {
+    id.to_string()
 }
 
-/// The path in a `data-span` value; `None` for an empty or bad one.
+/// The span index in a `data-span` value; `None` for a bad one.
 #[must_use]
-pub fn parse_path(key: &str) -> Option<Vec<usize>> {
-    if key.is_empty() {
-        return None;
-    }
-    key.split('.').map(|p| p.parse().ok()).collect()
+pub fn parse_span(key: &str) -> Option<SpanId> {
+    key.parse().ok()
 }
 
-/// The span at `path`, with the spans above it, outermost first.
+/// The span `id`, with the spans above it, outermost first; `None` if
+/// there is no such span.
 #[must_use]
-pub fn lineage<'a>(spans: &'a [Span], path: &[usize]) -> Option<Vec<(Vec<usize>, &'a Span)>> {
-    let mut out = Vec::new();
-    let mut level = spans;
-    for (n, &i) in path.iter().enumerate() {
-        let s = level.get(i)?;
-        out.push((path[..=n].to_vec(), s));
-        level = &s.children;
+pub fn lineage(spans: &[Span], id: SpanId) -> Option<Vec<(SpanId, &Span)>> {
+    let ids = SpanIndex::new(spans).lineage(id);
+    (!ids.is_empty()).then(|| ids.into_iter().map(|i| (i, &spans[i])).collect())
+}
+
+/// The scheduler's key for the test strings: the tabs, in order, and the
+/// options, which count as part of them (changing one reruns without a
+/// compile). The tab ids are in the key as well as the texts, because
+/// results are matched to tabs by id ([`entry_for`]): tabs that come back
+/// with the same texts and new ids, as when the gallery reloads the
+/// grammar on screen, need a run, or no tab finds its result.
+pub fn examples_key<'a, O: std::hash::Hash>(
+    tabs: impl IntoIterator<Item = (u32, &'a str)>,
+    options: O,
+) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    for (id, text) in tabs {
+        id.hash(&mut h);
+        text.hash(&mut h);
     }
-    Some(out)
+    options.hash(&mut h);
+    h.finish()
+}
+
+/// The trace's entry for tab `id`, in a trace run on the tabs `ids` (in
+/// order). A tab removed or added since has none. An entry for other text
+/// than the tab's counts only while a run is pending (`stale`), when the
+/// panels show it dimmed as the last run's.
+pub fn entry_for<'a>(
+    examples: &'a [Example],
+    ids: &[u32],
+    id: u32,
+    text: &str,
+    stale: bool,
+) -> Option<&'a Example> {
+    let at = ids.iter().position(|&x| x == id)?;
+    examples.get(at).filter(|e| stale || e.input == text)
+}
+
+/// Hands out the test tabs' ids. Results are paired with tabs by id
+/// ([`entry_for`]), so no id is handed out twice in a page session, even
+/// after its tab is removed or the tabs are replaced.
+#[derive(Debug, Default)]
+pub struct TabIds {
+    next: u32,
+}
+
+impl TabIds {
+    /// A new id, above every id handed out before and every id in `tabs`.
+    pub fn take(&mut self, tabs: &[u32]) -> u32 {
+        let id = tabs.iter().map(|&t| t + 1).fold(self.next, u32::max);
+        self.next = id + 1;
+        id
+    }
 }
 
 /// The text the editor must take, if it differs from what it shows: the
@@ -56,6 +101,29 @@ pub fn lineage<'a>(spans: &'a [Span], path: &[usize]) -> Option<Vec<(Vec<usize>,
 #[must_use]
 pub fn sync_text(shown: &str, example: Option<&str>) -> Option<String> {
     example.filter(|e| *e != shown).map(str::to_string)
+}
+
+/// A worker that fails to load after one loaded: the site's hashed runtime
+/// files were most likely replaced by a deploy, and only a reload fetches
+/// the new ones.
+pub const UPDATED: &str = "the site was probably updated since this page was opened";
+
+/// A worker that fails to load before any has: the page may be a copy from
+/// the browser's cache that names runtime files a deploy has since deleted.
+pub const MAYBE_UPDATED: &str = "the site may have been updated since this copy of the page was saved";
+
+/// A runtime failure's message, with a hint to reload when the site was
+/// likely updated under the page. `broken`: the runtime can't start (else a
+/// worker crashed). `load`: the failure was the runtime's files not loading,
+/// or a worker of another protocol. `loaded`: a worker loaded on this page.
+#[must_use]
+pub fn with_update_hint(message: &str, broken: bool, load: bool, loaded: bool) -> String {
+    match (broken, load, loaded) {
+        (true, _, true) => format!("{UPDATED} ({message})"),
+        (true, true, false) => format!("{MAYBE_UPDATED} ({message})"),
+        (false, true, true) => format!("{message}; {UPDATED}, reload the page"),
+        _ => message.to_owned(),
+    }
 }
 
 /// The start of `text` for a tab: `n` code points, line breaks as `⏎`,
@@ -73,8 +141,83 @@ pub fn snippet(text: &str, n: usize) -> String {
 mod tests {
     use super::*;
 
-    fn span(name: &str, start: u64, end: u64, children: Vec<Span>) -> Span {
-        Span { name: name.into(), start, end, children }
+    fn ex(input: &str) -> Example {
+        serde_json::from_value(serde_json::json!({
+            "input": input, "status": "ok", "value": "()", "consumed": 0, "spans": [], "attempts": [],
+            "error": null, "truncated": false
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn tabs_with_new_ids_get_a_new_key() {
+        // The gallery reloads the grammar on screen: same texts and options,
+        // new tab ids. The last run's results are under the old ids, so the
+        // key must change, or nothing reruns and every tab says "not run yet".
+        let before = examples_key([(0, "a"), (1, "b")], (200, 5000, false));
+        assert_ne!(before, examples_key([(2, "a"), (3, "b")], (200, 5000, false)));
+        assert_eq!(before, examples_key([(0, "a"), (1, "b")], (200, 5000, false)));
+        assert_ne!(before, examples_key([(0, "a"), (1, "c")], (200, 5000, false)));
+        assert_ne!(before, examples_key([(0, "a"), (1, "b")], (200, 5000, true)));
+        // A run's ids and its entries still pair up under the new key's tabs.
+        let trace = [ex("a"), ex("b")];
+        assert!(entry_for(&trace, &[0, 1], 2, "a", false).is_none());
+        assert!(entry_for(&trace, &[2, 3], 2, "a", false).is_some());
+    }
+
+    #[test]
+    fn a_tab_gets_its_own_entry_after_another_is_removed() {
+        // Run on tabs 0, 1, 2; tab 1 was removed while the run was in flight.
+        let trace = [ex("a"), ex("b"), ex("c")];
+        let ids = [0, 1, 2];
+        assert_eq!(entry_for(&trace, &ids, 2, "c", true).map(|e| e.input.as_str()), Some("c"));
+        assert_eq!(entry_for(&trace, &ids, 0, "a", true).map(|e| e.input.as_str()), Some("a"));
+        // A tab added since has none, even if its position had one.
+        assert_eq!(entry_for(&trace, &ids, 3, "b", true), None);
+        // Edited: dimmed while stale, gone once the trace is current.
+        assert_eq!(entry_for(&trace, &ids, 2, "cc", true).map(|e| e.input.as_str()), Some("c"));
+        assert_eq!(entry_for(&trace, &ids, 2, "cc", false), None);
+        // A trace with fewer entries than tabs (it cannot happen, but no panic).
+        assert_eq!(entry_for(&trace[..1], &ids, 2, "c", true), None);
+    }
+
+    #[test]
+    fn a_removed_tab_id_is_never_handed_out_again() {
+        let mut ids = TabIds::default();
+        let mut tabs: Vec<u32> = Vec::new();
+        for _ in 0..3 {
+            let id = ids.take(&tabs);
+            tabs.push(id);
+        }
+        assert_eq!(tabs, [0, 1, 2]);
+        let mut seen = tabs.clone();
+        // Remove the last tab, then add one: it must not take the removed
+        // tab's id, or it would show that tab's dimmed results as its own.
+        tabs.pop();
+        let added = ids.take(&tabs);
+        assert!(!seen.contains(&added), "the new tab took id {added}, used before");
+        tabs.push(added);
+        seen.push(added);
+        // A gallery load replaces the tabs: none of the new ones reuses an id.
+        let loaded: Vec<u32> = (0..3).map(|_| ids.take(&tabs)).collect();
+        assert!(
+            loaded.iter().all(|id| !seen.contains(id)),
+            "the gallery reused ids: {loaded:?}, used {seen:?}"
+        );
+        let mut unique = loaded.clone();
+        unique.dedup();
+        assert_eq!(unique, loaded);
+    }
+
+    #[test]
+    fn tab_ids_start_above_ids_from_elsewhere() {
+        let mut ids = TabIds::default();
+        assert_eq!(ids.take(&[4, 7]), 8);
+        assert_eq!(ids.take(&[]), 9);
+    }
+
+    fn span(name: &str, start: u64, end: u64, depth: u32) -> Span {
+        Span { name: name.into(), start, end, depth }
     }
 
     #[test]
@@ -93,14 +236,16 @@ mod tests {
     }
 
     #[test]
-    fn paths_round_trip_and_lead_to_spans() {
-        assert_eq!(parse_path("0.12.3"), Some(vec![0, 12, 3]));
-        assert_eq!(parse_path(""), None);
-        assert_eq!(parse_path("0.x"), None);
-        let spans = vec![span("a", 0, 5, vec![span("b", 1, 2, vec![]), span("c", 2, 5, vec![])])];
-        let names: Vec<_> = lineage(&spans, &[0, 1]).unwrap().iter().map(|(_, s)| s.name.clone()).collect();
+    fn keys_round_trip_and_lead_to_spans() {
+        assert_eq!(parse_span(&span_key(12)), Some(12));
+        assert_eq!(parse_span(""), None);
+        assert_eq!(parse_span("0.1"), None);
+        // a [b, c]
+        let spans = vec![span("a", 0, 5, 0), span("b", 1, 2, 1), span("c", 2, 5, 1)];
+        let names: Vec<_> = lineage(&spans, 2).unwrap().iter().map(|(_, s)| s.name.clone()).collect();
         assert_eq!(names, vec!["a", "c"]);
-        assert!(lineage(&spans, &[0, 2]).is_none());
+        assert_eq!(lineage(&spans, 2).unwrap().iter().map(|(i, _)| *i).collect::<Vec<_>>(), vec![0, 2]);
+        assert!(lineage(&spans, 3).is_none());
     }
 
     #[test]
@@ -116,5 +261,25 @@ mod tests {
     fn snippets_count_code_points() {
         assert_eq!(snippet("ab\ncd", 10), "ab\u{23ce}cd");
         assert_eq!(snippet("😀😀😀", 2), "😀😀\u{2026}");
+    }
+
+    #[test]
+    fn a_runtime_that_never_loaded_hints_at_a_cached_page() {
+        // A cached index.html names hashed runtime files a deploy deleted:
+        // the first boot fails to load, before any worker has.
+        let m = with_update_hint("worker error: the worker script did not load", true, true, false);
+        assert!(m.starts_with(MAYBE_UPDATED), "{m}");
+        assert!(m.ends_with("(worker error: the worker script did not load)"), "{m}");
+        // A boot that only timed out says nothing of a deploy.
+        assert_eq!(with_update_hint("no ready within 30 s", true, false, false), "no ready within 30 s");
+    }
+
+    #[test]
+    fn a_runtime_that_loaded_before_hints_at_an_update() {
+        assert_eq!(with_update_hint("m", true, false, true), format!("{UPDATED} (m)"));
+        assert_eq!(with_update_hint("m", false, true, true), format!("m; {UPDATED}, reload the page"));
+        // A crash of a worker that loaded is not a deploy's doing.
+        assert_eq!(with_update_hint("m", false, false, true), "m");
+        assert_eq!(with_update_hint("m", false, false, false), "m");
     }
 }

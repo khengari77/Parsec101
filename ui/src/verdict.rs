@@ -44,6 +44,9 @@ pub enum Reason {
     Parsed,
     /// It parsed to a different value.
     Different(Diff),
+    /// The parser, or `show` of its value, threw: whatever was expected,
+    /// this isn't it.
+    Threw,
 }
 
 /// Where an expected and an actual value first differ, with some context
@@ -92,6 +95,7 @@ impl Verdict {
             Verdict::Fail(Reason::FailedAt(o)) => format!("failed at {o}"),
             Verdict::Fail(Reason::Parsed) => "it parsed".into(),
             Verdict::Fail(Reason::Different(d)) => format!("different value at character {}", d.at),
+            Verdict::Fail(Reason::Threw) => "threw an exception".into(),
             Verdict::Unknown { limit } => format!("value cut at the limit ({limit}); raise the limit"),
         }
     }
@@ -106,6 +110,7 @@ pub fn evaluate(want: Want<'_>, example: &Example, limit: Option<u64>) -> Verdic
         (Want::Parses, Status::Ok) | (Want::Fails, Status::Fail) => Verdict::Pass,
         (Want::Parses | Want::Shows(_), Status::Fail) => Verdict::Fail(failed_at()),
         (Want::Fails, Status::Ok) => Verdict::Fail(Reason::Parsed),
+        (_, Status::Exception) => Verdict::Fail(Reason::Threw),
         (Want::Shows(expected), Status::Ok) => {
             let actual = example.value.as_deref().unwrap_or("");
             if actual == expected {
@@ -120,24 +125,28 @@ pub fn evaluate(want: Want<'_>, example: &Example, limit: Option<u64>) -> Verdic
     }
 }
 
-/// Whether `value` was cut at `limit` (`None`: the engine default): it
-/// ends in `...` and is at least `limit` code points long.
+/// Whether `value` was cut at the run's `limit` (`None`: the engine
+/// default; 0: no limit). The engine keeps `limit` code points and adds
+/// `...`, so a cut value ends in `...` and is longer than `limit`; one that
+/// fits is never cut, whatever it ends in.
 #[must_use]
 pub fn is_cut(value: &str, limit: Option<u64>) -> bool {
     let limit = limit.unwrap_or(DEFAULT_LIMIT);
-    value.ends_with("...") && u64::try_from(value.chars().count()).unwrap_or(u64::MAX) >= limit
+    limit > 0 && value.ends_with("...") && u64::try_from(value.chars().count()).unwrap_or(u64::MAX) > limit
 }
 
 /// The expectation that "Fill from current results" writes (4.3): a failure
 /// expects to fail, a success expects its value, or only to parse when the
-/// value was cut.
+/// value was cut. An exception gives none: it is no result to keep, so the
+/// example keeps the expectation it had.
 #[must_use]
-pub fn fill(example: &Example, limit: Option<u64>) -> Want<'_> {
-    match (example.status, example.value.as_deref()) {
+pub fn fill(example: &Example, limit: Option<u64>) -> Option<Want<'_>> {
+    Some(match (example.status, example.value.as_deref()) {
         (Status::Fail, _) => Want::Fails,
         (Status::Ok, Some(v)) if !is_cut(v, limit) => Want::Shows(v),
         (Status::Ok, _) => Want::Parses,
-    }
+        (Status::Exception, _) => return None,
+    })
 }
 
 /// Where `expected` and `actual` first differ.
@@ -175,13 +184,31 @@ mod tests {
         e.error = Some(ParseError {
             offset,
             line: 1,
-            column: offset + 1,
+            column: i64::try_from(offset).unwrap() + 1,
             rendered: String::new(),
             expected: vec![],
             unexpected: vec![],
             messages: vec![],
         });
         e
+    }
+
+    #[test]
+    fn a_value_is_cut_only_past_the_limit() {
+        // The engine keeps `limit` code points and adds "...".
+        assert!(is_cut(&format!("{}...", "x".repeat(5)), Some(5)));
+        // Exactly `limit` code points that happen to end in "...": not cut.
+        assert!(!is_cut("ab...", Some(5)));
+        // 0 is no limit: nothing is cut.
+        assert!(!is_cut("abc...", Some(0)));
+        assert!(!is_cut(&format!("{}...", "x".repeat(300)), Some(0)));
+        assert_eq!(
+            evaluate(Want::Shows("abcdefgh"), &ok("abc..."), Some(0)),
+            Verdict::Fail(Reason::Different(diff("abcdefgh", "abc...")))
+        );
+        // None: the engine default.
+        assert!(is_cut(&format!("{}...", "x".repeat(200)), None));
+        assert!(!is_cut(&format!("{}...", "x".repeat(197)), None));
     }
 
     #[test]
@@ -210,7 +237,8 @@ mod tests {
     #[test]
     fn a_cut_value_is_unknown() {
         let long: String = "a".repeat(20);
-        let cut = format!("{}...", &long[..7]);
+        // What the engine prints at limit 10: 10 code points, then "...".
+        let cut = format!("{}...", &long[..10]);
         assert_eq!(evaluate(Want::Shows(&long), &ok(&cut), Some(10)), Verdict::Unknown { limit: 10 });
         // Shorter than the limit: a real difference.
         assert!(matches!(evaluate(Want::Shows(&long), &ok(&cut), Some(50)), Verdict::Fail(_)));
@@ -218,12 +246,29 @@ mod tests {
         assert!(matches!(evaluate(Want::Shows("bbbbbbbbbbbbbb"), &ok(&cut), Some(10)), Verdict::Fail(_)));
     }
 
+    fn threw() -> Example {
+        let mut e = ok("");
+        e.status = Status::Exception;
+        e.value = None;
+        e.exception = Some("boom".into());
+        e
+    }
+
     #[test]
     fn fill_takes_the_results() {
-        assert_eq!(fill(&fail(1), None), Want::Fails);
-        assert_eq!(fill(&ok("JNull"), None), Want::Shows("JNull"));
-        let cut = format!("{}...", "a".repeat(7));
-        assert_eq!(fill(&ok(&cut), Some(10)), Want::Parses);
+        assert_eq!(fill(&fail(1), None), Some(Want::Fails));
+        assert_eq!(fill(&ok("JNull"), None), Some(Want::Shows("JNull")));
+        let cut = format!("{}...", "a".repeat(10));
+        assert_eq!(fill(&ok(&cut), Some(10)), Some(Want::Parses));
+        assert_eq!(fill(&threw(), None), None, "an exception keeps the expectation");
+    }
+
+    #[test]
+    fn an_exception_fails_every_expectation() {
+        for want in [Want::Parses, Want::Fails, Want::Shows("")] {
+            assert_eq!(evaluate(want, &threw(), None), Verdict::Fail(Reason::Threw));
+        }
+        assert_eq!(Verdict::Fail(Reason::Threw).words(), "threw an exception");
     }
 
     #[test]

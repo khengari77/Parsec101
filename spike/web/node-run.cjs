@@ -6,7 +6,13 @@ const { MhsSession, DriverSession } = require('./mhs-session.js');
 async function boot(buildDir, heap, mode = 'repl') {
   const s = mode === 'driver' ? new DriverSession() : new MhsSession();
   const t0 = performance.now();
-  globalThis.require = require; globalThis.__dirname = buildDir;
+  // Only what emscripten's glue needs: with node:child_process, its system()
+  // would run a shell command for a module with {-# LANGUAGE CPP #-}.
+  /** @type {any} */ (globalThis).require = (/** @type {string} */ name) => {
+    if (name === 'node:fs' || name === 'node:crypto') return require(name);
+    throw new Error('node-run.cjs does not give the MicroHs runtime ' + name);
+  };
+  globalThis.__dirname = buildDir;
   globalThis.__filename = path.join(buildDir, 'mhs-embed.js');
   globalThis.Module = Object.assign({ arguments: ['+RTS', '-H' + heap, '-RTS'],
     locateFile: (f) => path.join(buildDir, f) }, s.moduleOptions());

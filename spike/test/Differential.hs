@@ -9,7 +9,8 @@
 -- Each case also edits the user module (a random trailing comment, so the
 -- runtime recompiles it), keeps it unchanged (so the runtime skips the
 -- re-import, the path test-string edits take), or breaks it first, to check
--- that the runtime reports a compile error and then recovers. One case in
+-- that the runtime reports the error (a compile error, or the guard's refusal
+-- of an unknown import) and then recovers. One case in
 -- five first starts a run and cancels it after a random delay (Ctrl-C, as
 -- the Phase 2 runtime does when a newer edit supersedes a run), so the
 -- answer that follows also checks that a cancel leaves the runtime correct.
@@ -38,7 +39,9 @@ import Text.Parsec (parse)
 import Text.Parsec.Trace.Run (RunOptions (..), defaultRunOptions, jstr, renderRun)
 import UserParser (parser)
 
-data Edit = Comment String | Same | Break String
+-- A Break is the text that breaks the module and the phase it must give: the
+-- guard refuses an unknown import before it reaches the compiler.
+data Edit = Comment String | Same | Break String String
   deriving Show
 
 -- The edit, an optional cancelled run first (cancelled after this many
@@ -68,7 +71,8 @@ genEdit :: Gen Edit
 genEdit = frequency
   [ (7, Comment <$> listOf (elements (['a' .. 'z'] ++ " \x0628")))
   , (2, return Same)
-  , (1, Break <$> elements ["\nbroken = (\n", "\nimport Nowhere.At.All\n", "\nx :: Int\nx = \"not an int\"\n"]) ]
+  , (1, uncurry Break <$> elements [ ("\nbroken = (\n", "compile"), ("\nimport Nowhere.At.All\n", "rejected")
+                                    , ("\nx :: Int\nx = \"not an int\"\n", "compile") ]) ]
 
 instance Arbitrary Case where
   arbitrary = Case <$> genEdit
@@ -79,7 +83,7 @@ instance Arbitrary Case where
     [ Case e Nothing xs | isJust cancel ] ++
     [ Case e cancel ys | ys <- shrinkList shrinkInput xs, not (null ys) ]
     where
-      shrinkEdit (Break _) = [Comment ""]
+      shrinkEdit (Break _ _) = [Comment ""]
       shrinkEdit (Comment c) | not (null c) = [Comment ""]
       shrinkEdit _ = []
       shrinkInput s = [ take i s ++ drop (i + 1) s | i <- [0 .. length s - 1] ] ++ [take (length s `div` 2) s | length s > 1]
@@ -150,54 +154,77 @@ prop_sameAsGhc oracle counter lastGood (Case edit cancel inputs) = monadicIO $ d
       monitor (counterexample ("the cancelled run gave phase " ++ phase))
       assert (phase `elem` ["cancelled", "run"])
     Nothing -> return ()
-  -- A broken module must give a compile error, and the next request must recover.
+  -- A broken module must give its error (a compile error, or the guard's
+  -- refusal), and the next request must recover.
   case edit of
-    Break b -> do
+    Break b want -> do
       (phase, _) <- run (ask oracle b inputs)
-      monitor (counterexample ("broken module gave phase " ++ phase))
-      assert (phase == "compile")
+      monitor (counterexample ("broken module gave phase " ++ phase ++ ", not " ++ want))
+      assert (phase == want)
     _ -> return ()
   prev <- run (readIORef lastGood)
   let suffix = case edit of
         Comment c -> "\n-- edit " ++ show n ++ " " ++ c ++ "\n"
         Same -> fromMaybe "\n-- same\n" prev
-        Break _ -> "\n-- recovered " ++ show n ++ "\n"
+        Break _ _ -> "\n-- recovered " ++ show n ++ "\n"
   (phase, json) <- run (ask oracle suffix inputs)
   run (writeIORef lastGood (if phase == "run" then Just suffix else Nothing))
   let expected = renderRun defaultRunOptions { runLimit = Nothing } parser inputs
-      oks = [ either (const False) (const True) (parse parser "" i) | i <- inputs ]
+      oks = map parses inputs
   monitor (counterexample ("phase: " ++ phase ++ "\nbrowser build: " ++ json ++ "\nGHC:           " ++ expected))
   monitor (classify (any (elem '\x0628') inputs || any (elem '\x1F600') inputs) "non-ASCII input")
-  monitor (classify (case edit of Break _ -> True; _ -> False) "broken module first")
+  monitor (classify (case edit of Break _ _ -> True; _ -> False) "broken module first")
   monitor (classify (isJust cancel) "cancelled run first")
   -- A Same edit with no module that compiled before sends a new suffix, so
   -- it recompiles: count it only when the module really is unchanged.
   monitor (classify (case edit of Same -> isJust prev; _ -> False) "module unchanged (no re-import)")
   monitor (tabulate "inputs" [ if ok then "parse ok" else "parse fails" | ok <- oks ])
-  -- checkCoverage in main fails the run if this drops below 20%, so a
-  -- generator that drifted to only failures can't pass.
-  monitor (cover 20 (or oks) "some input parses")
   assert (phase == "run" && json == expected)
+
+-- Does GHC's build of the grammar parse this input?
+parses :: String -> Bool
+parses i = either (const False) (const True) (parse parser "" i)
+
+-- The generator's coverage, checked on its own with checkCoverage (main):
+-- at least 20% of the cases must have an input that parses, so a generator
+-- that drifted to only failures can't pass. GHC alone decides it, so this
+-- needs no browser build and costs next to nothing.
+prop_coverage :: Case -> Property
+prop_coverage (Case _ _ inputs) = cover 20 (any parses inputs) "some input parses" True
 
 main :: IO ()
 main = do
   [build, gdir, cases] <- getArgs
   hSetEncoding stdout utf8
-  oracle <- newOracle build gdir
-  counter <- newIORef 0
-  lastGood <- newIORef Nothing
   -- CI sets P101_QC_SEED (a fixed seed, so a re-run gives the same result)
   -- and P101_QC_SCALE (a multiplier on CASES for the weekly run). Without a
   -- seed one is drawn at random, and it is printed either way, so any
   -- failure can be replayed with P101_QC_SEED=<seed>.
+  -- The property runs exactly CASES * P101_QC_SCALE cases. Its coverage is
+  -- a separate run first: checkCoverage doesn't stop at maxSuccess (it runs
+  -- until QuickCheck is statistically sure), so it can't share a run with
+  -- the count. It starts at 100 cases, whatever CASES is.
   given <- (>>= readMaybe) <$> lookupEnv "P101_QC_SEED"
   qcSeed <- maybe (generate (choose (0, maxBound :: Int))) return given
   qcScale <- maybe 1 (max 1) . (>>= readMaybe) <$> lookupEnv "P101_QC_SCALE"
   putStrLn ("P101_QC_SEED=" ++ show qcSeed)
-  r <- quickCheckWithResult stdArgs { maxSuccess = read cases * qcScale, maxShrinks = 50
-                                    , replay = Just (mkQCGen qcSeed, 0) }
-         (checkCoverage (prop_sameAsGhc oracle counter lastGood))
+  let n = read cases * qcScale
+      args = stdArgs { maxSuccess = n, maxShrinks = 50, replay = Just (mkQCGen qcSeed, 0) }
+      failWith msg = do
+        putStrLn msg
+        putStrLn ("Replay with: P101_QC_SEED=" ++ show qcSeed ++ " (and the same CASES and P101_QC_SCALE)")
+        exitFailure
+  putStrLn "Coverage of the generator (GHC only):"
+  c <- quickCheckWithResult args { maxSuccess = 100 } (checkCoverage prop_coverage)
+  unless (isSuccess c) $ failWith "FAIL: the generator's coverage"
+  putStrLn ("The browser build against GHC, " ++ show n ++ " cases:")
+  oracle <- newOracle build gdir
+  counter <- newIORef 0
+  lastGood <- newIORef Nothing
+  r <- quickCheckWithResult args (prop_sameAsGhc oracle counter lastGood)
   stopOracle oracle
-  unless (isSuccess r) $ do
-    putStrLn ("Replay with: P101_QC_SEED=" ++ show qcSeed ++ " (and the same CASES and P101_QC_SCALE)")
-    exitFailure
+  unless (isSuccess r) $ failWith "FAIL: the browser build differs from GHC"
+  -- Without checkCoverage a passing run is exactly maxSuccess cases; this
+  -- keeps it so.
+  putStrLn ("ran " ++ show (numTests r) ++ " cases, asked for " ++ show n)
+  unless (numTests r == n) $ failWith "FAIL: the number of cases run is not the number asked for"

@@ -3,7 +3,7 @@
 //! ui/CONTRACT.md.
 //!
 //! The app exists only on wasm32. On other targets only the pure modules
-//! (`derive`, `bridge::marks`, `content`, `permalink`'s codec) build, so
+//! (`derive`, `bridge::marks`, `content`, `permalink`'s codec, `supersede`) build, so
 //! `cargo test -p ui` runs their tests natively and the workspace's native
 //! checks never compile Leptos.
 
@@ -30,6 +30,8 @@ mod shell;
 #[cfg(target_arch = "wasm32")]
 #[allow(dead_code, reason = "the contract's whole state; panels use it as they land")]
 mod state;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod supersede;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod verdict;
 

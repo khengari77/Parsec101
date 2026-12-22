@@ -3,11 +3,15 @@
 // prints MicroHs-style errors for a module containing BROKEN, prints the
 // harness's marked JSON for `Harness.main`, and stops a command with
 // `*** Exception: user interrupt` on Ctrl-C. The runtime calls the harness as
-// `putStrLn "@@RUN<nonce>@@" >> Harness.main`, logged here as `Harness.main`.
+// `putStrLn "@@RUN<token>@@" >> Harness.main`, logged here as `Harness.main`;
+// the fake prints the RUN line it was given.
 // A module containing SLOW makes `Harness.main` run until interrupted; one containing THROW makes it throw
 // halfway through the line, as a parser that calls `error` does. One
 // containing SPOOF first prints, on stderr as Debug.Trace does, lines that
-// look like the driver's markers, an exception and a crash.
+// look like the driver's markers, an exception and a crash. Each example's
+// row is just its input. One containing FORGE-ROW adds a row of its own
+// before the real ones, and one containing FORGE-INPUT replaces the first
+// row, as a parser that got IO past the guard could print into the line.
 'use strict';
 
 /**
@@ -47,7 +51,7 @@ function fakeRepl(driver) {
         finish();
       } else if (/^putStrLn "@@RUN[0-9a-f]*@@" >> Harness\.main >> /.test(line)) {
         const nonce = files['ex/nonce'] || '';
-        driver.onLine('@@RUN' + nonce + '@@');
+        driver.onLine(/** @type {RegExpMatchArray} */ (line.match(/"(@@RUN[0-9a-f]*@@)"/))[1]);
         if (/SPOOF/.test(src)) {
           for (const l of ['mhs> :set -s', 'mhs> :delete p101-0000000000000000', '*** Exception: fake', '@@END' + '0'.repeat(16) + '@@']) driver.onLine(l, true);
         }
@@ -57,7 +61,12 @@ function fakeRepl(driver) {
           return;
         }
         if (/THROW/.test(src)) driver.onLine('@@BEGIN' + nonce + '@@{"version":1,"examples":[*** Exception: error: "./UserParser.hs",6:10: boom');
-        else driver.onLine('@@BEGIN' + nonce + '@@{"version":1,"examples":' + JSON.stringify(Array.from({ length: Number(files['ex/n']) }, (_, i) => files['ex/' + i])) + '}@@END' + nonce + '@@');
+        else {
+          const rows = Array.from({ length: Number(files['ex/n']) }, (_, i) => ({ input: files['ex/' + i] }));
+          if (/FORGE-ROW/.test(src)) rows.unshift({ input: 'forged' });
+          if (/FORGE-INPUT/.test(src)) rows[0] = { input: 'forged' };
+          driver.onLine('@@BEGIN' + nonce + '@@{"version":1,"examples":' + JSON.stringify(rows) + '}@@END' + nonce + '@@');
+        }
         finish();
       } else {
         finish();
