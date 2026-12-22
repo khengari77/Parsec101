@@ -62,7 +62,7 @@ P101_PUBLIC_URL=/parsec101/ ui/scripts/demo.sh       # the same under a sub-path
 
 ### Deploy
 
-`.github/workflows/deploy.yml`, run by hand, builds the site for `/<repository name>/`, smoke-tests it and keeps it as the workflow artifact `parsec101-site`. It deploys to GitHub Pages only if the repository variable `P101_PAGES` is `true`; see [docs/ci.md](../docs/ci.md#deploy).
+`.github/workflows/deploy.yml`, run by hand, builds the site for `/`, smoke-tests it and keeps it as the workflow artifact `parsec101-site`. It deploys it to Cloudflare or CranL if the repository variable `P101_HOST` names one, and to GitHub Pages (built for `/<repository name>/`) if `P101_PAGES` is `true`; see [docs/deploy.md](../docs/deploy.md). The site's `_headers` (from `ui/scripts/site-headers.cjs`) has its cache rules.
 
 ## How the site is put together
 
