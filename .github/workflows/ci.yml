@@ -556,6 +556,11 @@ jobs:
         env:
           CHROME: ${{ steps.chrome.outputs.chrome }}
         run: node ui/e2e/drafts.cjs "$RUNNER_TEMP/dist" "$CHROME"
+      - name: "Your grammars in headless Chrome: New grammar names one, its starter runs, edits and a reload keep it, remove asks first"
+        if: ${{ !cancelled() && steps.chrome.outcome == 'success' }}
+        env:
+          CHROME: ${{ steps.chrome.outputs.chrome }}
+        run: node ui/e2e/new-grammar.cjs "$RUNNER_TEMP/dist" "$CHROME"
       # The windowed lists on a long trace (the json grammar on a 400-entry
       # array, cap 2,000 and 50,000), which runtime-cost.cjs writes from this
       # job's MicroHs build in Node: frames that outlive their panel, a list
