@@ -9,19 +9,32 @@
 // halfway through the line, as a parser that calls `error` does. One
 // containing SPOOF first prints, on stderr as Debug.Trace does, lines that
 // look like the driver's markers, an exception and a crash.
+//
+// With { history: true } it also keeps ~/.mhsi as MicroHs's line editor
+// does: it reads the whole file at each prompt and, when a line ends,
+// writes back what it read plus that line.
 'use strict';
+// emscripten's HOME is /home/web_user.
+const HISTORY = '/home/web_user/.mhsi';
 
 /**
  * @param {any} driver the ReplDriver the fake feeds
- * @returns {{ Module: any, log: string[], files: Record<string, string> }}
+ * @param {{ history?: boolean }} [opts]
+ * @returns {{ Module: any, log: string[], files: Record<string, string>, links: Record<string, string> }}
  */
-function fakeRepl(driver) {
+function fakeRepl(driver, { history = false } = {}) {
   /** @type {number[]} */
   let buf = [];
   /** @type {string[]} */
   const log = [];
   /** @type {Record<string, string>} */
   const files = {};
+  // Symbolic links: path -> target. Only /dev/null is a target that works.
+  /** @type {Record<string, string>} */
+  const links = {};
+  const readHistory = () => (links[HISTORY] === '/dev/null' ? '' : files[HISTORY] ?? '');
+  // What the line editor read at the last prompt.
+  let held = '';
   /** @type {string[]} */
   const queue = [];
   let running = false;
@@ -36,7 +49,8 @@ function fakeRepl(driver) {
     setTimeout(() => {
       log.push(/>> Harness\.main >> /.test(line) ? 'Harness.main' : line);
       driver.onLine('mhs> ' + line);
-      const finish = () => { running = false; interruptRunning = null; next(); };
+      if (history) Module.FS.writeFile(HISTORY, held + line + '\n');
+      const finish = () => { running = false; interruptRunning = null; if (history) held = readHistory(); next(); };
       const src = files['UserParser.hs'] || '';
       if (line === 'import Harness') {
         if (/BROKEN/.test(src)) {
@@ -73,7 +87,21 @@ function fakeRepl(driver) {
        * @param {string} p
        * @param {string} d
        */
-      writeFile(p, d) { files[p] = d; },
+      writeFile(p, d) { if (links[p] !== '/dev/null') files[p] = d; },
+      /** @param {string} p */
+      unlink(p) {
+        if (p in links) { delete links[p]; return; }
+        if (!(p in files)) throw new Error('ENOENT ' + p);
+        delete files[p];
+      },
+      /**
+       * @param {string} target
+       * @param {string} p
+       */
+      symlink(target, p) {
+        if (p in files || p in links) throw new Error('EEXIST ' + p);
+        links[p] = target;
+      },
     },
     /** @param {number} b */
     _set_input_char(b) {
@@ -89,7 +117,7 @@ function fakeRepl(driver) {
     },
   };
   driver.attach(Module);
-  return { Module, log, files };
+  return { Module, log, files, links };
 }
 
-module.exports = { fakeRepl };
+module.exports = { fakeRepl, HISTORY };

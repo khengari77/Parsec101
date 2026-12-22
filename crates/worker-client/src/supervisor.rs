@@ -41,11 +41,11 @@
 //!   [`Config::recycle_after`] compiles, the active worker is replaced at the
 //!   next moment it is idle with nothing waiting, by the spare or a new
 //!   worker. That costs a boot (while the user reads the result) and one cold
-//!   compile, instead of an ever slower worker. Each run of the harness is
-//!   an expression the REPL compiles, and it grows the REPL too (about 3 ms
-//!   a run, measured on the release build: 1.14 s rising to 1.51 s over 120
-//!   runs that changed only the examples), so the worker is also replaced
-//!   after [`Config::recycle_after_runs`] runs, whichever comes first. A
+//!   compile, instead of an ever slower worker. Each compile leaves about
+//!   29,000 more live cells for every later GC to mark. A run that changes
+//!   only the examples leaves nothing (11.02M reductions a run from the
+//!   first to the 500th, once the worker stopped keeping the REPL's
+//!   history), so [`Config::recycle_after_runs`] is only a backstop. A
 //!   compile that a cancel caught still counts: the import runs to its end.
 //! - **Stale messages.** A message from a worker that was replaced, or about
 //!   a run that already has its answer, changes nothing.
@@ -122,7 +122,10 @@ impl Config {
     /// The decided defaults (`docs/phase2-plan.md`): a 32M heap, a 4M
     /// stack, no spare, soft cancel, a 5 s run timeout, a 3 s cancel grace,
     /// a 60 s boot timeout, 3 boots (retried after 1 s, then 3 s), and a new
-    /// worker after 20 compiles or 100 runs (about the same growth).
+    /// worker after 20 compiles or 500 runs. A recycle costs a boot (3.2 to
+    /// 4 s in Node on the dev PC) and a cold first run (3.5 s against 1.1 s);
+    /// each compile makes later runs about 20 ms slower. The best period,
+    /// sqrt(2 x cost / growth), is 15 to 24 compiles.
     #[must_use]
     pub fn new(engine: Engine) -> Self {
         Self {
@@ -137,7 +140,7 @@ impl Config {
             max_boot_failures: 3,
             boot_backoff: 1_000,
             recycle_after: Some(20),
-            recycle_after_runs: Some(100),
+            recycle_after_runs: Some(500),
         }
     }
 }

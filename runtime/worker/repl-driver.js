@@ -32,6 +32,8 @@
 
   const BANNER = "Type ':quit' to quit";
   const PROMPT = 'mhs> ';
+  // The REPL's history file: $HOME/.mhsi, and emscripten's HOME.
+  const HISTORY = '/home/web_user/.mhsi';
 
   // A marker line no one can guess: 16 random hex digits.
   function newMarker() {
@@ -54,7 +56,20 @@
       // Called with each line and whether it came on stderr.
       /** @type {((s: string, err: boolean) => void) | null} */
       this.lineHook = null;
-      this.readyPromise = this.waitFor((l) => l.includes(BANNER));
+      this.readyPromise = this.waitFor((l) => l.includes(BANNER)).then((n) => { this.dropHistory(); return n; });
+    }
+
+    // MicroHs's line editor reads all of ~/.mhsi before each prompt and
+    // writes it all back, plus the new line, after each one, and never trims
+    // it (getInputLineHistComp, mhs/System/Console/SimpleReadline.hs). Each
+    // run types two lines, so every run read and wrote a longer file than
+    // the last. The file becomes a link to /dev/null: it reads as empty and
+    // writes go nowhere. Emptying it between commands wouldn't do: the
+    // editor writes back the history it read at the prompt.
+    dropHistory() {
+      const FS = this.Module.FS;
+      try { FS.unlink(HISTORY); } catch (e) { /* not written yet */ }
+      FS.symlink('/dev/null', HISTORY);
     }
 
     // Options to merge into the emscripten Module object before it loads.
@@ -135,8 +150,16 @@
         FS.writeFile(path, data);
       }
     }
+
+    /** @param {string[]} paths files to remove; one that is already gone is skipped */
+    removeFiles(paths) {
+      const FS = this.Module.FS;
+      for (const path of paths) {
+        try { FS.unlink(path); } catch (e) { /* gone */ }
+      }
+    }
   }
 
-  if (typeof module !== 'undefined' && module.exports) module.exports = { ReplDriver, PROMPT };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { ReplDriver, PROMPT, HISTORY };
   else root.ReplDriver = ReplDriver;
 })(typeof self !== 'undefined' ? self : globalThis);

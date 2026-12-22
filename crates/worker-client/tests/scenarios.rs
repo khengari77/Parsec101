@@ -417,8 +417,7 @@ fn switching_the_spare_off_terminates_it() {
 
 #[test]
 fn a_worker_that_ran_enough_is_replaced_even_without_compiles() {
-    // Each harness run is an expression the REPL compiles, and it grows the
-    // REPL too (about 3 ms a run, measured on the real build).
+    // A backstop: runs that change only the examples no longer grow the REPL.
     let mut s = booted(Config { recycle_after_runs: Some(3), ..config(Supersede::Cancel, Spare::None) });
     for (i, t) in [20, 40].into_iter().enumerate() {
         let (r, _) = s.run(t, req(&i.to_string()));
@@ -431,6 +430,23 @@ fn a_worker_that_ran_enough_is_replaced_even_without_compiles() {
     let out = s.message(70, 1, cancelled(c));
     assert_eq!(terminated(&out), vec![1]);
     assert_eq!(spawned(&out), vec![2]);
+}
+
+#[test]
+fn by_default_a_worker_that_only_ran_examples_is_replaced_after_500_runs() {
+    // With the REPL's history gone, a run that changes only the examples
+    // costs the same after 500 runs as at the start, so the run limit is only
+    // a backstop.
+    let mut s = booted(Config { spare: Spare::None, ..Config::new(engine()) });
+    for i in 1..=500u64 {
+        let (r, _) = s.run(i * 10, req("a"));
+        let out = s.message(i * 10 + 5, 1, result(r));
+        if i < 500 {
+            assert!(terminated(&out).is_empty(), "replaced after {i} runs");
+        } else {
+            assert_eq!(terminated(&out), vec![1]);
+        }
+    }
 }
 
 #[test]

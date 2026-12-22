@@ -54,6 +54,11 @@
       this.compiledSource = null;
       /** @type {RunState | null} */
       this.current = null;
+      // The files the last run wrote. MEMFS keeps a file until it is
+      // removed, so a run with fewer test strings than an earlier one would
+      // leave the extra ex/<i> files, and their bytes, in memory.
+      /** @type {Set<string>} */
+      this.written = new Set();
     }
 
     /**
@@ -87,6 +92,8 @@
         const files = Object.assign({ 'UserParser.hs': req.source, 'Harness.hs': this.harness, 'ex/cancel': '0' }, this.engine.files(req, nonce));
         for (const k of Object.keys(files)) files[k] = wellFormed(files[k]);
         this.driver.writeFiles(files);
+        this.driver.removeFiles([...this.written].filter((k) => !(k in files)));
+        this.written = new Set(Object.keys(files));
         const t1 = now();
         timings.write = t1 - t0;
 

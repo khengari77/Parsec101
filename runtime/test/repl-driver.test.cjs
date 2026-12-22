@@ -4,11 +4,11 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { ReplDriver } = require('../worker/repl-driver.js');
-const { fakeRepl } = require('./fake-repl.cjs');
+const { fakeRepl, HISTORY } = require('./fake-repl.cjs');
 
-function setup() {
+function setup(opts = {}) {
   const driver = new ReplDriver();
-  const fake = fakeRepl(driver);
+  const fake = fakeRepl(driver, opts);
   driver.attach(fake.Module);
   return { driver, ...fake };
 }
@@ -43,4 +43,15 @@ test('lines printed while a command runs are there to read', async () => {
   const out = await p;
   assert.ok(out.includes('*** Exception: user interrupt'));
   assert.strictEqual(driver.lines.length, 0);
+});
+
+test('the REPL\'s history file stays empty however many commands run', async () => {
+  // MicroHs reads all of ~/.mhsi at every prompt and writes it all back after
+  // every line, so a file that grows makes each run slower than the last.
+  const { driver, files, links } = setup({ history: true });
+  driver.onLine("Welcome to interactive MicroHs! Type ':quit' to quit, ':help' for help");
+  await driver.ready();
+  for (let i = 0; i < 20; i++) await driver.command('1 + ' + i);
+  assert.strictEqual(files[HISTORY] ?? '', '');
+  assert.strictEqual(links[HISTORY], '/dev/null');
 });
