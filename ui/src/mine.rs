@@ -9,7 +9,7 @@
 //! before the key is written again, as the draft's `p101-draft-bad` is.
 //!
 //! The rules ([`check_name`], [`Store`]) are pure and tested natively; the
-//! browser half ([`MyGrammars`]) is wasm only.
+//! browser half (`MyGrammars`) is wasm only.
 
 use crate::permalink::{self, Link, LinkExample, LinkExpect, decode, encode_draft};
 use serde_json::{Value, json};
