@@ -397,6 +397,8 @@ export function readList(toks, i) {
     if (t.k === 'special' && t.s === ')') return { items, next: j + 1, closed: true };
     if (t.k === 'special' && t.s === ',') { j++; continue; }
     let ns;
+    // `default Num` in an export list exports no name.
+    if (t.k === 'id' && !t.qual && t.name === 'default' && toks[j + 1] && toks[j + 1].k === 'id') { j += 2; continue; }
     if (t.k === 'id' && !t.qual && (t.name === 'type' || t.name === 'pattern' || t.name === 'module') && toks[j + 1] && toks[j + 1].s !== ',' && toks[j + 1].s !== ')') {
       ns = /** @type {'type' | 'pattern' | 'module'} */ (t.name);
       j++;
@@ -467,7 +469,8 @@ export function readHeader(tokens) {
   const imports = [];
   for (; i < code.length; i++) {
     const t = code[i];
-    if (!(t.k === 'id' && !t.qual && t.name === 'import' && t.first)) continue;
+    // An import starts a line, or follows a `;` (`import qualified Prelude(); import MiniPrelude`).
+    if (!(t.k === 'id' && !t.qual && t.name === 'import' && (t.first || (code[i - 1] && code[i - 1].s === ';')))) continue;
     // The declaration ends where the next one starts.
     let e = i + 1;
     while (e < code.length && !(code[e].first && code[e].col <= t.col) && code[e].s !== ';') e++;
@@ -762,6 +765,15 @@ export function localDefs(text, opts = {}) {
         let e = k + sn.at + 1;
         while (e < body.length && !(body[e].first && body[e].col <= body[k].col)) e++;
         for (const f of sn.names) add(f, 'value', withContext(body.slice(k + sn.at + 1, e), self), cn.name, before.get(body[k]));
+      }
+      continue;
+    }
+    if (kw === 'pattern') {
+      // A pattern synonym: `pattern Empty :: Text`, `pattern Empty <- ...`.
+      const pn = toks[1];
+      if (pn && pn.k === 'id' && pn.upper && !pn.qual) {
+        const sig = toks[2] && toks[2].s === '::' ? squeeze(dropForall(toks.slice(3))) : null;
+        add(/** @type {string} */ (pn.name), 'constructor', sig, undefined, doc);
       }
       continue;
     }

@@ -185,6 +185,9 @@ test('signatures as a library writes them', () => {
     '  , -- | The second.',
     '    f2 :: !Bool',
     '  } deriving (Eq)',
+    'pattern Empty :: Text',
+    'pattern Empty <- (null -> True)',
+    'import qualified Prelude(); import MiniPrelude',
     '#if defined(__MHS__)',
     'mhs :: Int',
     '#endif',
@@ -205,6 +208,9 @@ test('signatures as a library writes them', () => {
   assert.equal(by('f2').doc, 'The second.');
   assert.equal(by('f2').sig, 'R -> Bool');
   assert.ok(by('mhs'));
+  assert.deepEqual(defs.filter((d) => d.name === 'Empty'), [{ name: 'Empty', kind: 'constructor', sig: 'Text' }]);
+  assert.deepEqual(readHeader(tokenize(src, { cpp: true })).imports.map((i) => i.module), ['Prelude', 'Prelude', 'MiniPrelude']);
+  assert.deepEqual(readHeader(tokenize('module M (default Num, x) where')).exports, [{ name: 'x', upper: false }]);
 });
 
 test('the first sentence of a doc', () => {

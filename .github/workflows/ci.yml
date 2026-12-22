@@ -513,6 +513,10 @@ jobs:
         with:
           deps: ${{ env.DEPS }}
           build: ${{ env.BUILD }}
+      # From $DEPS/MicroHs after a build from the pins, else MicroHs's lib/ is
+      # fetched (a cache hit has no clone).
+      - name: The editor's suggestions (ui/js/complete-data.js) match parsec-traced and MicroHs's lib/ at the pin
+        run: ci/check-complete-data.sh "$DEPS/MicroHs"
       - id: build
         name: trunk build --release, then check the bundle
         env:
