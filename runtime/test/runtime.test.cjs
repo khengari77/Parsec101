@@ -23,6 +23,14 @@ function setup() {
 }
 
 /**
+ * Waits until the fake has started the harness, so a cancel lands in it.
+ * @param {string[]} log
+ */
+async function harnessStarted(log) {
+  while (!log.includes('Harness.main')) await new Promise((r) => { setTimeout(r, 1); });
+}
+
+/**
  * @param {any} runtime
  * @param {any} req
  */
@@ -215,7 +223,7 @@ test('output from the user\'s code that looks like a marker, an exception or a r
 test('an exception line on stderr does not turn the cancel off', async () => {
   const { runtime, log } = setup();
   const p = runtime.run({ runId: 1, source: GOOD + '-- SPOOF SLOW\n', examples: ['1'] });
-  await new Promise((r) => { setTimeout(r, 30); });
+  await harnessStarted(log);
   assert.strictEqual(runtime.cancel(1), true);
   const r = await p;
   assert.strictEqual(r.phase, 'cancelled');
@@ -265,7 +273,7 @@ test('cancel of a running harness sends one Ctrl-C, answers cancelled, and a new
   const { runtime, log } = setup();
   const slow = GOOD + '-- SLOW\n';
   const p = runtime.run({ runId: 1, source: slow, examples: ['1'] });
-  await new Promise((r) => { setTimeout(r, 30); });
+  await harnessStarted(log);
   assert.strictEqual(runtime.cancel(2), false, 'another run id is ignored');
   assert.strictEqual(runtime.cancel(1), true);
   assert.strictEqual(runtime.cancel(1), false, 'a second cancel does nothing');
@@ -287,7 +295,7 @@ test('after a cancel the same module runs new test strings without importing aga
     const { runtime, log } = setup();
     const slow = GOOD + '-- SLOW\n';
     const p = runtime.run({ runId: 1, source: slow, examples: ['1'] });
-    if (at === 'harness') await new Promise((r) => { setTimeout(r, 30); });
+    if (at === 'harness') await harnessStarted(log);
     assert.strictEqual(runtime.cancel(1), true);
     assert.strictEqual((await p).phase, 'cancelled');
     log.length = 0;
@@ -296,7 +304,7 @@ test('after a cancel the same module runs new test strings without importing aga
     /** @type {(boolean | 'cached')[]} */
     const compiled = [];
     const next = runtime.run({ runId: 2, source: slow, examples: ['5'] }, (/** @type {boolean} */ ok, /** @type {boolean | undefined} */ cached) => compiled.push(cached ? 'cached' : ok));
-    await new Promise((r) => { setTimeout(r, 30); });
+    await harnessStarted(log);
     runtime.cancel(2);
     assert.strictEqual((await next).phase, 'cancelled', at);
     assert.deepStrictEqual(compiled, ['cached'], at);

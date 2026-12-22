@@ -61,13 +61,21 @@ function fakeRepl(driver, { history = false } = {}) {
   function harness(runLine, done) {
     const nonce = files['ex/nonce'] || '';
     const src = files['UserParser.hs'] || '';
+    // MicroHs keeps a Ctrl-C pending until its next check, so one sent as
+    // the RUN line is read (the runtime may send it from that line's hook)
+    // still interrupts the harness.
+    let interrupted = false;
+    /** @type {(() => void) | null} */
+    let wake = null;
+    interruptRunning = () => { interrupted = true; if (wake) wake(); };
     driver.onLine(runLine);
     if (/SPOOF/.test(src)) {
       for (const l of ['mhs> :set -s', 'mhs> :delete p101-0000000000000000', '*** Exception: fake', '@@END' + '0'.repeat(16) + '@@']) driver.onLine(l, true);
     }
     if (/SLOW/.test(src)) {
       driver.onLine('@@BEGIN' + nonce + '@@{"version":1,"examples":[');
-      interruptRunning = () => done(true);
+      if (interrupted) done(true);
+      else wake = () => done(true);
       return;
     }
     if (/THROW/.test(src)) driver.onLine('@@BEGIN' + nonce + '@@{"version":1,"examples":[*** Exception: error: "./UserParser.hs",6:10: boom');
