@@ -324,7 +324,7 @@ fn another_protocol_breaks_at_once() {
     let out = s.worker_error(10, 1, CrashKind::Protocol, "the worker speaks protocol 2".into());
     assert!(spawned(&out).is_empty());
     assert!(
-        matches!(&finished(&out)[..], [(r, Answer::Broken { reason })] if *r == a && reason.contains("protocol 2"))
+        matches!(&finished(&out)[..], [(r, Answer::Broken { reason, kind: Some(CrashKind::Protocol) })] if *r == a && reason.contains("protocol 2"))
     );
     assert_eq!(s.status(), Status::Broken);
 }

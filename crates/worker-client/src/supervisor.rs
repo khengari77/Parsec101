@@ -192,6 +192,10 @@ pub enum Answer {
     Broken {
         /// The last failure.
         reason: String,
+        /// What the last failure was, if the worker said (`None` for a boot
+        /// timeout). [`CrashKind::Load`] or [`CrashKind::Protocol`] means the
+        /// page names runtime files that are gone or from another deploy.
+        kind: Option<CrashKind>,
     },
 }
 
@@ -340,7 +344,8 @@ pub struct Supervisor {
     /// When to start a new active worker, after a failed boot; the active
     /// slot is empty until then.
     respawn_at: Option<Millis>,
-    broken: Option<String>,
+    /// Why no worker runs, and the kind of the last failure.
+    broken: Option<(String, Option<CrashKind>)>,
     /// A recycle's replacement failed to load: the active worker is kept
     /// for good.
     recycle_off: bool,
@@ -450,8 +455,11 @@ impl Supervisor {
         let id = self.next_run;
         self.next_run += 1;
         let mut out = Vec::new();
-        if let Some(reason) = &self.broken {
-            out.push(Command::Finished { run: id, answer: Answer::Broken { reason: reason.clone() } });
+        if let Some((reason, kind)) = &self.broken {
+            out.push(Command::Finished {
+                run: id,
+                answer: Answer::Broken { reason: reason.clone(), kind: *kind },
+            });
             return (id, out);
         }
         if let Some((old, _)) = self.waiting.take() {
@@ -869,7 +877,7 @@ impl Supervisor {
             out.push(Command::Terminate { worker: old.id });
         }
         self.active_answered = false;
-        self.boot_failed(fatal, reason, out);
+        self.boot_failed(fatal, kind, reason, out);
         if self.broken.is_some() {
             return;
         }
@@ -885,7 +893,7 @@ impl Supervisor {
         }
     }
 
-    fn boot_failed(&mut self, fatal: bool, reason: String, out: &mut Vec<Command>) {
+    fn boot_failed(&mut self, fatal: bool, kind: Option<CrashKind>, reason: String, out: &mut Vec<Command>) {
         self.boot_failures = self.boot_failures.saturating_add(1);
         if fatal || self.boot_failures >= self.config.max_boot_failures {
             let reason = if fatal {
@@ -897,13 +905,13 @@ impl Supervisor {
                 )
             };
             if let Some((run, _)) = self.waiting.take() {
-                out.push(Command::Finished { run, answer: Answer::Broken { reason: reason.clone() } });
+                out.push(Command::Finished { run, answer: Answer::Broken { reason: reason.clone(), kind } });
             }
             if let Some(sp) = self.spare.take() {
                 out.push(Command::Terminate { worker: sp.id });
             }
             self.respawn_at = None;
-            self.broken = Some(reason);
+            self.broken = Some((reason, kind));
         }
     }
 }
