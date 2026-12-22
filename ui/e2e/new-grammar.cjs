@@ -111,14 +111,16 @@ async function removeByTwoPresses(p, name) {
   await removeButton(p, name).click();
   await expect(`${name}: a second press removes it`, () => entry(p, name).count(), (n) => n === 0);
 }
-/** Waits for the run of what's on screen: the status leaves "running" and stays out of it. */
-async function settled(p) {
-  const bar = '[data-panel="status"]';
-  for (let i = 0; i < 3; i++) {
-    await p.waitForFunction((s) => document.querySelector(s)?.getAttribute('data-status') !== 'running', bar, { timeout: 120000, polling: 100 });
-    await p.waitForTimeout(1200);
-  }
-  return p.locator(bar).getAttribute('data-status');
+/** The test strings' tabs: the text each shows, and its dot (set only once a run has a result for that very string). */
+const tabs = (p) => p.locator('[data-panel="tests"] [role="tab"]').evaluateAll((els) => els.map((e) => ({
+  text: e.querySelector('.p101-tab-snippet')?.textContent ?? '',
+  dot: e.querySelector('.p101-dot')?.getAttribute('data-status') ?? null,
+})));
+/** Clicks Export and reads the download: its suggested name and its first lines. */
+async function download(p) {
+  const [dl] = await Promise.all([p.waitForEvent('download', { timeout: 10000 }), p.locator('[data-panel="export"]').click()]);
+  const text = fs.readFileSync(await dl.path(), 'utf8');
+  return { name: dl.suggestedFilename(), lines: text.split('\n'), text };
 }
 async function shot(p, name) {
   if (!shots) return;
@@ -210,10 +212,14 @@ async function firstVisit({ p, site }) {
   await expect('create: the header and the download are named csv.hs',
     async () => ({ header: (await p.locator('[data-testid="source-file"]').innerText()).trim(), exp: await p.locator('[data-panel="export"]').innerText().catch(() => '') }),
     (v) => v.header === 'csv.hs' && v.exp.includes('csv.hs'));
-  const status = await settled(p);
-  const word = (await p.locator('[data-testid="run-word"]').innerText()).trim();
-  const said = (await p.locator('[data-panel="status"]').innerText()).replace(/\s+/g, ' ').trim();
-  check('create: the starter runs and passes', status === 'ok' && word === 'ok', { status, word, said });
+  // The tab's dot is set by a result for this very string, so it is the starter that ran.
+  await expect('create: the starter runs and passes: one tab, hello, its dot ok, the run ok',
+    async () => ({ tabs: await tabs(p), status: await p.locator('[data-panel="status"]').getAttribute('data-status'), word: (await p.locator('[data-testid="run-word"]').innerText()).trim() }),
+    (v) => v.tabs.length === 1 && v.tabs[0].text === 'hello' && v.tabs[0].dot === 'ok' && v.status === 'ok' && v.word === 'ok', 120000);
+  const dl = await download(p);
+  check('create: the download is csv.hs, a Main module that runs hello',
+    dl.name === 'csv.hs' && dl.lines[0] === 'module Main (main) where' && dl.text.includes('runghc csv.hs') && dl.text.includes('"hello"'),
+    { name: dl.name, head: dl.lines.slice(0, 3) });
   await expect('create: the list is stored', () => mine(p), (m) => m.csv?.includes('many1 letter'));
 
   // A name already taken, in other case, is refused.
@@ -241,6 +247,8 @@ async function firstVisit({ p, site }) {
   await edit(p, '-- AGAIN\n');
   await expect('an edit while selected is saved into csv by autosave', async () => (await mine(p)).csv?.slice(0, 30), (t) => t?.startsWith('-- AGAIN\n-- CSV EDITED'));
   await expect('the draft is saved as before', async () => dec((await store(p)).draft)?.src.slice(0, 30), (t) => t?.startsWith('-- AGAIN'));
+  const edited = await download(p);
+  check('the download is the edited csv', edited.name === 'csv.hs' && edited.lines[0] === '-- AGAIN' && edited.lines[1] === '-- CSV EDITED' && edited.text.includes('module Main (main) where'), { name: edited.name, head: edited.lines.slice(0, 3) });
 
   // 6. A reload: csv is still listed, and selected, the draft on screen.
   await open(p, site);
