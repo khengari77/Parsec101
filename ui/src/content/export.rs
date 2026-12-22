@@ -13,9 +13,17 @@ const QUAL: &str = "P101Parsec";
 /// The same for `System.IO`.
 const IO: &str = "P101IO";
 
-/// The standalone `Main.hs` for this source and these examples.
+/// [`main_hs_as`], saved as `Main.hs`.
+#[cfg(test)]
 #[must_use]
 pub fn main_hs(source: &str, examples: &[LinkExample]) -> String {
+    main_hs_as(source, examples, "Main.hs")
+}
+
+/// The standalone module for this source and these examples, to be saved as
+/// `file` (`Main.hs`, or `csv.hs`): its comment says how to build that.
+#[must_use]
+pub fn main_hs_as(source: &str, examples: &[LinkExample], file: &str) -> String {
     let header = format!(
         "module Main (main) where\n\nimport qualified Text.Parsec as {QUAL}\nimport qualified System.IO as {IO}\n"
     );
@@ -32,7 +40,7 @@ pub fn main_hs(source: &str, examples: &[LinkExample]) -> String {
     if !out.ends_with('\n') {
         out.push('\n');
     }
-    out.push_str(&driver(examples));
+    out.push_str(&driver(examples, file));
     out
 }
 
@@ -84,12 +92,13 @@ fn body_start(source: &str) -> usize {
 }
 
 /// The appended `main`.
-fn driver(examples: &[LinkExample]) -> String {
-    let mut s = String::from(
+fn driver(examples: &[LinkExample], file: &str) -> String {
+    let program = file.strip_suffix(".hs").unwrap_or(file);
+    let mut s = format!(
         "\n-- Added by Parsec101's export: runs `parser` on each example with\n\
          -- parsec's own `parse` and prints the result. Build and run with\n\
-         --   ghc Main.hs && ./Main\n\
-         -- (parsec ships with GHC), or: runghc Main.hs\n\
+         --   ghc {file} && ./{program}\n\
+         -- (parsec ships with GHC), or: runghc {file}\n\
          main :: IO ()\n\
          main = do\n\
          \x20 -- UTF-8 whatever the locale; what UTF-8 can't hold (a lone\n\
@@ -190,6 +199,22 @@ mod tests {
         assert!(out.starts_with("{-# LANGUAGE Foo #-}\n-- module Fake where\nmodule Main (main) where\n\nimport qualified Text.Parsec as P101Parsec\nimport qualified System.IO as P101IO\n\nimport Text.Parsec\n"), "{out}");
         assert!(out.contains("  [ \"1\"\n  ]\n"));
         assert!(!out.contains("UserParser"));
+    }
+
+    #[test]
+    fn says_how_to_build_the_file_it_is_saved_as() {
+        let out = main_hs("parser = digit", &[]);
+        assert!(
+            out.contains("--   ghc Main.hs && ./Main\n-- (parsec ships with GHC), or: runghc Main.hs\n"),
+            "{out}"
+        );
+        let out = main_hs_as("parser = digit", &[], "my-csv.hs");
+        assert!(
+            out.contains(
+                "--   ghc my-csv.hs && ./my-csv\n-- (parsec ships with GHC), or: runghc my-csv.hs\n"
+            ),
+            "{out}"
+        );
     }
 
     #[test]

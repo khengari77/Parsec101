@@ -1690,3 +1690,207 @@ textarea {
 .p101-table .p101-verdict--words {
   white-space: nowrap;
 }
+
+/* ================================================================ your grammars */
+/* The gallery's own grammars (ui/src/panels/gallery.rs): rows with a remove button that asks first,
+   and "New grammar", a dashed button that turns in place into the name field. */
+
+.p101-mine-head {
+  margin: var(--p101-space-3) var(--p101-space-3) var(--p101-space-1);
+}
+
+.p101-mine-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.p101-mine-row > .p101-list-item {
+  min-width: 0;
+  padding-inline-end: 34px;
+}
+
+.p101-mine-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The ×, over the row's end; it shows on hover and focus, and always on touch screens. */
+.p101-mine-remove {
+  position: absolute;
+  inset-inline-end: var(--p101-space-1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 var(--p101-space-1);
+  border: 0;
+  border-radius: var(--p101-radius-sm);
+  background: transparent;
+  color: var(--p101-text-faint);
+  font-size: var(--p101-text-xs);
+  font-weight: var(--p101-weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity var(--p101-duration-fast) var(--p101-ease),
+    background var(--p101-duration-fast) var(--p101-ease),
+    color var(--p101-duration-fast) var(--p101-ease);
+}
+
+.p101-mine-remove .p101-icon {
+  width: 13px;
+  height: 13px;
+}
+
+.p101-mine-row:hover .p101-mine-remove,
+.p101-mine-row:focus-within .p101-mine-remove,
+.p101-mine-row.is-confirming .p101-mine-remove {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .p101-mine-remove {
+    opacity: 1;
+  }
+}
+
+.p101-mine-remove:hover,
+.p101-mine-row.is-confirming .p101-mine-remove {
+  background: var(--p101-fail-soft);
+  color: var(--p101-fail);
+}
+
+.p101-mine-row.is-confirming .p101-mine-remove {
+  padding-inline: var(--p101-space-2);
+}
+
+/* Room for the × or "Remove?": the mine tag steps aside. */
+.p101-mine-row:hover .p101-list-item-meta,
+.p101-mine-row:focus-within .p101-list-item-meta,
+.p101-mine-row.is-confirming .p101-list-item-meta {
+  visibility: hidden;
+}
+
+.p101-new {
+  margin-top: var(--p101-space-2);
+}
+
+.p101-new-button,
+.p101-new-field {
+  display: flex;
+  align-items: center;
+  gap: var(--p101-space-3);
+  width: 100%;
+  height: 32px;
+  padding: 0 var(--p101-space-3);
+  border: var(--p101-border-width) dashed var(--p101-border-strong);
+  border-radius: var(--p101-radius-md);
+}
+
+.p101-new-button {
+  background: transparent;
+  color: var(--p101-text-muted);
+  font-weight: var(--p101-weight-medium);
+  text-align: start;
+  cursor: pointer;
+  transition:
+    color var(--p101-duration-fast) var(--p101-ease),
+    border-color var(--p101-duration-fast) var(--p101-ease),
+    background var(--p101-duration-fast) var(--p101-ease);
+}
+
+.p101-new-button:hover,
+.p101-new-button:focus-visible {
+  border-color: var(--p101-accent);
+  background: var(--p101-surface);
+  color: var(--p101-accent);
+}
+
+/* The name field: the button's footprint, solid, with the accent ring while it has the focus. */
+.p101-new-field {
+  border-style: solid;
+  background: var(--p101-surface);
+  color: var(--p101-text-faint);
+  animation: p101-new-in var(--p101-duration) var(--p101-ease);
+  transition:
+    border-color var(--p101-duration-fast) var(--p101-ease),
+    box-shadow var(--p101-duration-fast) var(--p101-ease);
+}
+
+.p101-new-field:focus-within {
+  border-color: var(--p101-accent);
+  box-shadow: 0 0 0 3px var(--p101-accent-soft);
+  color: var(--p101-accent);
+}
+
+.p101-new-field[data-invalid] {
+  border-color: var(--p101-fail-line);
+  box-shadow: 0 0 0 3px var(--p101-fail-soft);
+  color: var(--p101-fail);
+}
+
+.p101-new-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--p101-text);
+  font-family: var(--p101-font-mono);
+  font-size: var(--p101-text-sm);
+}
+
+.p101-new-input::placeholder {
+  color: var(--p101-text-faint);
+}
+
+.p101-new-suffix {
+  color: var(--p101-text-faint);
+  font-family: var(--p101-font-mono);
+  font-size: var(--p101-text-sm);
+}
+
+.p101-new-hint,
+.p101-new-note {
+  margin: var(--p101-space-1) var(--p101-space-3) 0;
+}
+
+.p101-new-hint {
+  animation: p101-fade-in var(--p101-duration) var(--p101-ease);
+}
+
+.p101-new-hint[data-status] {
+  color: var(--p101-status-fg);
+}
+
+.p101-new-hint .p101-kbd {
+  min-width: 0;
+  line-height: 1.4;
+}
+
+@keyframes p101-new-in {
+  from {
+    opacity: 0.3;
+    transform: scale(0.97);
+  }
+}
+
+@keyframes p101-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .p101-new-field,
+  .p101-new-hint {
+    animation: none;
+  }
+}
