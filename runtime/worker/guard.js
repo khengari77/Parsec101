@@ -46,6 +46,11 @@
   'use strict';
 
   const WHY = 'is not allowed in the playground, because it could read input the runtime needs';
+  // An import is refused for not being on ALLOWED, whatever the module does:
+  // much of what is installed is pure, but each module's exports have to be
+  // checked before it goes on the list.
+  const NOT_LISTED = "isn't on the playground's list of importable modules: the Prelude, Parsec's public modules"
+    + ' and some pure modules of base (the list is `ALLOWED` in runtime/worker/guard.js)';
 
   // Modules that export no way into IO (checked against their export lists
   // in the pinned MicroHs and in parsec-traced). Text.Parsec.Trace and
@@ -830,7 +835,7 @@
         if (t.k === 'pragma' || (t.k === 'id' && t.qs.length === 0 && t.v === 'qualified')) continue;
         if (t.k === 'id' && t.up) {
           const name = [...t.qs, t.v].join('.');
-          if (!ALLOWED.has(name)) found.push({ at: t.s, message: 'importing `' + name + '` ' + WHY });
+          if (!ALLOWED.has(name)) found.push({ at: t.s, message: 'importing `' + name + '` ' + NOT_LISTED });
           importAt = null;
           prev = t;
           continue;

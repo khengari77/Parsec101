@@ -252,6 +252,7 @@ pub fn StatusPanel() -> impl IntoView {
     let state = use_app_state();
     let clock = use_context::<RunClock>();
     let control = use_context::<RunControl>();
+    let notice = use_context::<crate::runtime::RuntimeNotice>();
     let line = Memo::new(move |_| {
         state.run.with(|r| {
             let l = line(state, r);
@@ -312,6 +313,24 @@ pub fn StatusPanel() -> impl IntoView {
                 <span class="p101-statusbar-sep">"·"</span>
                 <span title="The editors changed since this result; it reruns when you pause">"out of date"</span>
             </Show>
+            // The runtime in use still works; a new one can't start from this
+            // page's files any more.
+            {move || {
+                notice
+                    .and_then(|n| n.0.get())
+                    .map(|reason| {
+                        let title = format!(
+                            "{}. Runs go on in the runtime already started; reload the page before it is replaced. ({reason})",
+                            crate::runtime::UPDATED
+                        );
+                        view! {
+                            <span class="p101-statusbar-sep">"·"</span>
+                            <span class="p101-badge" data-status="warn" data-testid="runtime-notice" title=title>
+                                "site updated: reload the page"
+                            </span>
+                        }
+                    })
+            }}
             {move || {
                 (running.get() && control.is_some())
                     .then(|| {

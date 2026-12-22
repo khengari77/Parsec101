@@ -22,25 +22,26 @@ pub const SUPERSEDE_AFTER_MS: f64 = 3_000.0;
 /// after [`SUPERSEDE_AFTER_MS`], and the status bar has a Cancel button.
 pub const RUN_TIMEOUT_MS: u64 = 20_000;
 
-/// A compile still going after `min(TERMINATE_CAP_MS, max(SUPERSEDE_AFTER_MS,
-/// TERMINATE_FACTOR × the slowest recent compile))`, for a module the user
-/// has since edited, is terminated with its worker: Ctrl-C would wait for it
-/// (the worker sends Ctrl-C only to the user's code), and a compile can loop
-/// (MicroHs's instance resolution has no depth limit, see `real.cjs`).
-/// Terminating costs a boot (about 1 s, 5 s on the slow laptop) and a cold
-/// compile, so it is kept for compiles well past any normal one on this
-/// machine. A terminated compile counts as one that took as long as it ran
-/// ([`RecentCompiles::record`]), so on a machine slower than the first limit
-/// a terminate doubles it, and a cold compile isn't killed over and over
-/// while the user types.
+/// A compile still going after [`RecentCompiles::terminate_limit`], for a
+/// module the user has since edited, is terminated with its worker: Ctrl-C
+/// would wait for it (the worker sends Ctrl-C only to the user's code), and a
+/// compile can loop (MicroHs's instance resolution has no depth limit, see
+/// `real.cjs`). Terminating costs a boot (about 1 s, 5 s on the slow laptop)
+/// and a cold compile, so it is kept for compiles well past any normal one on
+/// this machine: `TERMINATE_FACTOR` × the slowest recent one.
 pub const TERMINATE_FACTOR: f64 = 2.0;
 
-/// The most the terminate limit grows to, half of [`RUN_TIMEOUT_MS`]. Each
-/// terminated looping compile doubles the limit, so without a cap two of
-/// them push it past the run timeout and an edit no longer ends a looping
-/// compile. A compile slower than this, for a module the user keeps
-/// editing, is killed at each edit, and the last one, which nothing
-/// supersedes, finishes.
+/// The most that terminated compiles raise the terminate limit to, half of
+/// [`RUN_TIMEOUT_MS`], and the limit before any compile has finished. A
+/// terminated compile counts as one that took as long as it ran, so on a
+/// machine slower than the limit a terminate doubles it and a cold compile
+/// isn't killed over and over while the user types. But a looping compile is
+/// terminated too, and without a cap two of them would push the limit past
+/// the run timeout, and an edit would no longer end a looping compile.
+/// Finished compiles aren't capped: they are what this machine takes, and a
+/// loop never finishes. Before one has finished nothing says how slow the
+/// machine is, so the limit is this cap: a cold first compile on a slow or
+/// loaded machine isn't killed for an edit made while it runs.
 pub const TERMINATE_CAP_MS: f64 = (RUN_TIMEOUT_MS / 2) as f64;
 
 /// The last few compiles, finished or terminated, for the terminate limit:
@@ -49,25 +50,43 @@ pub const TERMINATE_CAP_MS: f64 = (RUN_TIMEOUT_MS / 2) as f64;
 /// isn't recorded, or a few example-only runs would push the real ones out.
 #[derive(Clone, Debug, Default)]
 pub struct RecentCompiles {
-    times: std::collections::VecDeque<f64>,
+    /// How long each took, and whether it was terminated.
+    times: std::collections::VecDeque<(f64, bool)>,
 }
 
 impl RecentCompiles {
     /// How many are kept.
     pub const KEPT: usize = 4;
 
-    /// A compile that took `ms`, or was terminated after `ms` and so took at
-    /// least that.
+    /// A compile that finished (compiled or failed) after `ms`.
     pub fn record(&mut self, ms: f64) {
+        self.push(ms, false);
+    }
+
+    /// A compile that was terminated after `ms`, and so took at least that.
+    pub fn record_terminated(&mut self, ms: f64) {
+        self.push(ms, true);
+    }
+
+    fn push(&mut self, ms: f64, terminated: bool) {
         if self.times.len() == Self::KEPT {
             self.times.pop_front();
         }
-        self.times.push_back(ms);
+        self.times.push_back((ms, terminated));
     }
 
-    /// The slowest of them, 0 before any.
-    pub fn slowest(&self) -> f64 {
-        self.times.iter().copied().fold(0.0, f64::max)
+    /// The slowest recent compile that ended this way, if there is one.
+    fn slowest(&self, terminated: bool) -> Option<f64> {
+        self.times.iter().filter(|t| t.1 == terminated).map(|t| t.0).reduce(f64::max)
+    }
+
+    /// How long a compile may run, for a module the user has since edited,
+    /// before it is terminated ([`TERMINATE_FACTOR`], [`TERMINATE_CAP_MS`]).
+    pub fn terminate_limit(&self) -> f64 {
+        let finished =
+            self.slowest(false).map_or(TERMINATE_CAP_MS, |ms| SUPERSEDE_AFTER_MS.max(TERMINATE_FACTOR * ms));
+        let terminated = self.slowest(true).map_or(0.0, |ms| (TERMINATE_FACTOR * ms).min(TERMINATE_CAP_MS));
+        finished.max(terminated)
     }
 }
 
@@ -86,8 +105,9 @@ pub struct InFlight {
     pub cancelling: bool,
     /// Its worker is being terminated.
     pub terminating: bool,
-    /// The slowest recent compile, in ms ([`RecentCompiles::slowest`]).
-    pub slowest_compile: f64,
+    /// How long a compile may take before it is terminated, in ms
+    /// ([`RecentCompiles::terminate_limit`]).
+    pub terminate_after: f64,
 }
 
 /// What to do with it.
@@ -113,8 +133,7 @@ pub fn decide(f: &InFlight, newer_source: u64, booting: bool, now: f64) -> Act {
     }
     let past = |t: Option<f64>, limit: f64| t.is_some_and(|t| now - t > limit);
     if f.compiled.is_none() {
-        let limit = SUPERSEDE_AFTER_MS.max(TERMINATE_FACTOR * f.slowest_compile).min(TERMINATE_CAP_MS);
-        if f.source != newer_source && past(f.sent, limit) {
+        if f.source != newer_source && past(f.sent, f.terminate_after) {
             return Act::Terminate;
         }
         return Act::Leave;
@@ -136,8 +155,15 @@ mod tests {
             compiled: None,
             cancelling: false,
             terminating: false,
-            slowest_compile: 0.0,
+            terminate_after: after(&[1_000.0]),
         }
+    }
+
+    /// The terminate limit after these finished compiles.
+    fn after(finished: &[f64]) -> f64 {
+        let mut seen = RecentCompiles::default();
+        finished.iter().for_each(|ms| seen.record(*ms));
+        seen.terminate_limit()
     }
 
     #[test]
@@ -156,23 +182,44 @@ mod tests {
     fn the_terminate_limit_follows_the_slowest_compile_seen() {
         // A machine where a normal compile takes 4 s: a 5 s compile is left
         // to finish, one past 8 s is terminated.
-        let f = InFlight { slowest_compile: 4_000.0, ..importing(A, 1_000.0) };
+        let f = InFlight { terminate_after: after(&[4_000.0]), ..importing(A, 1_000.0) };
         assert_eq!(decide(&f, B, false, 6_000.0), Act::Leave);
         assert_eq!(decide(&f, B, false, 9_000.0), Act::Leave);
         assert_eq!(decide(&f, B, false, 9_001.0), Act::Terminate);
     }
 
     #[test]
+    fn a_first_compile_is_not_terminated_before_the_cap() {
+        // A fresh session on a slow machine: nothing has compiled yet, and
+        // the first compile takes 6 s.
+        let f = InFlight { terminate_after: after(&[]), ..importing(A, 1_000.0) };
+        assert_eq!(decide(&f, B, false, 7_000.0), Act::Leave);
+        assert_eq!(decide(&f, B, false, 1_000.0 + TERMINATE_CAP_MS), Act::Leave);
+        assert_eq!(decide(&f, B, false, 1_001.0 + TERMINATE_CAP_MS), Act::Terminate, "a loop still ends");
+    }
+
+    #[test]
+    fn a_finished_compile_raises_the_limit_past_the_cap() {
+        // A machine where a compile takes 12 s: the next one is left to
+        // finish, however the user types.
+        let f = InFlight { terminate_after: after(&[12_000.0]), ..importing(A, 1_000.0) };
+        assert_eq!(decide(&f, B, false, 1_001.0 + TERMINATE_CAP_MS), Act::Leave);
+        assert_eq!(decide(&f, B, false, 13_001.0), Act::Leave);
+        assert_eq!(decide(&f, B, false, 25_001.0), Act::Terminate);
+    }
+
+    #[test]
     fn a_compile_slower_than_the_limit_finishes_however_the_user_types() {
-        // A slow machine: every compile, the first and the cold one after a
-        // terminate, takes 5 s. The user edits the module every 100 ms. Each
+        // A slow machine: a warm compile took 1 s, but the cold one after a
+        // recycle takes 5 s. The user edits the module every 100 ms. Each
         // terminate must raise the limit, or no compile would ever finish.
         const COMPILE: f64 = 5_000.0;
         let mut seen = RecentCompiles::default();
+        seen.record(1_000.0);
         let mut terminates = 0;
         let mut sent = 0.0;
         loop {
-            let f = InFlight { slowest_compile: seen.slowest(), ..importing(A, sent) };
+            let f = InFlight { terminate_after: seen.terminate_limit(), ..importing(A, sent) };
             let killed = (1..)
                 .map(|i| sent + 100.0 * f64::from(i))
                 .take_while(|now| now - sent < COMPILE)
@@ -180,35 +227,45 @@ mod tests {
             let Some(now) = killed else { break };
             terminates += 1;
             assert!(terminates <= 2, "{terminates} terminates and still no compile");
-            seen.record(now - sent);
+            seen.record_terminated(now - sent);
             sent = now + 1_000.0;
         }
         assert_eq!(terminates, 1);
     }
 
     #[test]
-    fn the_terminate_limit_is_capped() {
-        // Two looping modules earlier in the session: without a cap the
-        // limit would be 24 s, past the run timeout, and an edit would
-        // never end a looping compile.
-        let f = InFlight { slowest_compile: 12_000.0, ..importing(A, 1_000.0) };
-        assert_eq!(decide(&f, B, false, 1_000.0 + TERMINATE_CAP_MS), Act::Leave);
-        assert_eq!(decide(&f, B, false, 1_001.0 + TERMINATE_CAP_MS), Act::Terminate);
+    fn looping_compiles_raise_the_limit_only_to_the_cap() {
+        // Looping modules, each terminated: without a cap the limit would
+        // pass the run timeout, and an edit would never end a looping
+        // compile. With no finished compile, and after a fast one.
+        for finished in [&[][..], &[1_200.0]] {
+            let mut seen = RecentCompiles::default();
+            finished.iter().for_each(|ms| seen.record(*ms));
+            for _ in 0..RecentCompiles::KEPT {
+                let limit = seen.terminate_limit();
+                assert!(limit <= TERMINATE_CAP_MS, "{limit}");
+                seen.record_terminated(limit + 100.0);
+            }
+            let f = InFlight { terminate_after: seen.terminate_limit(), ..importing(A, 1_000.0) };
+            assert_eq!(decide(&f, B, false, 1_000.0 + TERMINATE_CAP_MS), Act::Leave);
+            assert_eq!(decide(&f, B, false, 1_001.0 + TERMINATE_CAP_MS), Act::Terminate);
+        }
         assert!(TERMINATE_CAP_MS * 2.0 <= RUN_TIMEOUT_MS as f64);
     }
 
     #[test]
     fn old_compiles_are_forgotten() {
         let mut seen = RecentCompiles::default();
-        assert_eq!(seen.slowest(), 0.0);
-        seen.record(6_000.0);
-        seen.record(12_000.0);
-        assert_eq!(seen.slowest(), 12_000.0);
-        // Four normal compiles later the loops no longer count.
+        assert_eq!(seen.terminate_limit(), TERMINATE_CAP_MS);
+        seen.record(1_200.0);
+        seen.record_terminated(6_000.0);
+        seen.record(7_000.0);
+        assert_eq!(seen.terminate_limit(), 14_000.0);
+        // Four normal compiles later the slow ones no longer count.
         for _ in 0..4 {
             seen.record(1_200.0);
         }
-        assert_eq!(seen.slowest(), 1_200.0);
+        assert_eq!(seen.terminate_limit(), SUPERSEDE_AFTER_MS);
     }
 
     #[test]

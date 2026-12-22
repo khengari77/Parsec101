@@ -15,6 +15,9 @@ const notMarker = (/** @type {string} */ l) => !/^:delete p101-[0-9a-f]{16}$/.te
 
 const GOOD = 'module UserParser (parser) where\nimport Text.Parsec\nparser = many1 digit\n';
 
+// The input of each row of a run's document.
+const inputs = (/** @type {any} */ r) => JSON.parse(r.json).examples.map((/** @type {any} */ e) => e.input);
+
 function setup() {
   const driver = new ReplDriver();
   const fake = fakeRepl(driver);
@@ -45,7 +48,7 @@ test('a good module compiles, says so first, then runs', async () => {
   const { runtime, log, files } = setup();
   const { r, compiled } = await run(runtime, { runId: 1, source: GOOD, examples: ['12', 'x'] });
   assert.strictEqual(r.phase, 'run');
-  assert.deepStrictEqual(JSON.parse(r.json).examples, ['12', 'x']);
+  assert.deepStrictEqual(inputs(r), ['12', 'x']);
   assert.deepStrictEqual(compiled, [true]);
   assert.deepStrictEqual(log.filter(notMarker), ['import Serve', 'import Harness', 'Serve.serve', 'Harness.main']);
   assert.strictEqual(files['Harness.hs'], '-- harness');
@@ -68,7 +71,7 @@ test('a run with fewer test strings removes the ex/<i> files an earlier run left
   await run(runtime, { runId: 1, source: GOOD, examples: ['a', 'b', 'c'] });
   assert.deepStrictEqual([files['ex/0'], files['ex/1'], files['ex/2']], ['a', 'b', 'c']);
   const { r } = await run(runtime, { runId: 2, source: GOOD, examples: ['x'] });
-  assert.deepStrictEqual(JSON.parse(r.json).examples, ['x']);
+  assert.deepStrictEqual(inputs(r), ['x']);
   assert.deepStrictEqual(Object.keys(files).filter((k) => /^ex\/\d+$/.test(k)), ['ex/0']);
   await run(runtime, { runId: 3, source: GOOD, examples: [] });
   assert.deepStrictEqual(Object.keys(files).filter((k) => /^ex\/\d+$/.test(k)), []);
@@ -91,6 +94,14 @@ test('a result of another harness version is a runtime-error', () => {
   const r = engine.result(['@@BEGINN@@{"version":0,"examples":[]}@@ENDN@@'], 'N');
   assert.strictEqual(r.phase, 'runtime-error');
   assert.strictEqual(engine.result(['@@BEGINN@@{"version":1,"examples":[]}@@ENDN@@'], 'N').phase, 'run');
+});
+
+test('test strings reach the harness as written, a lone surrogate apart: empty, spaces, unicode, \'@\' and controls', async () => {
+  const { runtime } = setup();
+  const examples = ['', '  12  ', ' ', 'ä€😀\u200b', 'a\uD800b', '@"\\\t\n\u0001', '\uFEFFx'];
+  const { r } = await run(runtime, { runId: 1, source: GOOD, examples });
+  assert.strictEqual(r.phase, 'run');
+  assert.deepStrictEqual(inputs(r), ['', '  12  ', ' ', 'ä€😀\u200b', 'a\uFFFDb', '@"\\\t\n\u0001', '\uFEFFx']);
 });
 
 test('the version is read from the head of the trace, without parsing all of it', () => {
@@ -138,7 +149,7 @@ test('an examples-only edit types one request line, not an expression to compile
     typed.length = 0;
     const { r } = await run(runtime, { runId: 2 + i, source: GOOD, examples: ex });
     assert.strictEqual(r.phase, 'run');
-    assert.deepStrictEqual(JSON.parse(r.json).examples, ex);
+    assert.deepStrictEqual(inputs(r), ex);
     assert.strictEqual(typed.length, 1, JSON.stringify(typed));
     assert.match(typed[0], /^r[0-9a-f]{16}\n$/);
   }
@@ -155,7 +166,7 @@ test('a cancel while the serve loop is typed answers at once, and the next run u
   log.length = 0;
   const next = await run(runtime, { runId: 3, source: GOOD + '-- edit\n', examples: ['3'] });
   assert.strictEqual(next.r.phase, 'run');
-  assert.deepStrictEqual(JSON.parse(next.r.json).examples, ['3']);
+  assert.deepStrictEqual(inputs(next.r), ['3']);
   assert.deepStrictEqual(next.compiled, ['cached']);
   assert.deepStrictEqual(log.filter(notMarker), ['Harness.main']);
 });
@@ -169,7 +180,7 @@ test('a serve loop that ended is started again, and the run still answers', asyn
   log.length = 0;
   const { r, compiled } = await run(runtime, { runId: 2, source: die, examples: ['2'] });
   assert.strictEqual(r.phase, 'run');
-  assert.deepStrictEqual(JSON.parse(r.json).examples, ['2']);
+  assert.deepStrictEqual(inputs(r), ['2']);
   assert.deepStrictEqual(compiled, ['cached']);
   const seen = log.filter(notMarker);
   assert.match(seen[0], /^r[0-9a-f]{16}$/, 'the REPL read the request');
@@ -214,10 +225,10 @@ test('output from the user\'s code that looks like a marker, an exception or a r
   // guessed marker, an exception line and a fatal-looking line.
   const { r } = await run(runtime, { runId: 1, source: GOOD + '-- SPOOF\n', examples: ['12'] });
   assert.strictEqual(r.phase, 'run');
-  assert.deepStrictEqual(JSON.parse(r.json).examples, ['12']);
+  assert.deepStrictEqual(inputs(r), ['12']);
   const next = await run(runtime, { runId: 2, source: GOOD, examples: ['3'] });
   assert.strictEqual(next.r.phase, 'run', 'the REPL and the driver are still in step');
-  assert.deepStrictEqual(JSON.parse(next.r.json).examples, ['3']);
+  assert.deepStrictEqual(inputs(next.r), ['3']);
 });
 
 test('an exception line on stderr does not turn the cancel off', async () => {

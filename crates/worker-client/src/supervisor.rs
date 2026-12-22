@@ -49,6 +49,12 @@
 //!   compile that a cancel caught still counts: the import runs to its end.
 //! - **Stale messages.** A message from a worker that was replaced, or about
 //!   a run that already has its answer, changes nothing.
+//! - **A recycle never costs the working worker.** Its replacement boots
+//!   first, as the spare, and takes over only once it is `ready`. The site's
+//!   runtime files have hashed URLs, so a deploy deletes those of a page left
+//!   open: if the replacement fails to load, the active worker carries on,
+//!   recycling stops, and [`Command::ReplacementFailed`] says why. A crash or
+//!   a kill still needs a new worker, and fails as a failed boot.
 
 use crate::protocol::{CrashKind, Engine, EngineInfo, FromWorker, Outcome, RunId, RunOptions, ToWorker};
 use serde::{Deserialize, Serialize};
@@ -189,6 +195,10 @@ pub enum Answer {
     Broken {
         /// The last failure.
         reason: String,
+        /// What the last failure was, if the worker said (`None` for a boot
+        /// timeout). [`CrashKind::Load`] or [`CrashKind::Protocol`] means the
+        /// page names runtime files that are gone or from another deploy.
+        kind: Option<CrashKind>,
     },
 }
 
@@ -248,6 +258,14 @@ pub enum Command {
         ok: bool,
         /// The worker already held the module and skipped the import.
         cached: bool,
+    },
+    /// A worker started to replace the active one failed to load, or spoke
+    /// another protocol: most likely the site was redeployed and the files
+    /// this page names are gone. The active worker carries on and is no
+    /// longer recycled. Sent once.
+    ReplacementFailed {
+        /// What the replacement said.
+        reason: String,
     },
     /// The run's one answer.
     Finished {
@@ -329,7 +347,11 @@ pub struct Supervisor {
     /// When to start a new active worker, after a failed boot; the active
     /// slot is empty until then.
     respawn_at: Option<Millis>,
-    broken: Option<String>,
+    /// Why no worker runs, and the kind of the last failure.
+    broken: Option<(String, Option<CrashKind>)>,
+    /// A recycle's replacement failed to load: the active worker is kept
+    /// for good.
+    recycle_off: bool,
     /// Whether the active worker has answered a run since it booted (the
     /// spare is started only then).
     active_answered: bool,
@@ -350,6 +372,7 @@ impl Supervisor {
             spare_failures: 0,
             respawn_at: None,
             broken: None,
+            recycle_off: false,
             active_answered: false,
         };
         let mut out = Vec::new();
@@ -435,8 +458,11 @@ impl Supervisor {
         let id = self.next_run;
         self.next_run += 1;
         let mut out = Vec::new();
-        if let Some(reason) = &self.broken {
-            out.push(Command::Finished { run: id, answer: Answer::Broken { reason: reason.clone() } });
+        if let Some((reason, kind)) = &self.broken {
+            out.push(Command::Finished {
+                run: id,
+                answer: Answer::Broken { reason: reason.clone(), kind: *kind },
+            });
             return (id, out);
         }
         if let Some((old, _)) = self.waiting.take() {
@@ -540,6 +566,8 @@ impl Supervisor {
                 }
                 if is_active {
                     self.dispatch(now, &mut out);
+                } else {
+                    self.maybe_recycle(now, &mut out);
                 }
             }
             FromWorker::Compiled { run_id, ok, cached } => {
@@ -714,7 +742,7 @@ impl Supervisor {
     }
 
     // Replaces a worker that has compiled or run enough, if it is idle and
-    // no run waits.
+    // no run waits, by a spare that has booted; starts one if there is none.
     fn maybe_recycle(&mut self, now: Millis, out: &mut Vec<Command>) {
         let reached = |limit: Option<u32>, n: u32| limit.is_some_and(|l| n >= l);
         let due = self.active.as_ref().is_some_and(|w| {
@@ -722,8 +750,18 @@ impl Supervisor {
                 && (reached(self.config.recycle_after, w.compiles)
                     || reached(self.config.recycle_after_runs, w.runs))
         });
-        if due && self.waiting.is_none() && self.broken.is_none() {
-            self.replace_active(now, out);
+        if !due || self.waiting.is_some() || self.broken.is_some() || self.recycle_off {
+            return;
+        }
+        match &self.spare {
+            Some(sp) if sp.state == State::Idle => self.replace_active(now, out),
+            // Takes over when it is ready.
+            Some(_) => {}
+            None if self.spare_failures < self.config.max_boot_failures => {
+                let w = self.spawn(now, out);
+                self.spare = Some(w);
+            }
+            None => {}
         }
     }
 
@@ -809,6 +847,12 @@ impl Supervisor {
                 if fatal {
                     self.spare_failures = self.config.max_boot_failures;
                 }
+                // The files it was given are gone or from another deploy;
+                // a recycle would only swap a working worker for that.
+                if matches!(kind, Some(CrashKind::Load | CrashKind::Protocol)) && !self.recycle_off {
+                    self.recycle_off = true;
+                    out.push(Command::ReplacementFailed { reason });
+                }
             }
             // A new spare comes after the next answered run.
             return;
@@ -836,7 +880,7 @@ impl Supervisor {
             out.push(Command::Terminate { worker: old.id });
         }
         self.active_answered = false;
-        self.boot_failed(fatal, reason, out);
+        self.boot_failed(fatal, kind, reason, out);
         if self.broken.is_some() {
             return;
         }
@@ -852,7 +896,7 @@ impl Supervisor {
         }
     }
 
-    fn boot_failed(&mut self, fatal: bool, reason: String, out: &mut Vec<Command>) {
+    fn boot_failed(&mut self, fatal: bool, kind: Option<CrashKind>, reason: String, out: &mut Vec<Command>) {
         self.boot_failures = self.boot_failures.saturating_add(1);
         if fatal || self.boot_failures >= self.config.max_boot_failures {
             let reason = if fatal {
@@ -864,13 +908,13 @@ impl Supervisor {
                 )
             };
             if let Some((run, _)) = self.waiting.take() {
-                out.push(Command::Finished { run, answer: Answer::Broken { reason: reason.clone() } });
+                out.push(Command::Finished { run, answer: Answer::Broken { reason: reason.clone(), kind } });
             }
             if let Some(sp) = self.spare.take() {
                 out.push(Command::Terminate { worker: sp.id });
             }
             self.respawn_at = None;
-            self.broken = Some(reason);
+            self.broken = Some((reason, kind));
         }
     }
 }

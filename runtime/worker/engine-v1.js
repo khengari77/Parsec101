@@ -38,10 +38,19 @@
    * harness empties ex/nonce before the parser runs (files() writes it again
    * for every run), and the nonce is never typed into the REPL, whose
    * history file a parser could read (runtime.js, harnessMain), so a parser
-   * that gets IO past the guard can't learn it either. The result is the last line that ends with the end
-   * marker, from its last begin marker. A line with the begin marker and no
-   * end marker means the parser threw while the harness printed: a runtime
-   * error, never a partial result.
+   * that gets IO past the guard can't print the markers itself. It can still
+   * print into the line between two examples, which the harness prints one
+   * at a time, inside the genuine markers; only the version is checked
+   * here, so rows printed that way are not refused.
+   *
+   * The result is the last line that ends with the end marker, from its last
+   * begin marker. A line with the begin marker and no end marker is a run
+   * the harness didn't finish. A parser that throws doesn't cause one: its
+   * example gets status exception and the harness goes on. Only an
+   * interrupt or a crash stops the harness midway, and neither gets here:
+   * a cancel is answered before this is called, and a crash (a stack
+   * overflow too) ends the worker. Such a line is still a runtime error,
+   * never a partial result.
    * @param {string[]} lines what `Harness.main` printed
    * @param {string} nonce
    * @returns {{ phase: 'run', json: string } | { phase: 'runtime-error', message: string, output: string[] }}

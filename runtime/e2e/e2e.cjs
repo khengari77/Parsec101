@@ -198,13 +198,16 @@ function serve() {
   check('the crash started a new worker', (await spawned()) - beforeCrash === 1, (await spawned()) - beforeCrash);
   await drop('deep');
 
-  // Recycling: after 2 compiles the idle worker is replaced, and the next run
-  // is answered by the new one.
+  // Recycling: after 2 compiles the idle worker is replaced once its
+  // replacement has booted (kept meanwhile, so a replacement that can't load
+  // never costs it), and the next run is answered by the new one.
   await page.evaluate((t) => /** @type {any} */ (globalThis).p101.make('rc', { runTimeout: t, recycleAfter: 2 }), RUN_TIMEOUT);
   const rc1 = await run('rc', good, ['123']);
   const rc2 = await run('rc', good + '\n-- edited\n', ['123']);
   const rcStatus = await page.evaluate(() => /** @type {any} */ (globalThis).p101.status('rc'));
-  check('after 2 compiles the worker is replaced', rc1.answer.answer === 'done' && rc2.answer.answer === 'done' && rcStatus === 'booting', { rc1: rc1.answer, rc2: rc2.answer, rcStatus });
+  const rcWorkers = await page.evaluate(() => /** @type {any} */ (globalThis).p101.workers('rc'));
+  await page.waitForFunction(() => /** @type {any} */ (globalThis).p101.workers('rc') === 1, undefined, { timeout: 60000 });
+  check('after 2 compiles the worker is replaced once the new one is ready', rc1.answer.answer === 'done' && rc2.answer.answer === 'done' && rcStatus === 'idle' && rcWorkers === 2, { rc1: rc1.answer, rc2: rc2.answer, rcStatus, rcWorkers });
   const rc3 = await run('rc', good, ['123', 'x']);
   check(`a recycled runtime answers the next run (${Math.round(rc3.ms)} ms)`, rc3.answer.outcome?.json === refJson, rc3.answer);
   record('afterRecycleMs', rc3.ms);

@@ -324,7 +324,7 @@ fn another_protocol_breaks_at_once() {
     let out = s.worker_error(10, 1, CrashKind::Protocol, "the worker speaks protocol 2".into());
     assert!(spawned(&out).is_empty());
     assert!(
-        matches!(&finished(&out)[..], [(r, Answer::Broken { reason })] if *r == a && reason.contains("protocol 2"))
+        matches!(&finished(&out)[..], [(r, Answer::Broken { reason, kind: Some(CrashKind::Protocol) })] if *r == a && reason.contains("protocol 2"))
     );
     assert_eq!(s.status(), Status::Broken);
 }
@@ -428,8 +428,9 @@ fn a_worker_that_ran_enough_is_replaced_even_without_compiles() {
     let (c, _) = s.run(60, req("c"));
     s.cancel(65, c);
     let out = s.message(70, 1, cancelled(c));
-    assert_eq!(terminated(&out), vec![1]);
     assert_eq!(spawned(&out), vec![2]);
+    let out = s.message(900, 2, ready());
+    assert_eq!(terminated(&out), vec![1]);
 }
 
 #[test]
@@ -442,11 +443,14 @@ fn by_default_a_worker_that_only_ran_examples_is_replaced_after_500_runs() {
         let (r, _) = s.run(i * 10, req("a"));
         let out = s.message(i * 10 + 5, 1, result(r));
         if i < 500 {
-            assert!(terminated(&out).is_empty(), "replaced after {i} runs");
+            assert!(spawned(&out).is_empty(), "replaced after {i} runs");
         } else {
-            assert_eq!(terminated(&out), vec![1]);
+            // The replacement boots first, and takes over once ready.
+            assert_eq!(spawned(&out), vec![2]);
+            assert!(terminated(&out).is_empty());
         }
     }
+    assert_eq!(terminated(&s.message(10_000, 2, ready())), vec![1]);
 }
 
 #[test]
@@ -473,14 +477,90 @@ fn a_worker_that_compiled_enough_is_replaced_when_idle_with_nothing_waiting() {
     let out = s.message(80, 1, result(b));
     assert_eq!(posted_runs(&out), vec![(1, c)]);
     assert!(terminated(&out).is_empty());
-    // c only ran the harness (no compile); now the worker is idle and nothing waits.
+    // c only ran the harness (no compile); now the worker is idle and nothing
+    // waits. Its replacement boots first.
     let out = s.message(90, 1, result(c));
-    assert_eq!(terminated(&out), vec![1]);
     assert_eq!(spawned(&out), vec![2]);
-    assert_eq!(s.status(), Status::Booting);
-    let (d, _) = s.run(100, req("d"));
+    assert!(terminated(&out).is_empty());
     let out = s.message(900, 2, ready());
+    assert_eq!(terminated(&out), vec![1]);
+    let (d, out) = s.run(1000, req("d"));
     assert_eq!(posted_runs(&out), vec![(2, d)]);
+}
+
+fn replacement_failed(out: &[Command]) -> Vec<String> {
+    out.iter()
+        .filter_map(|c| match c {
+            Command::ReplacementFailed { reason } => Some(reason.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_recycle_switches_only_once_the_replacement_is_ready() {
+    // A tab left open across a deploy: the page's worker and build URLs are
+    // gone, so the replacement may never load. The worker that works stays
+    // until the one that replaces it has booted.
+    let mut s = booted(Config { recycle_after_runs: Some(1), ..config(Supersede::Cancel, Spare::None) });
+    let (a, _) = s.run(20, req("a"));
+    let out = s.message(30, 1, result(a));
+    assert_eq!(spawned(&out), vec![2]);
+    assert!(terminated(&out).is_empty(), "the old worker is kept while the new one boots");
+    assert_eq!(s.status(), Status::Idle);
+    // Runs go on to the old worker meanwhile.
+    let (b, out) = s.run(40, req("b"));
+    assert_eq!(posted_runs(&out), vec![(1, b)]);
+    // Ready while the old one runs: the switch waits for it to be idle.
+    assert!(terminated(&s.message(50, 2, ready())).is_empty());
+    let out = s.message(60, 1, result(b));
+    assert_eq!(finished(&out).len(), 1);
+    assert_eq!(terminated(&out), vec![1]);
+    assert_eq!(s.workers(), vec![2]);
+    let (c, out) = s.run(70, req("c"));
+    assert_eq!(posted_runs(&out), vec![(2, c)], "no boot to wait for");
+}
+
+#[test]
+fn a_replacement_that_fails_to_load_keeps_the_worker_and_stops_recycling() {
+    let mut s = booted(Config { recycle_after_runs: Some(1), ..config(Supersede::Cancel, Spare::None) });
+    let (a, _) = s.run(20, req("a"));
+    assert_eq!(spawned(&s.message(30, 1, result(a))), vec![2]);
+    let out = s.worker_error(40, 2, CrashKind::Load, "worker error: the worker script did not load".into());
+    assert_eq!(replacement_failed(&out), vec!["worker error: the worker script did not load".to_owned()]);
+    assert_eq!(terminated(&out), vec![2]);
+    assert!(finished(&out).is_empty());
+    assert_eq!(s.workers(), vec![1]);
+    assert_eq!(s.status(), Status::Idle);
+    assert_eq!(s.next_wakeup(), None, "no retry is scheduled");
+    // The next runs are ordinary runs on the old worker, which is no longer
+    // recycled.
+    for t in [100, 200] {
+        let (r, out) = s.run(t, req("b"));
+        assert_eq!(posted_runs(&out), vec![(1, r)]);
+        let out = s.message(t + 10, 1, result(r));
+        assert!(matches!(&finished(&out)[..], [(_, Answer::Done { .. })]));
+        assert!(spawned(&out).is_empty() && terminated(&out).is_empty());
+    }
+    // A crash still needs a new worker; the notice isn't sent again.
+    let (c, _) = s.run(300, req("c"));
+    let out = s.message(310, 1, FromWorker::Crash { kind: CrashKind::Trap, reason: "x".into() });
+    assert!(matches!(&finished(&out)[..], [(r, Answer::Crashed { .. })] if *r == c));
+    assert_eq!(spawned(&out), vec![3]);
+    assert!(replacement_failed(&s.worker_error(320, 3, CrashKind::Load, "404".into())).is_empty());
+}
+
+#[test]
+fn a_replacement_that_times_out_is_retried_after_the_next_run() {
+    // Only a load failure says the files are gone; a slow boot may not.
+    let mut s = booted(Config { recycle_after_runs: Some(1), ..config(Supersede::Cancel, Spare::None) });
+    let (a, _) = s.run(20, req("a"));
+    assert_eq!(spawned(&s.message(30, 1, result(a))), vec![2]);
+    let out = s.tick(30 + 60_000);
+    assert_eq!(terminated(&out), vec![2]);
+    assert!(replacement_failed(&out).is_empty());
+    let (b, _) = s.run(70_000, req("b"));
+    assert_eq!(spawned(&s.message(70_010, 1, result(b))), vec![3]);
 }
 
 #[test]

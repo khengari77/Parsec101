@@ -14,7 +14,7 @@ Concretely, all of these pass in CI:
 
 1. **Corpus equality.** For each grammar in `spike/grammars/` (date, json, expr, ints) and its examples, the JSON from the runtime in headless Chrome and headless Firefox, driven through the Rust worker client, is byte-identical to what GHC prints for the same harness. `ints` is run but listed as a known difference (32-bit `Int`, #17): it must differ only on inputs above 2^31.
 2. **QuickCheck.** The differential test (`spike/test/Differential.hs`) drives the Phase 2 worker code, not the spike's, and passes on `date`, `json` and `expr` (the full generators, since the MicroHs pin matches GHC on `Double`), with a per-case timeout so a hang fails instead of hanging (#18).
-3. **Runaways and recovery.** `Spin`, `Hog`, `LeftRecursion`, `ManyEmpty` and the `foldr` stack overflow from Phase 0 each end in the documented phase (`timeout`, `crash` with a kind, or `runtime-error`), and the next run returns correct JSON, in both browsers.
+3. **Runaways and recovery.** `Spin`, `Hog`, `LeftRecursion` and a recursion deeper than the stack each end in the documented phase (`timeout`, or `crash` with a kind); `ManyEmpty` gives every example status `exception` in a `run` document, since a parser that throws no longer ends the run; the `foldr` case from Phase 0 runs (`-K4M`); and the next run returns correct JSON, in both browsers. `ci/check-browser.cjs` gives each runaway case the ends it may have.
 4. **Protocol.** Shared fixtures decode the same way in JavaScript and Rust, and a version mismatch is reported, not hung on.
 
 WebKit runs too, but doesn't gate: Playwright's WebKit on Linux is not Safari, so its numbers would mislead.
@@ -123,7 +123,7 @@ Messages from the worker:
 | `result` | `runId`, `phase`, and per phase: `json`, `diagnostics`, `message`, `output`; `timings` | One per run, always, unless the worker dies |
 | `crash` | `kind`, `reason` | The runtime is gone; the client must replace this worker |
 
-Result phases from the worker: `run` (the harness JSON, passed through as a string), `compile` (`diagnostics`: a list of `{ line, column, message }` parsed from MicroHs's error format, plus the raw lines), `runtime-error` (the parser threw: `error`, `undefined`, `head []`), `rejected` (the guard refused the source, with the line and column), `cancelled`.
+Result phases from the worker: `run` (the harness JSON, passed through as a string), `compile` (`diagnostics`: a list of `{ line, column, message }` parsed from MicroHs's error format, plus the raw lines), `runtime-error` (the harness ended without a document; at first this was the parser throwing, `error`, `undefined`, `head []`, which is now an example of status `exception` in a `run` document), `rejected` (the guard refused the source, with the line and column), `cancelled`.
 
 Phases the client adds, as the build plan's contract says: `timeout`, and `crash` with a kind: `oom` (`Out of memory`, `heap exhausted`), `stack` (`stack overflow`), `trap` (a wasm abort such as `unreachable`), `exit`, `boot` (no `ready` within the boot timeout), `load` (the scripts failed to load) or `protocol` (a version the client doesn't speak).
 

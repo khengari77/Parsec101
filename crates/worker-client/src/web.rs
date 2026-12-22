@@ -23,6 +23,9 @@ use wasm_bindgen::prelude::*;
 pub type OnCompiled = Box<dyn FnMut(bool, bool)>;
 /// Called once with the run's answer.
 pub type OnDone = Box<dyn FnOnce(Answer)>;
+/// Called once if a recycle's replacement failed to load
+/// ([`Command::ReplacementFailed`]), with what it said.
+pub type OnReplacementFailed = Box<dyn FnMut(String)>;
 
 struct LiveWorker {
     worker: web_sys::Worker,
@@ -37,6 +40,7 @@ struct Inner {
     workers: HashMap<WorkerId, LiveWorker>,
     compiled: HashMap<RunId, OnCompiled>,
     done: HashMap<RunId, OnDone>,
+    on_replacement_failed: Option<OnReplacementFailed>,
     timer: Option<(f64, Closure<dyn FnMut()>)>,
     /// Commands not yet carried out, and whether `exec` is carrying them out.
     queue: VecDeque<Command>,
@@ -97,6 +101,7 @@ impl Client {
                 workers: HashMap::new(),
                 compiled: HashMap::new(),
                 done: HashMap::new(),
+                on_replacement_failed: None,
                 timer: None,
                 queue: VecDeque::new(),
                 draining: false,
@@ -137,6 +142,12 @@ impl Client {
     pub fn set_config(&self, config: Config) {
         let cmds = self.inner.borrow_mut().sup.set_config(now(), config);
         exec(&self.inner, cmds);
+    }
+
+    /// Sets what to call if a recycle's replacement fails to load (most
+    /// likely, the site was redeployed since the page was opened).
+    pub fn on_replacement_failed(&self, f: OnReplacementFailed) {
+        self.inner.borrow_mut().on_replacement_failed = Some(f);
     }
 
     /// Where the runtime stands.
@@ -214,6 +225,13 @@ fn run_command(inner: &Rc<RefCell<Inner>>, cmd: Command) {
                 if i.done.contains_key(&run) {
                     i.compiled.insert(run, cb);
                 }
+            }
+        }
+        Command::ReplacementFailed { reason } => {
+            let cb = inner.borrow_mut().on_replacement_failed.take();
+            if let Some(mut cb) = cb {
+                cb(reason);
+                inner.borrow_mut().on_replacement_failed.get_or_insert(cb);
             }
         }
         Command::Finished { run, answer } => {

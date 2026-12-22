@@ -117,6 +117,11 @@ struct Sim {
     /// What each run's worker said it ended with, for checking Done answers.
     sent_outcome: BTreeMap<RunId, Outcome>,
     spare_policy: Spare,
+    /// Whether workers are recycled: a recycle boots its replacement before
+    /// it terminates the old worker, so two can be alive without a spare.
+    recycles: bool,
+    /// Whether a ReplacementFailed was sent (at most once).
+    replacement_failed: bool,
     /// Runs the test cancelled.
     user_cancelled: BTreeSet<RunId>,
     /// When each run times out, from when it was sent and the run timeout
@@ -254,6 +259,12 @@ impl Sim {
                         return Err(format!("compiled for {run}, which no live worker runs"));
                     }
                 }
+                Command::ReplacementFailed { .. } => {
+                    if self.replacement_failed {
+                        return Err("ReplacementFailed sent twice".into());
+                    }
+                    self.replacement_failed = true;
+                }
                 Command::Finished { run, answer } => {
                     if !self.requested.contains(&run) {
                         return Err(format!("answer for unknown run {run}"));
@@ -275,7 +286,7 @@ impl Sim {
             }
         }
         let alive = self.workers.values().filter(|w| w.alive).count();
-        let limit = if self.spare_policy == Spare::Warm { 2 } else { 1 };
+        let limit = if self.spare_policy == Spare::Warm || self.recycles { 2 } else { 1 };
         if alive > limit {
             return Err(format!("{alive} workers alive, limit {limit}"));
         }
@@ -441,6 +452,8 @@ fn simulate(session: &Session) -> Check {
         answered: BTreeMap::new(),
         sent_outcome: BTreeMap::new(),
         spare_policy: session.spare,
+        recycles: recycle_after.is_some() || recycle_after_runs.is_some(),
+        replacement_failed: false,
         user_cancelled: BTreeSet::new(),
         deadline: BTreeMap::new(),
         run_timeout: config.run_timeout,

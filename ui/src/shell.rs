@@ -148,6 +148,29 @@ pub fn sync_text(shown: &str, example: Option<&str>) -> Option<String> {
     example.filter(|e| *e != shown).map(str::to_string)
 }
 
+/// A worker that fails to load after one loaded: the site's hashed runtime
+/// files were most likely replaced by a deploy, and only a reload fetches
+/// the new ones.
+pub const UPDATED: &str = "the site was probably updated since this page was opened";
+
+/// A worker that fails to load before any has: the page may be a copy from
+/// the browser's cache that names runtime files a deploy has since deleted.
+pub const MAYBE_UPDATED: &str = "the site may have been updated since this copy of the page was saved";
+
+/// A runtime failure's message, with a hint to reload when the site was
+/// likely updated under the page. `broken`: the runtime can't start (else a
+/// worker crashed). `load`: the failure was the runtime's files not loading,
+/// or a worker of another protocol. `loaded`: a worker loaded on this page.
+#[must_use]
+pub fn with_update_hint(message: &str, broken: bool, load: bool, loaded: bool) -> String {
+    match (broken, load, loaded) {
+        (true, _, true) => format!("{UPDATED} ({message})"),
+        (true, true, false) => format!("{MAYBE_UPDATED} ({message})"),
+        (false, true, true) => format!("{message}; {UPDATED}, reload the page"),
+        _ => message.to_owned(),
+    }
+}
+
 /// The start of `text` for a tab: `n` code points, line breaks as `⏎`,
 /// `…` when cut.
 #[must_use]
@@ -323,5 +346,25 @@ mod tests {
     fn snippets_count_code_points() {
         assert_eq!(snippet("ab\ncd", 10), "ab\u{23ce}cd");
         assert_eq!(snippet("😀😀😀", 2), "😀😀\u{2026}");
+    }
+
+    #[test]
+    fn a_runtime_that_never_loaded_hints_at_a_cached_page() {
+        // A cached index.html names hashed runtime files a deploy deleted:
+        // the first boot fails to load, before any worker has.
+        let m = with_update_hint("worker error: the worker script did not load", true, true, false);
+        assert!(m.starts_with(MAYBE_UPDATED), "{m}");
+        assert!(m.ends_with("(worker error: the worker script did not load)"), "{m}");
+        // A boot that only timed out says nothing of a deploy.
+        assert_eq!(with_update_hint("no ready within 30 s", true, false, false), "no ready within 30 s");
+    }
+
+    #[test]
+    fn a_runtime_that_loaded_before_hints_at_an_update() {
+        assert_eq!(with_update_hint("m", true, false, true), format!("{UPDATED} (m)"));
+        assert_eq!(with_update_hint("m", false, true, true), format!("m; {UPDATED}, reload the page"));
+        // A crash of a worker that loaded is not a deploy's doing.
+        assert_eq!(with_update_hint("m", false, false, true), "m");
+        assert_eq!(with_update_hint("m", false, false, false), "m");
     }
 }

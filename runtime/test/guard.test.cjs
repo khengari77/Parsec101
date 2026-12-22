@@ -113,8 +113,12 @@ test('imports are allowed from a list, not refused from one', () => {
     'Data.Coerce', 'Unsafe.Coerce', 'Control.Exception', 'Data.Typeable', 'Control.Monad.ST_Type', 'Data.IORef',
     'Text.Parsec.Trace', 'Text.Parsec.Trace.Run', 'Text.Parsec.Prim.Internal', 'Harness\'', 'UserParser', 'Foo#']) {
     assert.deepStrictEqual(at(head + 'import ' + m + '\n'), [[3, 8]], m);
-    assert.match(messages(head + 'import ' + m + '\n')[0], /^importing `[^`]+` is not allowed in the playground/, m);
+    assert.match(messages(head + 'import ' + m + '\n')[0], /^importing `[^`]+` isn't on the playground's list of importable modules/, m);
   }
+  // The reason is the list, not what the module does: most of what isn't on
+  // it is pure, only not checked yet.
+  assert.deepStrictEqual(messages(head + 'import Data.Map\n'), ['importing `Data.Map` isn\'t on the playground\'s list of importable modules: '
+    + 'the Prelude, Parsec\'s public modules and some pure modules of base (the list is `ALLOWED` in runtime/worker/guard.js)']);
   for (const m of ['Prelude', 'Text.Parsec', 'Text.Parsec.Expr', 'Text.ParserCombinators.Parsec.Char', 'Data.Char',
     'Data.List', 'Data.Functor.Identity', 'Control.Monad', 'Numeric', 'Text.Printf']) {
     assert.ok(ALLOWED.has(m), m);

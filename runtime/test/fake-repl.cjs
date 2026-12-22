@@ -13,9 +13,10 @@
 // A module containing SLOW makes the harness run until interrupted; one containing THROW makes it throw
 // halfway through the line, as a parser that calls `error` does. One
 // containing SPOOF first prints, on stderr as Debug.Trace does, lines that
-// look like the driver's markers, an exception and a crash. With FAILSERVE
-// the loop stops at once with an exception, and with DIE it ends after
-// each request, as if an interrupt had got past its catch.
+// look like the driver's markers, an exception and a crash. Each example's
+// row is just its input. With FAILSERVE the loop stops at once with an
+// exception, and with DIE it ends after each request, as if an interrupt
+// had got past its catch.
 //
 // With { history: true } it also keeps ~/.mhsi as MicroHs's line editor
 // does: it reads the whole file at each prompt and, when a line ends,
@@ -79,7 +80,7 @@ function fakeRepl(driver, { history = false } = {}) {
       return;
     }
     if (/THROW/.test(src)) driver.onLine('@@BEGIN' + nonce + '@@{"version":1,"examples":[*** Exception: error: "./UserParser.hs",6:10: boom');
-    else driver.onLine('@@BEGIN' + nonce + '@@{"version":1,"examples":' + JSON.stringify(Array.from({ length: Number(files['ex/n']) }, (_, i) => files['ex/' + i])) + '}@@END' + nonce + '@@');
+    else driver.onLine('@@BEGIN' + nonce + '@@{"version":1,"examples":' + JSON.stringify(Array.from({ length: Number(files['ex/n']) }, (_, i) => ({ input: files['ex/' + i] }))) + '}@@END' + nonce + '@@');
     done(false);
   }
 
