@@ -158,7 +158,9 @@ async function context(browser, seed) {
   await entry(p, 'csv').waitFor({ timeout: 5000 });
   await quiet(p);
   check('create: csv is listed under Your grammars, selected', (await entry(p, 'csv').getAttribute('aria-current')) === 'true' && (await p.locator('[data-testid="mine-list"]').isVisible()));
-  check('create: the entry shows its name and a mine tag', /csv\s*mine/.test(await entry(p, 'csv').innerText()), await entry(p, 'csv').innerText());
+  // textContent: while the row has the focus the tag steps aside for the ×.
+  const tag = await entry(p, 'csv').locator('.p101-list-item-meta').textContent();
+  check('create: the entry shows its name and a mine tag', (await entry(p, 'csv').locator('.p101-mine-name').textContent()) === 'csv' && tag === 'mine', tag);
   check('create: the focus is on the new entry', (await focused(p)) === 'mine:csv', await focused(p));
   check('create: the button is back for the next one', (await field(p).count()) === 0 && (await newButton(p).isVisible()));
   check('create: no built-in is selected', (await gallery(p).locator('button.p101-list-item[aria-current="true"]:not([data-mine])').count()) === 0);
