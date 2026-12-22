@@ -1,5 +1,9 @@
 module EmitBench where
 
+-- The e_<way>, w_<way> and enc_<encoder> names are the ways listed below, as
+-- spike/bench/emit-cost.cjs calls them.
+{- HLINT ignore "Use camelCase" -}
+
 -- The ways the harness could write its result, for spike/bench/emit-cost.cjs,
 -- which loads this module into the REPL of a web build next to UserParser.hs
 -- and the ex/ files of a run. Each e_<way> writes the same document as
@@ -24,7 +28,7 @@ module EmitBench where
 --   e2    UTF-8 bytes, hPutBuf stdout. Wrong past ASCII, as c
 
 import Control.Exception (evaluate, onException)
-import Control.Monad (void, when)
+import Control.Monad (void, when, zipWithM_)
 import qualified Data.ByteString as BS
 import Data.ByteString.Internal (packUTF8)
 import Data.Char (isSpace, ord)
@@ -71,7 +75,7 @@ stream out = do
             { runLimit = if limit <= 0 then Nothing else Just limit
             , runTrace = defaultTraceOptions { traceCap = cap, traceTokens = tokens /= 0 } }
   out ("@@BEGIN" ++ nonce ++ "@@{\"version\":1,\"phase\":\"run\",\"examples\":[")
-  sequence_ (zipWith (\sep i -> out sep >> runExample o parser i >>= out) ("" : repeat ",") inputs)
+  zipWithM_ (\sep i -> out sep >> runExample o parser i >>= out) ("" : repeat ",") inputs
   out ("]}@@END" ++ nonce ++ "@@\n")
   where
     rd f = do s <- readFile ("ex/" ++ f); _ <- evaluate (length s); return s
@@ -135,7 +139,7 @@ e_d = do
   hClose h
   fileDone
 e_e = hFlush stdout >> stream (writeFd1 . utf8)
-e_e2 = stream (\ s -> let b = utf8 s in BS.useAsCStringLen b (\ (p, l) -> hPutBuf stdout p l)) >> hFlush stdout
+e_e2 = stream (\ s -> let b = utf8 s in BS.useAsCStringLen b (uncurry (hPutBuf stdout))) >> hFlush stdout
 
 -- The document, built whole and forced.
 built :: IO [String]
@@ -163,7 +167,7 @@ w_d = builtBytes >>= \ bs -> timed $ do
   hClose h
   fileDone
 w_e = builtBytes >>= \ bs -> timed (hFlush stdout >> mapM_ writeFd1 bs)
-w_e2 = builtBytes >>= \ bs -> timed (mapM_ (\ b -> BS.useAsCStringLen b (\ (p, l) -> hPutBuf stdout p l)) bs >> hFlush stdout)
+w_e2 = builtBytes >>= \ bs -> timed (mapM_ (\ b -> BS.useAsCStringLen b (uncurry (hPutBuf stdout))) bs >> hFlush stdout)
 
 -- The encoding alone, of the whole document in one piece.
 encWith :: (String -> BS.ByteString) -> IO ()

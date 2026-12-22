@@ -2,4 +2,5 @@
 # modules that only MicroHs can compile, and test inputs that are not programs.
 # (parsec-traced/ is left out by ci/haskell-check.sh itself: it is built as a package.)
 spike/hs/P101Driver.hs
+spike/bench/EmitBench.hs
 crates/*/tests/corpus/*
