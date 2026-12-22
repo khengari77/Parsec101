@@ -206,13 +206,31 @@ else (async () => {
 
   // A session of test-string edits keeps nothing: the driver used to hold
   // every line the REPL ever printed, a whole trace document for each run.
+  // They also give the REPL nothing to compile: the serve loop reads one
+  // request line for each.
   let kept = 0;
+  await run(good, ['123', 'x']);
+  /** @type {string[]} */
+  const typed = [];
+  let recording = true;
+  const typeText = h.driver.type.bind(h.driver);
+  h.driver.type = (/** @type {string} */ t) => { if (recording) typed.push(t); typeText(t); };
+  let editMs = 0;
   for (let i = 0; i < 20; i++) {
+    const t0 = performance.now();
     const r = await run(good, ['123' + i, 'x']);
+    editMs += performance.now() - t0;
     if (r.phase !== 'run') { check('a test-string edit runs', false, r); break; }
     kept = Math.max(kept, h.driver.lines.reduce((/** @type {number} */ n, /** @type {string} */ l) => n + l.length, 0));
   }
+  recording = false;
   check(`20 test-string edits leave no printed lines behind (${kept} characters)`, kept === 0, kept);
+  check(`20 test-string edits type only request lines (${Math.round(editMs / 20)} ms each)`, typed.length === 20 && typed.every((t) => /^r[0-9a-f]{16}\n$/.test(t)), typed.slice(0, 3));
+  // Ctrl-C while the loop waits for a request is only a character to it.
+  h.driver.interrupt();
+  await sleep(100);
+  const idle = await run(good, ['123', 'x']);
+  check('a Ctrl-C between runs leaves the next run alone', idle.phase === 'run' && idle.json === ref.json, idle);
   // MicroHs reads and rewrites all of its history file for every line typed.
   const history = /** @type {any} */ (globalThis).Module.FS.readFile('/home/web_user/.mhsi').length;
   check(`the REPL's history file stays empty (${history} bytes)`, history === 0, history);

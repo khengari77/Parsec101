@@ -36,6 +36,76 @@
   /** @param {string} s */
   const wellFormed = (s) => s.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
 
+  // The serve loop: `Serve.serve Harness.main "<token>"` runs Harness.main
+  // once for each request line, all inside one REPL evaluation, so a run
+  // whose module is already compiled pays no compile: the REPL compiles
+  // every line it is given, which costs 1 to 3 s, far more than most runs
+  // take. It belongs to the runtime, not the engine: it only needs an
+  // action to run, and GHC (ci/golden.sh) can't link GETRAW. It doesn't
+  // import Harness, so the REPL compiles it once, not again on every edit
+  // of the user's module (that cost each import about 500 ms).
+  //
+  // It prints @@READY<token>@@, then reads lines from the REPL's input
+  // (Haskell's stdin is at its end in the web build; GETRAW reads the bytes
+  // _set_input_char gives, one per call). `r<tok>` runs the harness between
+  // @@RUN<tok>@@ and @@DONE<tok>@@; any other line ends the loop, back at the
+  // REPL's prompt. Ctrl-C raises UserInterrupt only while GETRAW isn't
+  // waiting for input; one that comes while it waits is just the character
+  // 3, which the reader drops. For the waits on ex/cancel, see harnessMain.
+  const SERVE = `module Serve (serve) where
+
+import Control.Exception
+import Data.Maybe (isJust)
+import Data.Typeable (cast)
+import System.IO
+
+foreign import ccall "GETRAW" c_getRaw :: IO Int
+
+serve :: IO () -> String -> IO ()
+serve main token = say ("@@READY" ++ token ++ "@@") >> loop
+  where
+    loop = do
+      l <- request
+      case l of
+        'r' : t -> one main t >> loop
+        _ -> return ()
+
+request :: IO String
+request = go []
+  where
+    go acc = do
+      c <- c_getRaw
+      if c == 10 || c < 0 then return (reverse acc)
+      else if c < 32 then go acc
+      else go (toEnum c : acc)
+
+one :: IO () -> String -> IO ()
+one main t = do
+  _ <- attempt $ do
+    r <- attempt (say ("@@RUN" ++ t ++ "@@") >> main >> waitCancel)
+    case r of
+      Left e | not (isAsync e) -> say ("*** Exception: " ++ displayException e) >> waitCancel
+      _ -> return ()
+  say ("@@DONE" ++ t ++ "@@")
+
+say :: String -> IO ()
+say s = putStrLn s >> hFlush stdout
+
+waitCancel :: IO ()
+waitCancel = do
+  c <- readFile "ex/cancel"
+  if c == "1" then waitCancel else return ()
+
+attempt :: IO a -> IO (Either SomeException a)
+attempt = try
+
+-- As in Text.Parsec.Trace.Run: MicroHs raises its AsyncExceptions without
+-- the SomeAsyncException around them.
+isAsync :: SomeException -> Bool
+isAsync e@(SomeException x) =
+  isJust (fromException e :: Maybe SomeAsyncException) || isJust (cast x :: Maybe AsyncException)
+`;
+
   class Runtime {
     /**
      * @param {{ driver: any, engine: Engine, harness: string,
@@ -59,6 +129,22 @@
       // leave the extra ex/<i> files, and their bytes, in memory.
       /** @type {Set<string>} */
       this.written = new Set();
+      // The serve loop of the module compiled now, once a run has started
+      // it: `ready` resolves with null once it reads requests, or with what
+      // the REPL printed instead.
+      /** @type {{ ready: Promise<string[] | null> } | null} */
+      this.serving = null;
+      // Whether the REPL has imported Serve.
+      this.serveImported = false;
+    }
+
+    // Types the serve loop (SERVE). It is compiled as any line the REPL is
+    // given, so this is the one per-expression cost a module pays.
+    serve() {
+      const READY = '@@READY' + newNonce() + '@@';
+      const ready = this.driver.open('Serve.serve Harness.main "' + READY.slice(7, -2) + '"')
+        .then((/** @type {string[]} */ out) => (out[out.length - 1] === READY ? null : out));
+      this.serving = { ready };
     }
 
     /**
@@ -89,7 +175,7 @@
         // Harness.hs is written again each run: the user's code runs with
         // IO if it gets past the guard, and could have overwritten it. The
         // same bytes don't make the REPL recompile (it checks by MD5).
-        const files = Object.assign({ 'UserParser.hs': req.source, 'Harness.hs': this.harness, 'ex/cancel': '0' }, this.engine.files(req, nonce));
+        const files = Object.assign({ 'UserParser.hs': req.source, 'Harness.hs': this.harness, 'Serve.hs': SERVE, 'ex/cancel': '0' }, this.engine.files(req, nonce));
         for (const k of Object.keys(files)) files[k] = wellFormed(files[k]);
         this.driver.writeFiles(files);
         this.driver.removeFiles([...this.written].filter((k) => !(k in files)));
@@ -101,10 +187,19 @@
         // by MD5 and recompile only what changed. It also makes the REPL
         // rebuild its type-checking state for the next expression, which
         // costs about as much as compiling the module, so when only the
-        // examples changed it is skipped.
+        // examples changed it is skipped, and the serve loop that the last
+        // import started runs the harness again.
         if (this.compiledSource !== req.source) {
           this.compiledSource = null;
-          const out = await this.driver.command('import Harness');
+          if (this.serving) { this.serving = null; await this.driver.stop(); }
+          // Serve is imported once, with the first module.
+          /** @type {string[]} */
+          let pre = [];
+          if (!this.serveImported) {
+            pre = await this.driver.command('import Serve');
+            this.serveImported = this.compileVerdict(pre).ok;
+          }
+          const out = pre.concat(await this.driver.command('import Harness'));
           timings.compile = now() - t1;
           // Said even when a cancel came during the import: the import ran
           // to its end, and the client counts compiles to recycle a REPL
@@ -124,51 +219,78 @@
         }
         if (run.cancelled) return done(await this.cancelled(run));
         const t2 = now();
-        const out = await this.harnessMain(run, nonce);
+        // A loop that ended (it shouldn't) is started again once.
+        let out = await this.harnessMain(run, nonce);
+        if (out === null && !run.cancelled) out = await this.harnessMain(run, nonce);
         timings.run = now() - t2;
         if (run.cancelled) return done(await this.cancelled(run));
+        if (out === null) return done(this.engine.result([], nonce));
         return done(this.engine.result(out, nonce));
       } finally {
         if (this.current === run) this.current = null;
       }
     }
 
-    // Runs the harness, and makes a cancel interrupt only the user's code.
+    // Runs the harness in the serve loop, and makes a cancel interrupt only
+    // the user's code. Resolves with what the harness printed, or null if
+    // the loop had ended (then the next call starts it again).
     //
     // Ctrl-C sets a flag that MicroHs checks every so often while it
     // evaluates (about every 32 ms), and then throws UserInterrupt wherever
     // it is. The REPL catches exceptions only around evaluating an
     // expression (src/MicroHs/Interactive.hs, evalExpr), not while it
     // imports, compiles or reads a line, and an interrupt that lands there
-    // ends the REPL ("uncaught exception: user interrupt"). So:
-    //  - the command prints a line from inside the evaluation before it
-    //    calls Harness.main, and Ctrl-C is sent only between that line and
-    //    the harness's result, once;
+    // ends the REPL ("uncaught exception: user interrupt"). The loop catches
+    // it for each request, but it also has places where an interrupt would
+    // end it, or land in the next request. So:
+    //  - the loop prints a RUN line, inside its catch, before it calls
+    //    Harness.main, and Ctrl-C is sent only between that line and the
+    //    harness's result, once;
     //  - an interrupt sent just before the harness finishes can still be
-    //    pending when it returns, so the command ends with a wait, still
-    //    inside the evaluation, that loops while ex/cancel says "1" until
-    //    the pending interrupt ends it. The cancel writes "1" before it
-    //    sends Ctrl-C; JavaScript and the wasm share one thread, so the wait
-    //    sees "1" only if Ctrl-C has been sent and wasn't used up yet.
-    // A cancel that comes before the harness starts waits for that line. The
-    // compile before it is usually short, but it can loop (MicroHs's
-    // instance resolution has no depth limit): then only terminating the
-    // worker stops it, which the client does after the cancel's grace.
+    //    pending when it returns, so the request ends with a wait, still
+    //    inside the catch, that loops while ex/cancel says "1" until the
+    //    pending interrupt ends it. The cancel writes "1" before it sends
+    //    Ctrl-C; JavaScript and the wasm share one thread, so the wait sees
+    //    "1" only if Ctrl-C has been sent and wasn't used up yet.
+    // A cancel that comes while the loop is typed and compiled is answered
+    // at once: nothing of the user's runs then, and the loop's compile ends
+    // on its own; the next run waits for it. The import before it is usually
+    // short, but it can loop (MicroHs's instance resolution has no depth
+    // limit): then only terminating the worker stops it, which the client
+    // does after the cancel's grace.
     //
     // Only stdout lines switch user mode on or off. The user's code writes
     // to stderr (Debug.Trace), and the harness prints its result as one
     // stdout line, so the next stdout line after the RUN line is either the
-    // result, ending with END, or the REPL's report of an exception (joined
+    // result, ending with END, or the loop's report of an exception (joined
     // to the harness's half-printed line when the parser threw mid-way).
     /**
      * @param {RunState} run
      * @param {string} nonce
+     * @returns {Promise<string[] | null>}
      */
     async harnessMain(run, nonce) {
-      // The RUN line is typed into the REPL, which saves every line it reads
-      // to ~/.mhsi, so it gets a token of its own: the nonce is never typed
-      // (#32). END is only printed, by the harness.
-      const RUN = '@@RUN' + newNonce() + '@@', END = '@@END' + nonce + '@@';
+      if (!this.serving) this.serve();
+      const serving = /** @type {{ ready: Promise<string[] | null> }} */ (this.serving);
+      /** @type {() => void} */
+      let answer = () => {};
+      const asked = new Promise((resolve) => { answer = () => resolve(null); });
+      run.interruptNow = answer;
+      const failed = await Promise.race([serving.ready, asked]);
+      run.interruptNow = () => {};
+      if (run.cancelled) return [];
+      if (failed) {
+        // It didn't start: what the REPL printed says why. The REPL is back
+        // at its prompt, and the next run imports again.
+        this.serving = null;
+        this.compiledSource = null;
+        await this.driver.stop();
+        return failed;
+      }
+      // The request lines are typed but only the loop reads them, and END is
+      // only printed, by the harness: the nonce is never typed (#32).
+      const token = newNonce();
+      const RUN = '@@RUN' + token + '@@', DONE = '@@DONE' + token + '@@', END = '@@END' + nonce + '@@';
       let inUserCode = false;
       const fire = () => {
         inUserCode = false;
@@ -179,12 +301,15 @@
       this.driver.lineHook = (/** @type {string} */ l, /** @type {boolean} */ err) => {
         if (err) return;
         if (l === RUN) { inUserCode = true; if (run.cancelled) fire(); }
-        else if (l.endsWith(END) || l.includes('*** Exception: ')) inUserCode = false;
+        else if (l.endsWith(END) || l.endsWith(DONE) || l.includes('*** Exception: ')) inUserCode = false;
       };
       try {
-        const wait = 'let { w = readFile "ex/cancel" >>= \\c -> if c == "1" then w else return () } in w';
-        const out = await this.driver.command('putStrLn "' + RUN + '" >> Harness.main >> (' + wait + ')');
-        return out.filter((l) => l !== RUN);
+        const out = await this.driver.send('r' + token, (/** @type {string} */ l) => l.endsWith(DONE));
+        if (out === null) { this.serving = null; return null; }
+        // DONE ends a line of its own, or the half line an interrupt left.
+        const last = out.length - 1;
+        out[last] = out[last].slice(0, -DONE.length);
+        return out.filter((l, i) => l !== RUN && !(i === last && l === ''));
       } finally {
         this.driver.lineHook = null;
         run.interruptNow = () => {};

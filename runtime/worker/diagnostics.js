@@ -1,4 +1,4 @@
-// Turns what the MicroHs REPL prints after `import Harness` into a verdict
+// Turns what the MicroHs REPL prints after `import Serve` into a verdict
 // (did the module compile?) and diagnostics `{ line, column, message }`.
 //
 // MicroHs at the pinned commit prints every MhsError through formatMhsError
@@ -27,7 +27,7 @@
    */
 
   /**
-   * @param {string[]} output what the REPL printed for `import Harness`
+   * @param {string[]} output what the REPL printed for `import Serve`
    * @returns {{ ok: boolean, diagnostics: Diagnostic[] }}
    */
   function compileVerdict(output) {

@@ -39,8 +39,9 @@ test('a good module compiles, says so first, then runs', async () => {
   assert.strictEqual(r.phase, 'run');
   assert.deepStrictEqual(JSON.parse(r.json).examples, ['12', 'x']);
   assert.deepStrictEqual(compiled, [true]);
-  assert.deepStrictEqual(log.filter(notMarker), ['import Harness', 'Harness.main']);
+  assert.deepStrictEqual(log.filter(notMarker), ['import Serve', 'import Harness', 'Serve.serve', 'Harness.main']);
   assert.strictEqual(files['Harness.hs'], '-- harness');
+  assert.match(files['Serve.hs'], /^module Serve \(serve\) where$/m);
   for (const k of ['write', 'compile', 'run', 'total']) assert.strictEqual(typeof r.timings[k], 'number', k);
 });
 
@@ -63,7 +64,7 @@ test('a run with fewer test strings removes the ex/<i> files an earlier run left
   assert.deepStrictEqual(Object.keys(files).filter((k) => /^ex\/\d+$/.test(k)), ['ex/0']);
   await run(runtime, { runId: 3, source: GOOD, examples: [] });
   assert.deepStrictEqual(Object.keys(files).filter((k) => /^ex\/\d+$/.test(k)), []);
-  for (const k of ['ex/n', 'ex/limit', 'ex/nonce', 'ex/cap', 'ex/tokens', 'ex/cancel', 'UserParser.hs', 'Harness.hs']) assert.ok(k in files, k);
+  for (const k of ['ex/n', 'ex/limit', 'ex/nonce', 'ex/cap', 'ex/tokens', 'ex/cancel', 'UserParser.hs', 'Harness.hs', 'Serve.hs']) assert.ok(k in files, k);
 });
 
 test('a lone surrogate is written as U+FFFD, in the source and in test strings', async () => {
@@ -115,6 +116,70 @@ test('an examples-only edit skips the import and says the module was already com
   assert.deepStrictEqual(log.filter(notMarker), ['Harness.main']);
 });
 
+test('an examples-only edit types one request line, not an expression to compile', async () => {
+  // The REPL compiles each expression it is given, 1 to 3 s even for one
+  // that only calls Harness.main; the serve loop runs the harness for a
+  // line it reads itself.
+  const { runtime, driver } = setup();
+  await run(runtime, { runId: 1, source: GOOD, examples: ['1'] });
+  /** @type {string[]} */
+  const typed = [];
+  const type = driver.type.bind(driver);
+  driver.type = (/** @type {string} */ t) => { typed.push(t); type(t); };
+  for (const [i, ex] of [['2'], ['3', '4']].entries()) {
+    typed.length = 0;
+    const { r } = await run(runtime, { runId: 2 + i, source: GOOD, examples: ex });
+    assert.strictEqual(r.phase, 'run');
+    assert.deepStrictEqual(JSON.parse(r.json).examples, ex);
+    assert.strictEqual(typed.length, 1, JSON.stringify(typed));
+    assert.match(typed[0], /^r[0-9a-f]{16}\n$/);
+  }
+});
+
+test('a cancel while the serve loop is typed answers at once, and the next run uses the loop', async () => {
+  const { runtime, driver, log } = setup();
+  await run(runtime, { runId: 1, source: GOOD, examples: ['1'] });
+  const open = driver.open.bind(driver);
+  driver.open = (/** @type {string} */ l) => { const p = open(l); runtime.cancel(2); return p; };
+  const { r } = await run(runtime, { runId: 2, source: GOOD + '-- edit\n', examples: ['2'] });
+  assert.strictEqual(r.phase, 'cancelled');
+  driver.open = open;
+  log.length = 0;
+  const next = await run(runtime, { runId: 3, source: GOOD + '-- edit\n', examples: ['3'] });
+  assert.strictEqual(next.r.phase, 'run');
+  assert.deepStrictEqual(JSON.parse(next.r.json).examples, ['3']);
+  assert.deepStrictEqual(next.compiled, ['cached']);
+  assert.deepStrictEqual(log.filter(notMarker), ['Harness.main']);
+});
+
+test('a serve loop that ended is started again, and the run still answers', async () => {
+  // DIE ends the loop after each request, as an interrupt that got past its
+  // catch would: the REPL then reads the next request line itself.
+  const { runtime, log } = setup();
+  const die = GOOD + '-- DIE\n';
+  await run(runtime, { runId: 1, source: die, examples: ['1'] });
+  log.length = 0;
+  const { r, compiled } = await run(runtime, { runId: 2, source: die, examples: ['2'] });
+  assert.strictEqual(r.phase, 'run');
+  assert.deepStrictEqual(JSON.parse(r.json).examples, ['2']);
+  assert.deepStrictEqual(compiled, ['cached']);
+  const seen = log.filter(notMarker);
+  assert.match(seen[0], /^r[0-9a-f]{16}$/, 'the REPL read the request');
+  assert.deepStrictEqual(seen.slice(1), ['', 'Serve.serve', 'Harness.main']);
+});
+
+test('a serve loop that fails to start is a runtime error, and the next run imports again', async () => {
+  const { runtime, log } = setup();
+  const { r, compiled } = await run(runtime, { runId: 1, source: GOOD + '-- FAILSERVE\n', examples: ['1'] });
+  assert.strictEqual(r.phase, 'runtime-error');
+  assert.strictEqual(r.message, 'serve failed');
+  assert.deepStrictEqual(compiled, [true]);
+  log.length = 0;
+  const next = await run(runtime, { runId: 2, source: GOOD, examples: ['2'] });
+  assert.strictEqual(next.r.phase, 'run');
+  assert.deepStrictEqual(log.filter(notMarker), ['import Harness', 'Serve.serve', 'Harness.main']);
+});
+
 test('the harness is written again on every run, in case the user\'s code overwrote it', async () => {
   const { runtime, files } = setup();
   await run(runtime, { runId: 1, source: GOOD, examples: [] });
@@ -127,6 +192,8 @@ test('each command ends with its own marker, which is never written to a file', 
   const { runtime, log, files } = setup();
   await run(runtime, { runId: 1, source: GOOD, examples: ['1'] });
   await run(runtime, { runId: 2, source: GOOD + '-- edit\n', examples: ['1'] });
+  // Serve's import, the two of Harness, and the stop of the first module's
+  // serve loop.
   const markers = log.filter((l) => !notMarker(l));
   assert.strictEqual(markers.length, 4);
   assert.strictEqual(new Set(markers).size, 4, 'no marker is used twice');
@@ -163,7 +230,7 @@ test('a runtime error takes the REPL\'s exception, not one the user\'s code prin
 });
 
 test('a compile error gives diagnostics and compiled(false), and the next good module recompiles', async () => {
-  const { runtime } = setup();
+  const { runtime, log } = setup();
   const bad = await run(runtime, { runId: 1, source: GOOD + 'BROKEN\n', examples: ['1'] });
   assert.strictEqual(bad.r.phase, 'compile');
   assert.deepStrictEqual(bad.compiled, [false]);
@@ -174,6 +241,7 @@ test('a compile error gives diagnostics and compiled(false), and the next good m
   const good = await run(runtime, { runId: 3, source: GOOD, examples: ['3'] });
   assert.strictEqual(good.r.phase, 'run');
   assert.deepStrictEqual(good.compiled, [true]);
+  assert.strictEqual(log.filter((l) => l === 'import Serve').length, 1, 'Serve is imported once');
 });
 
 test('a parser that throws while the harness prints is a runtime error with its message', async () => {
@@ -208,7 +276,7 @@ test('cancel of a running harness sends one Ctrl-C, answers cancelled, and a new
   const { r: next, compiled } = await run(runtime, { runId: 2, source: GOOD, examples: ['5'] });
   assert.strictEqual(next.phase, 'run');
   assert.deepStrictEqual(compiled, [true]);
-  assert.deepStrictEqual(log.filter(notMarker), ['import Harness', 'Harness.main']);
+  assert.deepStrictEqual(log.filter(notMarker), ['stop', 'import Harness', 'Serve.serve', 'Harness.main']);
 });
 
 test('after a cancel the same module runs new test strings without importing again', async () => {
@@ -232,7 +300,8 @@ test('after a cancel the same module runs new test strings without importing aga
     runtime.cancel(2);
     assert.strictEqual((await next).phase, 'cancelled', at);
     assert.deepStrictEqual(compiled, ['cached'], at);
-    assert.deepStrictEqual(log.filter(notMarker).filter((l) => l !== '^C'), ['Harness.main'], at);
+    // A cancel during the import comes before the serve loop is typed.
+    assert.deepStrictEqual(log.filter(notMarker).filter((l) => l !== '^C' && l !== 'Serve.serve'), ['Harness.main'], at);
   }
 });
 
@@ -281,14 +350,16 @@ test('no line typed into the REPL carries the nonce', async () => {
   const { runtime, driver, files } = setup();
   /** @type {string[]} */
   const typed = [];
-  const command = driver.command.bind(driver);
-  driver.command = (/** @type {string} */ l) => { typed.push(l); return command(l); };
-  const { r } = await run(runtime, { runId: 1, source: GOOD, examples: ['1'] });
-  assert.strictEqual(r.phase, 'run');
-  const nonce = files['ex/nonce'];
-  assert.match(nonce, /^[0-9a-f]{16}$/);
-  assert.ok(typed.some((l) => l.includes('Harness.main')), JSON.stringify(typed));
-  for (const l of typed) assert.ok(!l.includes(nonce), l);
+  const type = driver.type.bind(driver);
+  driver.type = (/** @type {string} */ t) => { typed.push(t); type(t); };
+  for (const runId of [1, 2]) {
+    const { r } = await run(runtime, { runId, source: GOOD, examples: ['1'] });
+    assert.strictEqual(r.phase, 'run');
+    const nonce = files['ex/nonce'];
+    assert.match(nonce, /^[0-9a-f]{16}$/);
+    for (const l of typed) assert.ok(!l.includes(nonce), l);
+  }
+  assert.ok(typed.some((l) => l.includes('Serve.serve')), JSON.stringify(typed));
 });
 
 test('the harness output given to the engine leaves out the start line', async () => {
