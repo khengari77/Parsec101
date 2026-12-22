@@ -19,6 +19,7 @@ pub fn visible(top: f64, height: f64, row: f64, len: usize, overscan: usize) -> 
     let finite = |x: f64| if x.is_finite() { x } else { 0.0 };
     let (top, height) = (finite(top), finite(height).max(0.0));
     // `as` saturates, and a row above the list's top is row 0.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped to 0..=len")]
     let index = |rows: f64| (rows.max(0.0) as usize).min(len);
     let first = index((top / row).floor());
     let end = index(((top + height) / row).ceil()).max(first);
