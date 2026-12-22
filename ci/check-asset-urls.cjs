@@ -19,12 +19,19 @@
 //    such as wasm-bindgen's snippets/<crate>-<id>/, doesn't count: the hash
 //    must be the content's, so the file can be cached as immutable
 //  - every integrity="sha..." in index.html matches its file
+//  - _headers (ui/scripts/site-headers.cjs), read as Cloudflare reads it
+//    (ci/headers-file.cjs), gives each served path exactly one Cache-Control:
+//    "public, max-age=31536000, immutable" if its URL carries its content
+//    hash, else "no-cache"; .wasm is application/wasm; every path is nosniff;
+//    there is no COOP/COEP (the app needs no cross-origin isolation), no CSP
+//    header if index.html has a CSP <meta>, and no rule that matches nothing
 // contentHashed(site) lists the files whose URLs carry their content hashes:
 // the ones a host may cache forever (ui/scripts/site-headers.cjs).
 // Usage: node ci/check-asset-urls.cjs SITE
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const headersFile = require('./headers-file.cjs');
 
 const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex');
 
@@ -143,12 +150,59 @@ function check(site) {
     else if (sri(path.join(site, rel), algorithm) !== digest) problems.push(`index.html: the integrity for ${url} doesn't match ${rel}`);
   }
 
+  problems.push(...checkHeaders(site, hashed, html));
+
   const expected = { worker: [urls.worker.hash], build: [urls.build.hash, path.basename(urls.harness.url), path.basename(urls['parse-check'].url)] };
   for (const [dir, keep] of Object.entries(expected)) {
     for (const extra of fs.readdirSync(path.join(site, dir)).filter((n) => !keep.includes(n))) {
       problems.push(`${dir}/${extra} is served but no hashed URL names it`);
     }
   }
+  return problems;
+}
+
+const IMMUTABLE = 'public, max-age=31536000, immutable';
+/** The Content-Type a host infers from the extension, for the types we ship. */
+const TYPES = {
+  html: 'text/html', js: 'text/javascript', mjs: 'text/javascript', wasm: 'application/wasm', css: 'text/css',
+  json: 'application/json', txt: 'text/plain', svg: 'image/svg+xml',
+};
+
+/**
+ * What is wrong with the site's _headers, for the files in `hashed` (cached
+ * forever) and every other file (revalidated).
+ * @param {string} site @param {Set<string>} hashed @param {string} html
+ */
+function checkHeaders(site, hashed, html) {
+  const problems = [];
+  const file = path.join(site, '_headers');
+  if (!fs.existsSync(file)) return ['_headers is missing (ui/scripts/site-headers.cjs)'];
+  let rules;
+  try {
+    rules = headersFile.parse(fs.readFileSync(file, 'utf8'));
+  } catch (e) {
+    return [String(/** @type {Error} */ (e).message)];
+  }
+  const used = new Set();
+  const served = files(site).filter((r) => r !== '_headers');
+  const paths = served.map((rel) => [`/${rel}`, rel]);
+  if (served.includes('index.html')) paths.push(['/', 'index.html']);
+  for (const [urlPath, rel] of paths) {
+    const ext = rel.slice(rel.lastIndexOf('.') + 1);
+    const { headers, matched } = headersFile.headersFor(rules, urlPath, TYPES[ext] || 'application/octet-stream');
+    matched.forEach((p) => used.add(p));
+    const want = hashed.has(rel) ? IMMUTABLE : 'no-cache';
+    if (headers['cache-control'] !== want) problems.push(`_headers: ${urlPath} gets Cache-Control "${headers['cache-control']}", not "${want}" (rules ${matched.join(', ')})`);
+    if (ext === 'wasm' && headers['content-type'] !== 'application/wasm') problems.push(`_headers: ${urlPath} gets Content-Type "${headers['content-type']}"`);
+    if (headers['x-content-type-options'] !== 'nosniff') problems.push(`_headers: ${urlPath} has no X-Content-Type-Options: nosniff`);
+    for (const name of ['cross-origin-opener-policy', 'cross-origin-embedder-policy']) {
+      if (headers[name] != null) problems.push(`_headers: ${urlPath} sets ${name}, which the app doesn't need`);
+    }
+    if (headers['content-security-policy'] != null && /http-equiv="Content-Security-Policy"/i.test(html)) {
+      problems.push(`_headers: ${urlPath} sets a CSP header, and index.html has a CSP <meta>; keep it in one place`);
+    }
+  }
+  for (const rule of rules) if (!used.has(rule.pattern)) problems.push(`_headers: the rule ${rule.pattern} matches no file`);
   return problems;
 }
 
@@ -187,7 +241,7 @@ function contentHashed(site, urls) {
   return hashed.sort();
 }
 
-module.exports = { check, contentHashed, fileHash, folderHash, files, integrities, resolveUrl, sri };
+module.exports = { check, checkHeaders, contentHashed, fileHash, folderHash, files, integrities, resolveUrl, sri };
 
 if (require.main === module) {
   const site = process.argv[2];
@@ -198,5 +252,5 @@ if (require.main === module) {
   const problems = check(site);
   for (const p of problems) console.log(`::error::${site}: ${p}`);
   if (problems.length > 0) process.exit(1);
-  console.log(`asset URLs in ${site}: every file of code carries its content hash, and every integrity matches`);
+  console.log(`asset URLs in ${site}: every file of code carries its content hash, every integrity matches, and _headers caches exactly those forever`);
 }

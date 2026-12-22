@@ -15,7 +15,9 @@
 //
 // DIST_DIR is the release site (ui/scripts/dev.sh build --release, or CI's
 // trunk build). It is served from a small server in this script, at --base
-// (default /), which must equal the build's --public-url. CHROME is the
+// (default /), which must equal the build's --public-url, with the headers
+// of the site's _headers applied as Cloudflare applies them
+// (ci/headers-file.cjs), and _headers itself not served. CHROME is the
 // browser's binary (CI: Chrome for Testing); without it Playwright's own.
 // --shots DIR saves a screenshot of the page at each failure.
 // Timeouts are generous: a run that doesn't recompile takes about 4 s on a
@@ -26,6 +28,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
 const { chromium } = require('playwright');
+const headersFile = require('../../ci/headers-file.cjs');
 
 const args = process.argv.slice(2);
 /** @param {string} name */
@@ -80,6 +83,8 @@ const TYPES = {
 /** @returns {Promise<http.Server>} */
 function serve() {
   const root = path.resolve(distDir);
+  const rulesFile = path.join(root, '_headers');
+  const rules = fs.existsSync(rulesFile) ? headersFile.parse(fs.readFileSync(rulesFile, 'utf8')) : [];
   const server = http.createServer((req, res) => {
     const url = new URL(req.url || '/', 'http://x');
     if (!url.pathname.startsWith(base)) { res.writeHead(404).end(); return; }
@@ -87,11 +92,12 @@ function serve() {
     try { rel = decodeURIComponent(url.pathname.slice(base.length)); } catch { res.writeHead(400).end(); return; }
     if (rel === '' || rel.endsWith('/')) rel += 'index.html';
     const file = path.resolve(root, rel);
-    if (!file.startsWith(root + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+    if (!file.startsWith(root + path.sep) || file === rulesFile || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
       res.writeHead(404).end();
       return;
     }
-    res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });
+    const type = TYPES[path.extname(file)] || 'application/octet-stream';
+    res.writeHead(200, headersFile.headersFor(rules, `/${url.pathname.slice(base.length)}`, type).headers);
     fs.createReadStream(file).pipe(res);
   });
   return new Promise((resolve) => { server.listen(0, '127.0.0.1', () => resolve(server)); });

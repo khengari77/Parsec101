@@ -6,6 +6,8 @@
 #  - no executables (ELF, #! scripts) and no symlinks
 #  - no files that make a static host run code: Cloudflare _worker.js and
 #    functions/, Netlify and Vercel function folders, .htaccess, server.*
+#  - _headers at the top is allowed: header rules, not code, which the host
+#    reads and doesn't serve (ui/scripts/site-headers.cjs writes it)
 # and, when MAX_BROTLI is given, that the whole bundle fits that many bytes
 # after brotli -q 11. A site (DIR has an index.html) must also have
 # THIRD_PARTY_NOTICES.txt listing every third-party component it holds: the
@@ -29,6 +31,7 @@ while IFS= read -r -d '' path; do
     */_worker.js|*/_routes.json|/functions/*|*/netlify/functions/*|/api/*|*/.htaccess|*/server.*|*/.vercel/*|*/.netlify/*)
       fail "$rel" "makes a static host run server code"; continue ;;
   esac
+  if [ "$rel" = _headers ]; then continue; fi
   name="$base"
   case "$name" in *.br|*.gz) name="${name%.*}" ;; esac
   case "${name##*.}" in

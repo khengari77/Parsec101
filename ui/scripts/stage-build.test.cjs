@@ -153,3 +153,27 @@ test('a snippet that imports a relative path is refused, since moving it would b
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('_headers caches exactly the hashed files forever, and check-asset-urls refuses a rule that would break that', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'p101-stage-'));
+  try {
+    const site = path.join(dir, 'site');
+    stage(dir, 'wasm one', 'checker one', 'editor one');
+    const rules = fs.readFileSync(path.join(site, '_headers'), 'utf8');
+    assert.match(rules, /^\/ui-[0-9a-f]{16}_bg\.wasm\n {2}! Cache-Control\n {2}Cache-Control: public, max-age=31536000, immutable\n {2}Content-Type: application\/wasm$/m);
+    assert.deepStrictEqual(check(site), []);
+    const refused = (text, why) => {
+      fs.writeFileSync(path.join(site, '_headers'), text);
+      assert.match(check(site).join('\n'), why);
+    };
+    refused(rules.replace('  ! Cache-Control\n', ''), /gets Cache-Control "no-cache, public, max-age=31536000, immutable"/);
+    refused(`${rules}/fixtures/*\n  ! Cache-Control\n  Cache-Control: public, max-age=31536000, immutable\n`, /\/fixtures\/.* gets Cache-Control "public, max-age=31536000, immutable", not "no-cache"/);
+    refused(rules.replace('  X-Content-Type-Options: nosniff\n', ''), /no X-Content-Type-Options/);
+    refused(`${rules}/gone.js\n  X-A: 1\n`, /the rule \/gone\.js matches no file/);
+    refused(`${rules}/*\n  Cross-Origin-Embedder-Policy: require-corp\n`, /sets cross-origin-embedder-policy/);
+    fs.rmSync(path.join(site, '_headers'));
+    assert.match(check(site).join('\n'), /_headers is missing/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
