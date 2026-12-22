@@ -23,6 +23,9 @@ use wasm_bindgen::JsCast;
 
 /// How long a remove button asks "Remove?" before it is a × again.
 const CONFIRM: Duration = Duration::from_secs(3);
+/// A second press this soon (ms) after the one that asked is the same
+/// gesture (a double-click), not the answer: it doesn't remove.
+const SAME_PRESS_MS: f64 = 400.0;
 
 /// What a click loads.
 enum Pick {
@@ -203,6 +206,7 @@ fn MineEntry(
 ) -> impl IntoView {
     let confirming = RwSignal::new(false);
     let asks = StoredValue::new(0u32);
+    let asked_at = StoredValue::new(0.0_f64);
     let is_selected = {
         let name = name.clone();
         move || selected.with(|s| s.as_deref() == Some(name.as_str()))
@@ -211,9 +215,12 @@ fn MineEntry(
         let name = name.clone();
         move |_| {
             if confirming.get_untracked() {
-                remove(name.clone());
+                if js_sys::Date::now() - asked_at.get_value() >= SAME_PRESS_MS {
+                    remove(name.clone());
+                }
                 return;
             }
+            asked_at.set_value(js_sys::Date::now());
             confirming.set(true);
             asks.update_value(|n| *n += 1);
             let mine = asks.get_value();

@@ -3,11 +3,11 @@
 // The button under the examples turns into a name field (Esc puts it back,
 // a bad name keeps it open and says why); Enter loads a starter grammar that
 // runs, listed under "Your grammars"; its edits come back after another
-// grammar is clicked and after a reload; remove asks "Remove?" first; a
-// stored list that doesn't read is kept under p101-mine-bad. The "Saved in
-// this browser only" note is shown. Two tabs keep each other's grammars.
-// A grammar put back on screen (Restore, a link) is selected again.
-// No page or console errors.
+// grammar is clicked and after a reload; remove asks "Remove?" first (a
+// double-click doesn't answer it); a stored list that doesn't read is kept
+// under p101-mine-bad. The "Saved in this browser only" note is shown. Two
+// tabs keep each other's grammars. A grammar put back on screen (Restore,
+// a link) is selected again. No page or console errors.
 // --shots DIR saves the rail in the light and the dark theme at each step.
 'use strict';
 /* global document -- used only in the functions that run in the page */
@@ -95,11 +95,14 @@ async function create(p, name) {
   await p.keyboard.press('Enter');
   await expect(`${name} is made and selected`, () => entry(p, name).getAttribute('aria-current').catch(() => null), (c) => c === 'true');
 }
+// The press that removes comes this long after the one that asks: one sooner is a double-click, and doesn't count.
+const pressGap = 600;
 const removeButton = (p, name) => p.locator(`[data-panel="gallery"] .p101-mine-row:has([data-mine="${name}"]) [data-testid="mine-remove"]`);
 /** Removes `name` with two presses of its ×. */
 async function removeByTwoPresses(p, name) {
   await removeButton(p, name).click();
   await expect(`${name}: the × asks "Remove?"`, () => removeButton(p, name).innerText(), (t) => t.includes('Remove?'));
+  await sleep(pressGap);
   await removeButton(p, name).click();
   await expect(`${name}: a second press removes it`, () => entry(p, name).count(), (n) => n === 0);
 }
@@ -243,7 +246,7 @@ async function firstVisit({ p, site }) {
   await p.mouse.move(0, 0);
   await shot(p, '4-list');
 
-  // 7. Remove asks first, forgets after 3 s, and then removes.
+  // 7. Remove asks first, forgets after 3 s, isn't answered by a double-click, and then removes.
   const remove = gallery(p).locator('[data-testid="mine-remove"]').first();
   await remove.click();
   await expect('remove: the × asks "Remove?", csv still listed',
@@ -254,10 +257,14 @@ async function firstVisit({ p, site }) {
   await p.waitForTimeout(2000);
   check('remove: 2 s on it still asks', (await remove.innerText()).includes('Remove?'));
   await expect('remove: after 3 s it is a × again', () => remove.innerText(), (t) => !t.includes('Remove?'), 3000);
+  await remove.dblclick();
+  await expect('remove: a double-click asks "Remove?" again, csv still listed',
+    async () => ({ text: await remove.innerText(), csv: await entry(p, 'csv').count() }),
+    (v) => v.text.includes('Remove?') && v.csv === 1);
+  await sleep(pressGap);
+  check('remove: the double-click removed nothing', (await entry(p, 'csv').count()) === 1 && 'csv' in (await mine(p)), await mine(p));
   await remove.click();
-  await expect('remove: the first press asks again', () => remove.innerText(), (t) => t.includes('Remove?'));
-  await remove.click();
-  await expect('remove: a second press removes it, the focus on the button',
+  await expect('remove: a press after it removes csv, the focus on the button',
     async () => ({ csv: await entry(p, 'csv').count(), focused: await focused(p) }),
     (v) => v.csv === 0 && v.focused === 'new-grammar');
   check('remove: the screen keeps the grammar', (await source(p)).startsWith('-- AGAIN'));
