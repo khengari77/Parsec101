@@ -7,7 +7,8 @@
 // double-click doesn't answer it); a stored list that doesn't read is kept
 // under p101-mine-bad. The "Saved in this browser only" note is shown. Two
 // tabs keep each other's grammars. A grammar put back on screen (Restore,
-// a link) is selected again. No page or console errors.
+// a link) is selected again. A click on the selected grammar keeps an edit
+// not yet saved. No page or console errors.
 // --shots DIR saves the rail in the light and the dark theme at each step.
 'use strict';
 /* global document -- used only in the functions that run in the page */
@@ -357,6 +358,20 @@ async function putBack({ p }) {
   await expect('put back: and an edit lands in csv', async () => (await mine(p)).csv?.slice(0, 18), (t) => t === '-- LINKED\n-- AGAIN');
 }
 
+// Autosave saves 500 ms after the last edit: an edit still on screen after this was not reverted by a save of an older screen.
+const pastAutosave = () => sleep(1500);
+
+/** 11. A click on the grammar that is already selected, right after an edit, keeps the edit. */
+async function reclick({ p }) {
+  await create(p, 'csv');
+  await edit(p, '-- QUICK\n');
+  await entry(p, 'csv').click();
+  await pastAutosave();
+  check('re-click: the edit is still on screen', (await source(p)).startsWith('-- QUICK'), (await source(p)).slice(0, 30));
+  check('re-click: and saved into csv', (await mine(p)).csv?.startsWith('-- QUICK'), (await mine(p)).csv?.slice(0, 30));
+  check('re-click: csv is still selected', (await current(p)) === 'csv');
+}
+
 (async () => {
   const server = await serve();
   const site = `http://127.0.0.1:${server.address().port}/`;
@@ -367,6 +382,7 @@ async function putBack({ p }) {
     { seed: 'not json', label: 'bad', run: badList },
     { seed: null, label: 'first tab', run: twoTabs },
     { seed: null, label: 'put back', run: putBack },
+    { seed: null, label: 're-click', run: reclick },
   ];
   for (const { seed, label, run } of scenarios) {
     const ctx = await context(browser, seed);

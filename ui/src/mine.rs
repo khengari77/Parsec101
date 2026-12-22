@@ -288,6 +288,12 @@ mod web {
             self.selected.get()
         }
 
+        /// Whether `name` is the selected grammar (untracked).
+        #[must_use]
+        pub fn is_selected(self, name: &str) -> bool {
+            self.selected.with_untracked(|s| s.as_deref() == Some(name))
+        }
+
         /// Why the last write failed (tracked).
         #[must_use]
         pub fn problem(self) -> Option<String> {

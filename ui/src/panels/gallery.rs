@@ -148,6 +148,10 @@ pub fn GalleryPanel() -> impl IntoView {
     let new_button = NodeRef::<html::Button>::new();
     let own = mine.map(|m| {
         let open = move |name: String| {
+            // Already on screen, maybe with an edit autosave hasn't saved yet.
+            if m.is_selected(&name) {
+                return;
+            }
             if let Some(link) = m.link(&name) {
                 load(state, Pick::Mine { name, link, focus: false }, saved, Some(m));
             }
