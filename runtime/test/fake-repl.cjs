@@ -21,6 +21,15 @@
 // With { history: true } it also keeps ~/.mhsi as MicroHs's line editor
 // does: it reads the whole file at each prompt and, when a line ends,
 // writes back what it read plus that line.
+//
+// control.die makes the serve loop end once, as an interrupt that got past
+// its catches would: 'before-done' after the harness, before DONE;
+// 'mid-request' after it read the first 5 bytes of a request, so the REPL
+// reads the rest.
+//
+// While control.holdReady is set, the serve loop's compile doesn't end: it
+// prints @@READY only when the test calls control.releaseReady(), as the
+// real one does 1 to 4 s after it is typed.
 'use strict';
 // emscripten's HOME is /home/web_user.
 const HISTORY = '/home/web_user/.mhsi';
@@ -28,7 +37,7 @@ const HISTORY = '/home/web_user/.mhsi';
 /**
  * @param {any} driver the ReplDriver the fake feeds
  * @param {{ history?: boolean }} [opts]
- * @returns {{ Module: any, log: string[], files: Record<string, string>, links: Record<string, string> }}
+ * @returns {{ Module: any, log: string[], files: Record<string, string>, links: Record<string, string>, control: { holdReady: boolean, releaseReady: (() => void) | null, die: 'before-done' | 'mid-request' | null } }}
  */
 function fakeRepl(driver, { history = false } = {}) {
   /** @type {number[]} */
@@ -48,6 +57,9 @@ function fakeRepl(driver, { history = false } = {}) {
   let running = false;
   /** @type {(() => void) | null} */
   let interruptRunning = null;
+
+  /** @type {{ holdReady: boolean, releaseReady: (() => void) | null, die: 'before-done' | 'mid-request' | null }} */
+  const control = { holdReady: false, releaseReady: null, die: null };
 
   // The token of the serve loop while it reads lines.
   /** @type {string | null} */
@@ -94,10 +106,26 @@ function fakeRepl(driver, { history = false } = {}) {
       const src = files['UserParser.hs'] || '';
       if (serving !== null) {
         // The loop reads the line: no echo, nothing saved to the history.
+        if (line.startsWith(':')) { finish(); return; }
         const t = /^r([0-9a-f]+)$/.exec(line);
         if (!t) { log.push('stop'); serving = null; finish(); return; }
+        if (control.die === 'mid-request') {
+          control.die = null;
+          serving = null;
+          driver.onLine('*** Exception: user interrupt');
+          queue.unshift(line.slice(5));
+          finish();
+          return;
+        }
         log.push('Harness.main');
         harness('@@RUN' + t[1] + '@@', () => {
+          if (control.die === 'before-done') {
+            control.die = null;
+            serving = null;
+            driver.onLine('*** Exception: user interrupt');
+            finish();
+            return;
+          }
           driver.onLine('@@DONE' + t[1] + '@@');
           if (/DIE/.test(src)) { serving = null; driver.onLine('*** Exception: user interrupt'); }
           finish();
@@ -119,9 +147,13 @@ function fakeRepl(driver, { history = false } = {}) {
         }
         finish();
       } else if (serve) {
-        if (/FAILSERVE/.test(src)) driver.onLine('*** Exception: serve failed');
-        else { driver.onLine('@@READY' + serve[1] + '@@'); serving = serve[1]; }
-        finish();
+        const ready = () => {
+          if (/FAILSERVE/.test(src)) driver.onLine('*** Exception: serve failed');
+          else { driver.onLine('@@READY' + serve[1] + '@@'); serving = serve[1]; }
+          finish();
+        };
+        if (control.holdReady) control.releaseReady = () => { control.releaseReady = null; ready(); };
+        else ready();
       } else if (/^putStrLn "@@RUN[0-9a-f]*@@" >> Harness\.main >> /.test(line)) {
         harness(/** @type {RegExpMatchArray} */ (line.match(/"(@@RUN[0-9a-f]*@@)"/))[1], (interrupted) => {
           if (interrupted) driver.onLine('*** Exception: user interrupt');
@@ -170,7 +202,7 @@ function fakeRepl(driver, { history = false } = {}) {
     },
   };
   driver.attach(Module);
-  return { Module, log, files, links };
+  return { Module, log, files, links, control };
 }
 
 module.exports = { fakeRepl, HISTORY };

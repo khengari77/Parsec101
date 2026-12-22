@@ -48,14 +48,14 @@
   // It prints @@READY<token>@@, then reads lines from the REPL's input
   // (Haskell's stdin is at its end in the web build; GETRAW reads the bytes
   // _set_input_char gives, one per call). `r<tok>` runs the harness between
-  // @@RUN<tok>@@ and @@DONE<tok>@@; any other line ends the loop, back at the
-  // REPL's prompt. Ctrl-C raises UserInterrupt only while GETRAW isn't
+  // @@RUN<tok>@@ and @@DONE<tok>@@; a line starting with ':' is skipped (the
+  // driver's marker after each request, see ReplDriver.send); any other line
+  // ends the loop, back at the REPL's prompt. Ctrl-C raises UserInterrupt only while GETRAW isn't
   // waiting for input; one that comes while it waits is just the character
   // 3, which the reader drops. For the waits on ex/cancel, see harnessMain.
   const SERVE = `module Serve (serve) where
 
 import Control.Exception
-import Data.Maybe (isJust)
 import Data.Typeable (cast)
 import System.IO
 
@@ -68,6 +68,7 @@ serve main token = say ("@@READY" ++ token ++ "@@") >> loop
       l <- request
       case l of
         'r' : t -> one main t >> loop
+        ':' : _ -> loop
         _ -> return ()
 
 request :: IO String
@@ -79,31 +80,49 @@ request = go []
       else if c < 32 then go acc
       else go (toEnum c : acc)
 
+-- Masked but for the harness and the waits. MicroHs takes a pending
+-- interrupt as soon as anything unmasks, and the end of a catch handler
+-- does (it sets back the masking state its catch began with). Unmasked, an
+-- interrupt still pending when the harness throws would land as the first
+-- stage's handler ends, outside every catch; masked, it lands in the next
+-- stage's restore (real.cjs --serve-mask). None is pending at DONE: each
+-- stage ends with a wait that only the interrupt ends.
 one :: IO () -> String -> IO ()
-one main t = do
-  _ <- attempt $ do
-    r <- attempt (say ("@@RUN" ++ t ++ "@@") >> main >> waitCancel)
-    case r of
-      Left e | not (isAsync e) -> say ("*** Exception: " ++ displayException e) >> waitCancel
-      _ -> return ()
+one main t = mask $ \\restore -> do
+  settle restore (say ("@@RUN" ++ t ++ "@@") >> main) $ \\e ->
+    settle restore (say ("*** Exception: " ++ displayException e)) $ \\_ ->
+      settle restore (return ()) (\\_ -> return ())
   say ("@@DONE" ++ t ++ "@@")
+
+-- Runs io unmasked and then waits for the cancel's interrupt, if one was
+-- sent. Any other exception goes to the handler, which must wait again: io
+-- may have thrown before the interrupt landed.
+settle :: (IO () -> IO ()) -> IO () -> (SomeException -> IO ()) -> IO ()
+settle restore io handler = do
+  r <- attempt (restore (io >> waitCancel))
+  case r of
+    Left e | not (isInterrupt e) -> handler e
+    _ -> return ()
 
 say :: String -> IO ()
 say s = putStrLn s >> hFlush stdout
 
+-- The whole file is read, so readFile closes it now: "0" == "1" stops at
+-- the first character, which would leave it open until a GC finds it.
 waitCancel :: IO ()
 waitCancel = do
   c <- readFile "ex/cancel"
-  if c == "1" then waitCancel else return ()
+  if length c \`seq\` c == "1" then waitCancel else return ()
 
 attempt :: IO a -> IO (Either SomeException a)
 attempt = try
 
--- As in Text.Parsec.Trace.Run: MicroHs raises its AsyncExceptions without
--- the SomeAsyncException around them.
-isAsync :: SomeException -> Bool
-isAsync e@(SomeException x) =
-  isJust (fromException e :: Maybe SomeAsyncException) || isJust (cast x :: Maybe AsyncException)
+-- The cancel's interrupt: Ctrl-C is the only source of UserInterrupt, since
+-- the user's code can't throw. MicroHs raises it without the
+-- SomeAsyncException around it, which fromException looks for.
+isInterrupt :: SomeException -> Bool
+isInterrupt e@(SomeException x) =
+  fromException e == Just UserInterrupt || cast x == Just UserInterrupt
 `;
 
   class Runtime {
@@ -236,8 +255,8 @@ isAsync e@(SomeException x) =
     // the loop had ended (then the next call starts it again).
     //
     // Ctrl-C sets a flag that MicroHs checks every so often while it
-    // evaluates (about every 32 ms), and then throws UserInterrupt wherever
-    // it is. The REPL catches exceptions only around evaluating an
+    // evaluates (about every 32 ms), and then throws UserInterrupt where it
+    // is, at its next check or as soon as anything unmasks. The REPL catches exceptions only around evaluating an
     // expression (src/MicroHs/Interactive.hs, evalExpr), not while it
     // imports, compiles or reads a line, and an interrupt that lands there
     // ends the REPL ("uncaught exception: user interrupt"). The loop catches
@@ -247,11 +266,15 @@ isAsync e@(SomeException x) =
     //    Harness.main, and Ctrl-C is sent only between that line and the
     //    harness's result, once;
     //  - an interrupt sent just before the harness finishes can still be
-    //    pending when it returns, so the request ends with a wait, still
-    //    inside the catch, that loops while ex/cancel says "1" until the
-    //    pending interrupt ends it. The cancel writes "1" before it sends
-    //    Ctrl-C; JavaScript and the wasm share one thread, so the wait sees
-    //    "1" only if Ctrl-C has been sent and wasn't used up yet.
+    //    pending when it returns or throws, so the request ends with a wait,
+    //    still inside the catch, that loops while ex/cancel says "1" until
+    //    the pending interrupt ends it. The cancel writes "1" before it
+    //    sends Ctrl-C; JavaScript and the wasm share one thread, so the wait
+    //    sees "1" only if Ctrl-C has been sent and wasn't used up yet. Every
+    //    way out of the request but that interrupt waits again, so it
+    //    can't land in DONE or in the loop after it; and the request is
+    //    masked outside its catches, so one still pending when a handler
+    //    ends (which unmasks) lands in the next catch, not between them.
     // A cancel that comes while the loop is typed and compiled is answered
     // at once: nothing of the user's runs then, and the loop's compile ends
     // on its own; the next run waits for it. The import before it is usually

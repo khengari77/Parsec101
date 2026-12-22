@@ -155,9 +155,11 @@
 
     // Types one line for the command open() started, and resolves with what
     // was printed up to the first stdout line for which `end` holds, or null
-    // if the command had ended: then the REPL read the line itself (and
-    // echoed it), so this waits for the REPL to be done and ends the open
-    // command too.
+    // if the command ended before it printed that: then this waits for the
+    // REPL to be done and ends the open command too. A marker line follows
+    // `line`, which the command must skip: if the command had ended before
+    // it read `line`, or ends while it reads or runs it, the REPL reads the
+    // marker and echoes it, and only then.
     /**
      * @param {string} line
      * @param {(s: string) => boolean} end
@@ -166,8 +168,9 @@
     async send(line, end) {
       if (!this.opened) throw new Error('ReplDriver: no open command');
       await this.opened;
-      const out = await this.collect(line + '\n', (l) => end(l) || l === PROMPT + line);
-      if (out[out.length - 1] !== PROMPT + line) return out;
+      const marker = newMarker();
+      const out = await this.collect(line + '\n' + marker + '\n', (l) => end(l) || l === PROMPT + marker);
+      if (out[out.length - 1] !== PROMPT + marker) return out;
       await this.stop();
       return null;
     }
