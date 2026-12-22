@@ -20,7 +20,7 @@ import process from 'node:process';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { tokenize, readHeader, localDefs, firstSentence } from '../js/hs-scan.js';
+import { tokenize, readHeader, localDefs, firstSentence, selectImport } from '../js/hs-scan.js';
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export const OUT = path.join(root, 'ui/js/complete-data.js');
@@ -118,27 +118,6 @@ export function resolve(modules, read) {
     return m ? [...m.local.values()].filter((e) => e.parent === t.name) : [];
   };
 
-  /** `names` cut down to an import list's items, or without them (hiding). */
-  const select = (names, items, hiding) => {
-    /** @type {Names} */
-    const out = new Map();
-    for (const it of items) {
-      const keys = [];
-      if (it.upper || it.ns === 'type') {
-        keys.push(`t:${it.name}`);
-        if (hiding || it.ns === 'pattern') keys.push(`v:${it.name}`);
-      } else keys.push(`v:${it.name}`);
-      const t = names.get(`t:${it.name}`);
-      if (t && it.subs === true) for (const [k, e] of names) if (e.parent === t.name && e.origin === t.origin) keys.push(k);
-      if (Array.isArray(it.subs)) for (const s of it.subs) keys.push(`v:${s}`);
-      for (const k of keys) { const e = names.get(k); if (e) out.set(k, e); }
-    }
-    if (!hiding) return out;
-    const rest = new Map(names);
-    for (const k of out.keys()) rest.delete(k);
-    return rest;
-  };
-
   /** What module `name` has in scope: unqualified, and under each qualifier. */
   const scopeOf = (name, m) => {
     /** @type {Map<string, Entity[]>} */
@@ -157,7 +136,7 @@ export function resolve(modules, read) {
     }
     for (const imp of imports) {
       const all = exportsOf(imp.module);
-      const names = imp.items ? select(all, imp.items, imp.hiding) : all;
+      const names = imp.items ? selectImport(all, imp.items, imp.hiding) : all;
       const alias = imp.as || imp.module;
       if (!qual.has(alias)) qual.set(alias, new Map());
       for (const [k, e] of names) {

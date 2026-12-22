@@ -508,6 +508,37 @@ export function readHeader(tokens) {
   return { module, exports, imports, noImplicitPrelude, topCol };
 }
 
+/**
+ * What an import's list lets in from `names`, the module's exports (`v:x` for
+ * values and constructors, `t:T` for types and classes): the items named, or
+ * with `hiding` everything else. `T(..)` brings the names whose `parent` is
+ * T and that come from T's own module; hiding `T` hides a constructor T too.
+ * @template {{ name: string, parent: string, origin: unknown }} E
+ * @param {Map<string, E>} names
+ * @param {Item[]} items
+ * @param {boolean} hiding
+ * @returns {Map<string, E>}
+ */
+export function selectImport(names, items, hiding) {
+  /** @type {Map<string, E>} */
+  const out = new Map();
+  for (const it of items) {
+    const keys = [];
+    if (it.upper || it.ns === 'type') {
+      keys.push(`t:${it.name}`);
+      if (hiding || it.ns === 'pattern') keys.push(`v:${it.name}`);
+    } else keys.push(`v:${it.name}`);
+    const t = names.get(`t:${it.name}`);
+    if (t && it.subs === true) for (const [k, e] of names) if (e.parent === t.name && e.origin === t.origin) keys.push(k);
+    if (Array.isArray(it.subs)) for (const s of it.subs) keys.push(`v:${s}`);
+    for (const k of keys) { const e = names.get(k); if (e) out.set(k, e); }
+  }
+  if (!hiding) return out;
+  const rest = new Map(names);
+  for (const k of out.keys()) rest.delete(k);
+  return rest;
+}
+
 /** `toks` as source text on one line, white space and comments squeezed out. */
 export function squeeze(toks) {
   let out = '';
