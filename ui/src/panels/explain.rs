@@ -83,7 +83,24 @@ fn body(state: AppState, c: &Arc<Current>, lines: Vec<Sentence>) -> AnyView {
                 Some((li.dataset().get("k")?.parse().ok()?, f64::from(li.offset_height())))
             });
             let drawn: Vec<(usize, f64)> = drawn.collect();
+            // The sentence at the top of the view stays where it is when the
+            // ones above it, guessed or measured, change height; otherwise a
+            // long jump down lands somewhere else once the list's length is
+            // re-guessed. The browser's own scroll anchoring does not act on
+            // a change to the list's padding.
+            let top = view.top.get_untracked();
+            let (k, was) = heights.with_untracked(|h| {
+                let k = h.visible(top, 0.0, 0).start;
+                (k, h.top(k))
+            });
             heights.maybe_update(|h| h.measure(drawn));
+            let moved = heights.with_untracked(|h| h.top(k)) - was;
+            if moved != 0.0
+                && top > 0.0
+                && let Some(rail) = ul.closest(".p101-right-rail").ok().flatten()
+            {
+                rail.scroll_by_with_x_and_y(0.0, moved);
+            }
         });
     });
     let pad = move || {
