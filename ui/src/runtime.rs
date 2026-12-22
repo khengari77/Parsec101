@@ -211,7 +211,7 @@ struct Runtime {
     /// When the client was first seen booting, for the progress estimate.
     boot_seen: Option<f64>,
     /// The last few compiles, for the terminate limit
-    /// ([`crate::supersede::TERMINATE_FACTOR`]).
+    /// ([`RecentCompiles::terminate_limit`]).
     compiles: RecentCompiles,
     /// A worker has compiled a module: the runtime's files loaded once, so a
     /// later load failure most likely means a deploy replaced them.
@@ -517,7 +517,7 @@ fn supersede(rt: &Rt, now: f64) {
         let booting = r.client.status() == Status::Booting;
         let current = r.sched.current();
         let due = r.sched.due_at().is_some_and(|t| t <= millis(now));
-        let slowest_compile = r.compiles.slowest();
+        let terminate_after = r.compiles.terminate_limit();
         let Some(f) = r.flight.as_mut() else { return };
         let Some(cid) = f.cid else { return };
         if f.snapshot == current || !due {
@@ -529,7 +529,7 @@ fn supersede(rt: &Rt, now: f64) {
             compiled: f.compiled,
             cancelling: f.cancelling,
             terminating: f.terminating,
-            slowest_compile,
+            terminate_after,
         };
         let act = crate::supersede::decide(&seen, current.source, booting, now);
         match act {
@@ -538,7 +538,7 @@ fn supersede(rt: &Rt, now: f64) {
             Act::Terminate => {
                 f.terminating = true;
                 if let Some(sent) = f.sent {
-                    r.compiles.record(now - sent);
+                    r.compiles.record_terminated(now - sent);
                 }
             }
         }
