@@ -2,7 +2,7 @@
 // The scanner the editor's suggestions read a grammar with (hs-scan.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { tokenize, contextAt, readHeader, localDefs } from './hs-scan.js';
+import { tokenize, contextAt, readHeader, localDefs, firstSentence } from './hs-scan.js';
 
 /** The context at the `|` in `src`, with the `|` taken out. */
 function ctx(src) {
@@ -140,23 +140,83 @@ test('top-level definitions, with their signatures', () => {
     'value helper',
     "value go'",
     'value orElse',
-    'type Op',
-    'constructor Plus (Op)',
-    'constructor Minus (Op)',
-    'type Cfg',
-    'constructor Cfg (Cfg)',
-    'value width (Cfg)',
-    'value height (Cfg)',
-    'value name (Cfg)',
-    'type Wrap',
-    'constructor Wrap (Wrap)',
-    'value unWrap (Wrap)',
-    'type Parser :: Parsec String ()',
-    'class Pretty',
-    'value pretty :: a -> String (Pretty)',
-    'value prettyList :: [a] -> String (Pretty)',
+    'type Op :: data Op',
+    'constructor Plus :: Op (Op)',
+    'constructor Minus :: Int -> Op (Op)',
+    'type Cfg :: data Cfg',
+    'value width :: Cfg -> Int (Cfg)',
+    'value height :: Cfg -> Int (Cfg)',
+    'value name :: Cfg -> String (Cfg)',
+    'constructor Cfg :: Int -> Int -> String -> Cfg (Cfg)',
+    'type Wrap :: newtype Wrap a',
+    'value unWrap :: Wrap a -> a (Wrap)',
+    'constructor Wrap :: a -> Wrap a (Wrap)',
+    'type Parser :: type Parser = Parsec String ()',
+    'class Pretty :: class Pretty a',
+    'value pretty :: Pretty a => a -> String (Pretty)',
+    'value prettyList :: Pretty a => [a] -> String (Pretty)',
     'value main :: IO ()',
   ]);
+  assert.equal(defs[0].doc, 'A number.');
+});
+
+test('signatures as a library writes them', () => {
+  const src = [
+    'module M (x) where',
+    'import qualified Prelude()',
+    '-- | @many p@ applies the parser @p@ /zero/ or more times. Returns a',
+    '--    list of the returned values of @p@.',
+    '--',
+    '-- >  identifier  = many letter',
+    '',
+    'many :: forall s u m a . ParsecT s u m a -> ParsecT s u m [a]',
+    'many = undefined',
+    'class (Monad m) => Stream s m t | s -> t where',
+    '  -- | Takes one token off.',
+    '  uncons :: s -> m (Maybe (t, s))',
+    'class Functor f where',
+    '  fmap :: forall a b . (a -> b) -> f a -> f b',
+    '  liftF :: (Show a, Eq a) => a -> f a',
+    'data Complex a = !a :+ !a',
+    'data P = P !Int {-# UNPACK #-} !(Maybe [Int])',
+    'data R = R',
+    '  { f1 :: Int',
+    '    -- ^ The first.',
+    '  , -- | The second.',
+    '    f2 :: !Bool',
+    '  } deriving (Eq)',
+    '#if defined(__MHS__)',
+    'mhs :: Int',
+    '#endif',
+  ].join('\n');
+  const defs = localDefs(src, { cpp: true });
+  const by = (n) => defs.find((d) => d.name === n);
+  assert.equal(by('many').sig, 'ParsecT s u m a -> ParsecT s u m [a]');
+  assert.equal(firstSentence(by('many').doc), 'many p applies the parser p zero or more times.');
+  assert.equal(by('Stream').sig, 'class (Monad m) => Stream s m t');
+  assert.equal(by('uncons').sig, 'Stream s m t => s -> m (Maybe (t, s))');
+  assert.equal(by('uncons').doc, 'Takes one token off.');
+  assert.equal(by('fmap').sig, 'Functor f => (a -> b) -> f a -> f b');
+  assert.equal(by('liftF').sig, '(Functor f, Show a, Eq a) => a -> f a');
+  assert.equal(by('Complex').sig, 'data Complex a');
+  assert.equal(by('P').kind, 'type');
+  assert.equal(defs.find((d) => d.name === 'P' && d.kind === 'constructor').sig, 'Int -> (Maybe [Int]) -> P');
+  assert.equal(by('f1').doc, 'The first.');
+  assert.equal(by('f2').doc, 'The second.');
+  assert.equal(by('f2').sig, 'R -> Bool');
+  assert.ok(by('mhs'));
+});
+
+test('the first sentence of a doc', () => {
+  assert.equal(firstSentence(String.raw`Parses a newline character (\'\\n\'). Returns it.`), String.raw`Parses a newline character ('\n').`);
+  assert.equal(firstSentence("A synonym for '<?>', but as a function. More."), 'A synonym for <?>, but as a function.');
+  assert.equal(firstSentence('Like "Text.Parsec.Char", e.g. a thing. Then.'), 'Like Text.Parsec.Char, e.g. a thing.');
+  assert.equal(firstSentence('No full stop'), 'No full stop');
+  assert.equal(firstSentence('one\n\ntwo'), 'one');
+  assert.equal(firstSentence(''), '');
+  assert.equal(firstSentence(null), '');
+  const long = firstSentence('word '.repeat(100));
+  assert.ok(long.length <= 200 && long.endsWith('\u2026'), long);
 });
 
 test('a module with no header, and odd lines', () => {

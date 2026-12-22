@@ -244,19 +244,24 @@ export function contextAt(tokens, pos) {
 const isTrivia = (t) => t.k === 'comment' || t.k === 'pragma' || t.k === 'cpp';
 
 /**
- * The top-level declarations: runs of tokens (comments left out) from a
- * token at column `col` that starts its line to the next such token. Each
- * keeps the Haddock comment ('|') written since the declaration before it.
+ * @typedef {{ toks: Token[], raw: Token[], doc: Token[] | null, start: number, end: number }} Decl
+ * `toks` without comments, `raw` with them.
+ */
+
+/**
+ * The top-level declarations: runs of tokens from a token at column `col`
+ * that starts its line to the next such token. Each keeps the Haddock
+ * comment ('|') written since the declaration before it.
  * @param {Token[]} tokens
  * @param {number} [col] the layout column of the top level (0)
- * @returns {{ toks: Token[], doc: Token[] | null, start: number, end: number }[]}
+ * @returns {Decl[]}
  */
 export function topDecls(tokens, col = 0) {
-  /** @type {{ toks: Token[], doc: Token[] | null, start: number, end: number }[]} */
+  /** @type {Decl[]} */
   const decls = [];
   /** @type {Token[] | null} */
   let doc = null;
-  /** @type {{ toks: Token[], doc: Token[] | null, start: number, end: number } | null} */
+  /** @type {Decl | null} */
   let cur = null;
   let lastDocLine = -2;
   for (let i = 0; i < tokens.length; i++) {
@@ -267,16 +272,96 @@ export function topDecls(tokens, col = 0) {
         // A line comment right under a `-- |` one carries its text on.
         if (doc && t.s.startsWith('--') && t.line === lastDocLine + 1 && doc[0].s.startsWith('--')) { doc.push(t); lastDocLine = t.line; continue; }
       }
+      if (cur) cur.raw.push(t);
       continue;
     }
     if (t.first && t.col <= col) {
-      cur = { toks: [], doc, start: t.pos, end: t.end };
+      cur = { toks: [], raw: [], doc, start: t.pos, end: t.end };
       doc = null;
       decls.push(cur);
     }
-    if (cur) { cur.toks.push(t); cur.end = t.end; }
+    if (cur) { cur.toks.push(t); cur.raw.push(t); cur.end = t.end; }
   }
   return decls;
+}
+
+/** The text of Haddock comment tokens: the comment marks and the `|` or `^` taken off. */
+export function docText(toks) {
+  const lines = [];
+  for (const t of toks) {
+    let s = t.s;
+    if (s.startsWith('{-')) s = s.slice(2, s.endsWith('-}') ? -2 : undefined);
+    else s = s.replace(/^-+/, '');
+    lines.push(...s.split('\n'));
+  }
+  if (lines.length) lines[0] = lines[0].replace(/^\s*[|^]/, '');
+  return lines.map((l) => l.replace(/^\s?/, '')).join('\n').trim();
+}
+
+/**
+ * The first sentence of a Haddock comment's text, as plain text: markup
+ * taken off, code examples left out, at most `max` characters.
+ * @param {string | null | undefined} doc
+ * @param {number} [max]
+ * @returns {string}
+ */
+export function firstSentence(doc, max = 200) {
+  if (!doc) return '';
+  const para = [];
+  let code = false;
+  for (const raw of doc.split('\n')) {
+    const l = raw.trim();
+    // `@` alone on a line opens or closes a code block; `>` starts a line of code.
+    if (l === '@') { if (para.length) break; code = !code; continue; }
+    if (code) continue;
+    if (!l) { if (para.length) break; continue; }
+    if (l.startsWith('>')) { if (para.length) break; continue; }
+    para.push(l);
+  }
+  let s = para.join(' ')
+    .replace(/@([^@]*)@/g, '$1')
+    .replace(/'([A-Za-z_][\w.']*?|[!#$%&*+./<=>?@^|~:-]+)'(?![\w'])/g, '$1')
+    .replace(/"([A-Z][\w]*(?:\.[A-Z][\w]*)*)"/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/\/([^/\s][^/]*?)\//g, '$1')
+    .replace(/<((?:https?|ftp):[^<>\s]+)>/g, '$1')
+    .replace(/\\(.)/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const m = /^(.*?(?<!\b(?:e\.g|i\.e|etc|cf|vs))[.!?])(?:\s|$)/.exec(s);
+  if (m) s = m[1];
+  if (s.length > max) {
+    const cut = s.lastIndexOf(' ', max - 1);
+    s = `${s.slice(0, cut > max / 2 ? cut : max - 1)}\u2026`;
+  }
+  return s;
+}
+
+/**
+ * The Haddock comments in a declaration's tokens: `before` maps a token to
+ * the `-- |` comment just before it, `after` maps one to the `-- ^` comment
+ * just after it.
+ * @param {Token[]} raw
+ */
+function docsAround(raw) {
+  /** @type {Map<Token, string>} */
+  const before = new Map();
+  /** @type {Map<Token, string>} */
+  const after = new Map();
+  /** @type {Token | null} */
+  let lastCode = null;
+  for (let i = 0; i < raw.length; i++) {
+    const t = raw[i];
+    if (t.k !== 'comment' || !t.doc) { if (!isTrivia(t)) lastCode = t; continue; }
+    const group = [t];
+    while (raw[i + 1] && raw[i + 1].k === 'comment' && !raw[i + 1].doc && raw[i + 1].line === group[group.length - 1].line + 1 && t.s.startsWith('--')) group.push(raw[++i]);
+    const text = docText(group);
+    if (t.doc === '^') { if (lastCode) after.set(lastCode, text); continue; }
+    let j = i + 1;
+    while (raw[j] && isTrivia(raw[j])) j++;
+    if (raw[j]) before.set(raw[j], text);
+  }
+  return { before, after };
 }
 
 /** The name an import or export list item names: `x`, `(op)` gives `op`. */
@@ -469,106 +554,222 @@ function sigNames(toks) {
   }
 }
 
+/** A type's tokens without a leading `forall a b .`. */
+function dropForall(toks) {
+  const t = toks[0];
+  if (t && t.k === 'id' && !t.qual && t.name === 'forall') {
+    const dot = toks.findIndex((x) => x.k === 'sym' && x.s === '.');
+    if (dot > 0) return toks.slice(dot + 1);
+  }
+  return toks;
+}
+
+/** A type's text, with `ctx` (a class and its variables, as `Functor f`) put in front of its own context. */
+function withContext(toks, ctx) {
+  toks = dropForall(toks);
+  if (!ctx) return squeeze(toks);
+  const arrow = findTop(toks, '=>');
+  if (arrow < 0) return `${ctx} => ${squeeze(toks)}`;
+  const ctxToks = toks.slice(0, arrow);
+  // `(Show a, Eq a)` loses its brackets; `(Show a)` and `Show (f a)` keep theirs.
+  const inner = ctxToks.slice(1, -1);
+  const bracketed = ctxToks[0].s === '(' && ctxToks[ctxToks.length - 1].s === ')' && depthAt(ctxToks, ctxToks.length - 1) === 1;
+  const own = bracketed && splitTop(inner, ',').length > 1 ? squeeze(inner) : squeeze(ctxToks);
+  return `(${ctx}, ${own}) => ${squeeze(toks.slice(arrow + 1))}`;
+}
+
+/** The argument types of a constructor, `!Int (Maybe a) [b]` giving three. */
+function argTypes(toks) {
+  /** @type {string[]} */
+  const out = [];
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (t.k === 'sym' && (t.s === '!' || t.s === '~')) continue;
+    if (t.k === 'special' && (t.s === '(' || t.s === '[')) {
+      let depth = 0;
+      let j = i;
+      for (; j < toks.length; j++) {
+        if (toks[j].s === '(' || toks[j].s === '[') depth++;
+        else if (toks[j].s === ')' || toks[j].s === ']') { depth--; if (depth === 0) break; }
+      }
+      out.push(squeeze(toks.slice(i, j + 1)));
+      i = j;
+      continue;
+    }
+    out.push(t.s);
+  }
+  return out;
+}
+
+/** toks split at `sep` where no bracket is open. */
+function splitTop(toks, sep) {
+  /** @type {Token[][]} */
+  const parts = [[]];
+  let depth = 0;
+  for (const t of toks) {
+    if (t.k === 'special' && (t.s === '(' || t.s === '[' || t.s === '{')) depth++;
+    else if (t.k === 'special' && (t.s === ')' || t.s === ']' || t.s === '}')) depth--;
+    if (depth === 0 && t.s === sep && (t.k === 'sym' || t.k === 'special')) { parts.push([]); continue; }
+    parts[parts.length - 1].push(t);
+  }
+  return parts;
+}
+
 /**
- * The names a module of the editor defines at its top level, in order:
- * `{ name, kind, sig }` with kind 'value' (from a signature or an equation),
- * 'type' (data, newtype, type), 'class', or 'constructor'; `sig` is the type
- * of a signature, or the right-hand side of a type synonym, when there is one.
- * @param {string} text
- * @param {Token[]} [tokens] tokenize(text), if already made
- * @returns {{ name: string, kind: 'value' | 'type' | 'class' | 'constructor', sig: string | null, parent?: string }[]}
+ * @typedef {{ name: string, kind: 'value' | 'type' | 'class' | 'constructor', sig: string | null, parent?: string, doc?: string }} Def
+ * `sig`: a value's or constructor's type; for a type or class, its head
+ * (`data Maybe a`, `type String = [Char]`, `class Functor f`). `parent`: the
+ * type or class a constructor, field or method belongs to. `doc`: its
+ * Haddock comment's text.
  */
-export function localDefs(text, tokens = tokenize(text)) {
+
+/**
+ * The names a module defines at its top level, in order. Operators are
+ * there too, with their names (`<|>`); instances are not.
+ * @param {string} text
+ * @param {{ tokens?: Token[], cpp?: boolean }} [opts] `tokens`: tokenize(text), if already made
+ * @returns {Def[]}
+ */
+export function localDefs(text, opts = {}) {
+  const tokens = opts.tokens || tokenize(text, { cpp: opts.cpp });
   const head = readHeader(tokens);
-  /** @type {Map<string, { name: string, kind: 'value' | 'type' | 'class' | 'constructor', sig: string | null, parent?: string }>} */
+  /** @type {Map<string, Def>} */
   const defs = new Map();
-  const add = (name, kind, sig, parent) => {
-    if (!name || name.startsWith('_') && name.length === 1) return;
+  /** @param {string} name @param {Def['kind']} kind @param {string | null} sig @param {string} [parent] @param {string} [doc] */
+  const add = (name, kind, sig, parent, doc) => {
+    if (!name) return;
     const key = `${kind === 'value' || kind === 'constructor' ? 'v' : 't'}:${name}`;
     const old = defs.get(key);
-    if (old) { if (!old.sig && sig) old.sig = sig; return; }
-    defs.set(key, parent ? { name, kind, sig, parent } : { name, kind, sig });
+    if (old) {
+      if (!old.sig && sig) old.sig = sig;
+      if (!old.doc && doc) old.doc = doc;
+      return;
+    }
+    /** @type {Def} */
+    const d = { name, kind, sig };
+    if (parent) d.parent = parent;
+    if (doc) d.doc = doc;
+    defs.set(key, d);
   };
   for (const d of topDecls(tokens, head.topCol)) {
     const toks = d.toks;
     const t0 = toks[0];
-    if (t0.k === 'id' && !t0.qual && (t0.name === 'data' || t0.name === 'newtype')) {
-      let i = 1;
-      if (toks[i] && toks[i].k === 'id' && toks[i].name === 'family') continue;
-      const ctx = findTop(toks, '=>');
+    const doc = d.doc ? docText(d.doc) : undefined;
+    const kw = t0.k === 'id' && !t0.qual ? t0.name : '';
+    if (kw === 'data' || kw === 'newtype') {
+      if (toks[1] && toks[1].k === 'id' && (toks[1].name === 'family' || toks[1].name === 'instance')) continue;
       const eq = findTop(toks, '=');
-      if (ctx > 0 && (eq < 0 || ctx < eq)) i = ctx + 1;
-      const tn = toks[i];
+      let where = toks.findIndex((t) => t.k === 'id' && !t.qual && t.name === 'where');
+      if (eq >= 0 && where > eq) where = -1;
+      let headEnd = eq >= 0 ? eq : where >= 0 ? where : toks.length;
+      const der = toks.findIndex((t, i) => i < headEnd && t.k === 'id' && t.name === 'deriving');
+      if (der > 0) headEnd = der;
+      let hs = toks.slice(1, headEnd);
+      const ctx = findTop(hs, '=>');
+      if (ctx >= 0) hs = hs.slice(ctx + 1);
+      const tn = hs[0];
       if (!tn || tn.k !== 'id' || !tn.upper) continue;
-      add(tn.name, 'type', null);
-      if (eq < 0) continue;
-      let depth = 0;
-      let expect = true;
-      for (let j = eq + 1; j < toks.length; j++) {
-        const t = toks[j];
-        if (t.k === 'id' && t.name === 'deriving' && depth === 0) break;
-        if (t.s === '(' || t.s === '[') depth++;
-        else if (t.s === ')' || t.s === ']') depth--;
-        else if (t.s === '{') {
-          depth++;
-          // Record fields: names before `::`.
-          let k = j + 1;
-          while (k < toks.length && toks[k].s !== '}') {
-            const sn = sigNames(toks.slice(k));
-            if (sn) { for (const f of sn.names) add(f, 'value', null, tn.name); k += sn.at + 1; }
-            let dd = 0;
-            while (k < toks.length && !(dd === 0 && (toks[k].s === ',' || toks[k].s === '}'))) {
-              if (toks[k].s === '(' || toks[k].s === '[' || toks[k].s === '{') dd++;
-              else if (toks[k].s === ')' || toks[k].s === ']') dd--;
-              k++;
+      const result = squeeze(hs);
+      add(tn.name, 'type', `${kw} ${result}`, undefined, doc);
+      const { before, after } = docsAround(d.raw);
+      if (eq >= 0) {
+        let body = toks.slice(eq + 1);
+        const dv = body.findIndex((t, i) => t.k === 'id' && !t.qual && t.name === 'deriving' && depthAt(body, i) === 0);
+        if (dv >= 0) body = body.slice(0, dv);
+        for (let alt of splitTop(body, '|')) {
+          if (alt[0] && alt[0].k === 'id' && alt[0].name === 'forall') {
+            const dot = alt.findIndex((x) => x.k === 'sym' && x.s === '.');
+            alt = alt.slice(dot + 1);
+          }
+          const ac = findTop(alt, '=>');
+          if (ac >= 0) alt = alt.slice(ac + 1);
+          const cn = alt[0];
+          if (!cn || cn.k !== 'id' || !cn.upper || cn.qual) continue;
+          const cdoc = before.get(cn) || after.get(alt[alt.length - 1]);
+          if (alt[1] && alt[1].s === '{') {
+            let close = alt.length;
+            for (let i = 2, depth = 1; i < alt.length; i++) {
+              const s = alt[i].s;
+              if (alt[i].k !== 'special') continue;
+              if (s === '(' || s === '[' || s === '{') depth++;
+              else if ((s === ')' || s === ']' || s === '}') && --depth === 0) { close = i; break; }
             }
-            if (toks[k] && toks[k].s === ',') k++;
+            const fieldsToks = alt.slice(2, close);
+            /** @type {string[]} */
+            const types = [];
+            /** @type {Token[]} */
+            let pending = [];
+            for (const part of splitTop(fieldsToks, ',')) {
+              // `a, b :: T` splits into `a` and `b :: T`.
+              if (findTop(part, '::') < 0) { pending.push(...part, { k: 'special', s: ',', pos: 0, end: 0, line: 0, col: 0, first: false }); continue; }
+              const f = [...pending, ...part];
+              pending = [];
+              const sn = sigNames(f);
+              if (!sn) continue;
+              const ft = dropForall(f.slice(sn.at + 1));
+              const fdoc = before.get(f[0]) || after.get(f[f.length - 1]);
+              const strict = ft[0] && ft[0].k === 'sym' && (ft[0].s === '!' || ft[0].s === '~') ? ft.slice(1) : ft;
+              for (const nm of sn.names) {
+                types.push(squeeze(strict));
+                add(nm, 'value', `${result} -> ${squeeze(strict)}`, tn.name, fdoc);
+              }
+            }
+            add(cn.name, 'constructor', [...types, result].join(' -> '), tn.name, cdoc);
+          } else {
+            add(cn.name, 'constructor', [...argTypes(alt.slice(1)), result].join(' -> '), tn.name, cdoc);
           }
-          j = k;
-          depth--;
-          continue;
         }
-        if (depth === 0 && t.k === 'sym' && t.s === '|') { expect = true; continue; }
-        if (depth === 0 && expect && t.k === 'id' && t.upper && !t.qual) { add(t.name, 'constructor', null, tn.name); expect = false; continue; }
-        if (depth === 0 && t.k === 'id' && t.name === 'forall') continue;
-        expect = false;
+      } else if (where >= 0) {
+        // GADT syntax: `C :: a -> T a` under `where`.
+        const body = toks.slice(where + 1);
+        for (let k = 0; k < body.length; k++) {
+          if (!body[k].first) continue;
+          /** @type {string[]} */
+          const names = [];
+          let j = k;
+          while (body[j] && body[j].k === 'id' && body[j].upper) { names.push(/** @type {string} */ (body[j].name)); j++; if (body[j] && body[j].s === ',') j++; else break; }
+          if (!names.length || !body[j] || body[j].s !== '::') continue;
+          let e = j + 1;
+          while (e < body.length && !(body[e].first && body[e].col <= body[k].col)) e++;
+          for (const nm of names) add(nm, 'constructor', squeeze(dropForall(body.slice(j + 1, e))), tn.name, before.get(body[k]));
+        }
       }
       continue;
     }
-    if (t0.k === 'id' && !t0.qual && t0.name === 'type') {
-      const tn = toks[1] && toks[1].k === 'id' && toks[1].name === 'family' ? toks[2] : toks[1];
-      if (tn && tn.k === 'id' && tn.upper) {
-        const eq = findTop(toks, '=');
-        add(tn.name, 'type', eq > 0 ? squeeze(toks.slice(eq + 1)) : null);
-      }
+    if (kw === 'type') {
+      const tn = toks[1];
+      if (tn && tn.k === 'id' && tn.upper) add(tn.name, 'type', squeeze(toks), undefined, doc);
       continue;
     }
-    if (t0.k === 'id' && !t0.qual && t0.name === 'class') {
+    if (kw === 'class') {
       const w = toks.findIndex((t) => t.k === 'id' && t.name === 'where');
-      const headToks = toks.slice(1, w < 0 ? toks.length : w);
-      const ctx = findTop(headToks, '=>');
-      const cn = headToks[ctx + 1];
-      if (cn && cn.k === 'id' && cn.upper) {
-        add(cn.name, 'class', null);
-        if (w > 0) {
-          const body = toks.slice(w + 1);
-          for (let k = 0; k < body.length; k++) {
-            if (!body[k].first) continue;
-            const sn = sigNames(body.slice(k));
-            if (!sn) continue;
-            let e = k + sn.at + 1;
-            while (e < body.length && !(body[e].first && body[e].col <= body[k].col)) e++;
-            for (const f of sn.names) add(f, 'value', squeeze(body.slice(k + sn.at + 1, e)), cn.name);
-          }
-        }
+      let hs = toks.slice(1, w < 0 ? toks.length : w);
+      const fd = findTop(hs, '|');
+      if (fd >= 0) hs = hs.slice(0, fd);
+      const ctx = findTop(hs, '=>');
+      const own = hs.slice(ctx + 1);
+      const cn = own[0];
+      if (!cn || cn.k !== 'id' || !cn.upper) continue;
+      add(cn.name, 'class', `class ${squeeze(hs)}`, undefined, doc);
+      if (w < 0) continue;
+      const self = squeeze(own);
+      const { before } = docsAround(d.raw);
+      const body = toks.slice(w + 1);
+      for (let k = 0; k < body.length; k++) {
+        if (!body[k].first) continue;
+        const sn = sigNames(body.slice(k));
+        if (!sn) continue;
+        let e = k + sn.at + 1;
+        while (e < body.length && !(body[e].first && body[e].col <= body[k].col)) e++;
+        for (const f of sn.names) add(f, 'value', withContext(body.slice(k + sn.at + 1, e), self), cn.name, before.get(body[k]));
       }
       continue;
     }
-    if (t0.k === 'id' && !t0.qual && DECL_KEYWORDS.has(t0.name || '')) continue;
+    if (DECL_KEYWORDS.has(kw)) continue;
     const sn = sigNames(toks);
     if (sn) {
-      const sig = squeeze(toks.slice(sn.at + 1));
-      for (const nm of sn.names) add(nm, 'value', sig);
+      const sig = squeeze(dropForall(toks.slice(sn.at + 1)));
+      for (const nm of sn.names) add(nm, 'value', sig, undefined, doc);
       continue;
     }
     // An equation: `f x y = ...`, `f x | guard = ...`, ``x `op` y = ...``.
@@ -578,7 +779,18 @@ export function localDefs(text, tokens = tokenize(text)) {
     if (t1 && t1.s === '`' && toks[2] && toks[2].k === 'id') name = toks[2].name;
     else if (t1 && t1.k === 'sym' && !['=', '|', '@', '!', '~'].includes(t1.s)) continue; // an operator's definition
     if (findTop(toks, '=') < 0 && findTop(toks, '|') < 0) continue;
-    add(name, 'value', null);
+    add(/** @type {string} */ (name), 'value', null, undefined, doc);
   }
   return [...defs.values()];
+}
+
+/** How many brackets are open before toks[i]. */
+function depthAt(toks, i) {
+  let depth = 0;
+  for (let j = 0; j < i; j++) {
+    const t = toks[j];
+    if (t.k === 'special' && (t.s === '(' || t.s === '[' || t.s === '{')) depth++;
+    else if (t.k === 'special' && (t.s === ')' || t.s === ']' || t.s === '}')) depth--;
+  }
+  return depth;
 }
