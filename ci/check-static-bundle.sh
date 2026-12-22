@@ -37,7 +37,7 @@ while IFS= read -r -d '' path; do
   esac
   magic=$(head -c4 -- "$path" | od -An -tx1 | tr -d ' \n')
   if [ "$magic" = 7f454c46 ]; then fail "$rel" "ELF executable"; fi
-  if head -c2 -- "$path" | grep -q '#!'; then fail "$rel" "script with a #! line"; fi
+  if cmp -s -n 2 -- "$path" <(printf '#!'); then fail "$rel" "script with a #! line"; fi
   case "$base" in *.br|*.gz) ;; *) total=$((total + $(node "$here/brotli-size.cjs" "$path"))) ;; esac
 done < <(find "$dir" -mindepth 1 -print0)
 if [ -f "$dir/index.html" ]; then

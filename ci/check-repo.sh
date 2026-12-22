@@ -6,6 +6,10 @@
 #    the bytes, so a .gitattributes line can't switch this off)
 #  - no merge-conflict markers, no CRLF line endings in text files
 #  - shell scripts are executable and other files are not
+#  - no pipe into `grep -q` in a script with pipefail: grep stops reading at
+#    its first match, and the writer then fails with SIGPIPE, so a match can
+#    read as a failure. It happens only when the writer writes after grep has
+#    exited, which is rare (it failed CI once, in ci/detect.sh).
 # Allow a file by adding its path to ci/allowed-binaries.txt, in the same pull request.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -36,9 +40,14 @@ while IFS= read -r -d '' entry; do
     fail "$f" "merge-conflict marker"
   fi
   if grep -q $'\r' -- "$f"; then fail "$f" "CRLF line endings"; fi
+  if [[ "$f" == *.sh ]] && grep -q pipefail -- "$f"; then
+    while IFS= read -r hit; do
+      fail "$f" "line ${hit%%:*}: a pipe into grep -q under pipefail can fail on a match (SIGPIPE); give grep a file, a here-string or a lookup"
+    done < <(grep -nE '\|[[:space:]]*grep[[:space:]]+(-[a-zA-Z]*q|--quiet)' -- "$f" || true)
+  fi
   case "$f" in
     *.sh) [ "$mode" = 100755 ] || fail "$f" "shell script is not executable (git update-index --chmod=+x)" ;;
-    *) if [ "$mode" = 100755 ] && ! head -c2 -- "$f" | grep -q '#!'; then
+    *) if [ "$mode" = 100755 ] && ! cmp -s -n 2 -- "$f" <(printf '#!'); then
          fail "$f" "executable bit on a file with no #! line"
        fi ;;
   esac
