@@ -48,6 +48,13 @@ pub struct RunClock {
     pub elapsed: RwSignal<Option<f64>>,
 }
 
+/// Set, to what the worker said, once a recycle's replacement failed to
+/// load: the site was most likely redeployed since the page was opened. The
+/// worker in use carries on, so it is a notice in the status bar, not a
+/// failed run. Absent in fixture mode.
+#[derive(Clone, Copy)]
+pub struct RuntimeNotice(pub RwSignal<Option<String>>);
+
 /// What the status bar may ask of the runtime. Absent in fixture mode.
 #[derive(Clone, Copy)]
 pub struct RunControl {
@@ -235,6 +242,8 @@ pub fn start(state: AppState) {
     provide_context(clock);
     let control = RunControl { cancel: Trigger::new() };
     provide_context(control);
+    let notice = RuntimeNotice(RwSignal::new(None));
+    provide_context(notice);
 
     // The default heap (32M cells, about 448 MiB of wasm memory).
     let mut config = Config::new(engine());
@@ -287,6 +296,8 @@ pub fn start(state: AppState) {
             cancel(&cancelling);
         }
     });
+    // A recycle's replacement that can't load: the status bar says so.
+    rt.borrow().client.on_replacement_failed(Box::new(move |reason| notice.0.set(Some(reason))));
     step(&rt);
 }
 
@@ -425,26 +436,30 @@ fn classify(answer: Answer) -> (Ended, RunResult) {
         }
         Answer::TimedOut => (Ended::Timeout, RunResult::TimedOut),
         Answer::Crashed { kind, reason } => (Ended::Crash, RunResult::Crashed(crash_message(kind, &reason))),
-        Answer::Broken { reason } => (Ended::Crash, RunResult::Broken(reason)),
+        Answer::Broken { reason, .. } => (Ended::Crash, RunResult::Broken(reason)),
     }
 }
 
-/// A worker that fails to load after one loaded: the site's hashed runtime
-/// files were most likely replaced by a deploy, and only a reload fetches
-/// the new ones.
-const UPDATED: &str = "the site was probably updated since this page was opened";
+pub use crate::shell::UPDATED;
 
-fn after_load(result: RunResult) -> RunResult {
+/// Whether `answer` failed because the runtime's files didn't load, or a
+/// worker spoke another protocol: what a deploy under the page looks like.
+fn load_failed(answer: &Answer) -> bool {
+    matches!(
+        answer,
+        Answer::Crashed { kind: CrashKind::Load | CrashKind::Protocol, .. }
+            | Answer::Broken { kind: Some(CrashKind::Load | CrashKind::Protocol), .. }
+    )
+}
+
+/// `result` with a hint to reload ([`crate::shell::with_update_hint`]).
+fn update_hint(result: RunResult, load: bool, loaded: bool) -> RunResult {
     match result {
-        RunResult::Broken(m) => RunResult::Broken(format!("{UPDATED} ({m})")),
-        RunResult::Crashed(m) if m.starts_with(LOAD_FAILED) => {
-            RunResult::Crashed(format!("{m}; {UPDATED}, reload the page"))
-        }
+        RunResult::Broken(m) => RunResult::Broken(crate::shell::with_update_hint(&m, true, load, loaded)),
+        RunResult::Crashed(m) => RunResult::Crashed(crate::shell::with_update_hint(&m, false, load, loaded)),
         other => other,
     }
 }
-
-const LOAD_FAILED: &str = "the runtime failed to load";
 
 fn crash_message(kind: CrashKind, reason: &str) -> String {
     let why = match kind {
@@ -453,7 +468,7 @@ fn crash_message(kind: CrashKind, reason: &str) -> String {
             "its stack overflowed (recursion too deep, such as foldr over millions of elements)"
         }
         CrashKind::Trap | CrashKind::Exit => "the runtime stopped",
-        CrashKind::Load => LOAD_FAILED,
+        CrashKind::Load => "the runtime failed to load",
         CrashKind::Protocol | CrashKind::Internal => "the worker failed",
     };
     format!("{why} ({reason})")
@@ -492,10 +507,9 @@ fn done(rt: &Rt, sid: edit_timing::RunId, answer: Answer) {
         if sent - f.requested >= 1.0 {
             timings.insert("boot".into(), ms(sent - f.requested));
         }
-        let (ended, mut result) = classify(answer);
-        if r.loaded {
-            result = after_load(result);
-        }
+        let load = load_failed(&answer);
+        let (ended, result) = classify(answer);
+        let result = update_hint(result, load, r.loaded);
         r.sched.finished(sid, ended);
         let fin = Finished { sid, cid: f.cid, result, timings, on: f.on };
         if ended == Ended::Ran {
