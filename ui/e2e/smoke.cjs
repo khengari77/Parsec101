@@ -2,7 +2,9 @@
 // the real MicroHs worker:
 //   1. the page boots and the default grammar gives a result, with span marks;
 //   2. typing into the test string runs it again and the marks change;
-//   3. a syntax error in the source shows a diagnostic, and undoing it clears it;
+//   3. a syntax error in the source shows a diagnostic, and undoing it clears
+//      it; the parse check holds the error's run back 1.5 s, and lets the
+//      undo's run start after 300 ms (docs/edit-timing.md);
 //   4. hovering a span mark shows its hover card;
 //   5. Share gives a link, and the link in a fresh page restores the source
 //      and the test string;
@@ -111,12 +113,17 @@ async function newPage(context, errors, label) {
   await page.addInitScript(() => {
     const w = /** @type {any} */ (globalThis);
     w.__p101runs = 0;
+    w.__p101starts = [];
     // A run ends when the status bar's data-status leaves "running". (It
-    // can be "running" from the start, so entering it isn't counted.)
+    // can be "running" from the start, so entering it isn't counted as a
+    // run; it is kept as a start time, for the edit pauses.)
     new MutationObserver((records) => {
       for (const r of records) {
         const el = /** @type {Element} */ (r.target);
-        if (r.oldValue === 'running' && el.matches('[data-panel="status"]') && el.getAttribute('data-status') !== 'running') w.__p101runs++;
+        if (!el.matches('[data-panel="status"]')) continue;
+        const now = el.getAttribute('data-status');
+        if (r.oldValue === 'running' && now !== 'running') w.__p101runs++;
+        if (r.oldValue !== 'running' && now === 'running') w.__p101starts.push(performance.now());
       }
     }).observe(document, { subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ['data-status'] });
   });
@@ -126,6 +133,16 @@ async function newPage(context, errors, label) {
 
 /** @param {import('playwright').Page} page */
 const runs = (page) => page.evaluate(() => /** @type {any} */ (globalThis).__p101runs);
+/** The page's clock, in ms. @param {import('playwright').Page} page */
+const pageNow = (page) => page.evaluate(() => performance.now());
+/**
+ * How long after `t0` (pageNow) the first run started, or null.
+ * @param {import('playwright').Page} page @param {number} t0
+ */
+const startedAfter = (page, t0) => page.evaluate((t) => {
+  const s = /** @type {number[]} */ (/** @type {any} */ (globalThis).__p101starts).find((x) => x > t);
+  return s === undefined ? null : Math.round(s - t);
+}, t0);
 /** @param {import('playwright').Page} page */
 const word = (page) => page.locator('[data-testid="run-word"]').innerText().then((t) => t.trim());
 /** @param {import('playwright').Page} page */
@@ -216,18 +233,26 @@ async function worker(browser, origin) {
   before = await runs(page);
   await source.click();
   await page.keyboard.press('ControlOrMeta+End');
+  let t0 = await pageNow(page);
   await page.keyboard.insertText('\nbroken = = 1\n');
   ms = await settle(page, before, RUN_MS);
+  let pause = await startedAfter(page, t0);
   w = await word(page);
   let diags = await diagnostics(page);
   await check(`syntax error: compile error (${ms} ms)`, w === 'compile error', await statusText(page));
   await check('syntax error: a diagnostic in the source', diags.length > 0, diags);
+  // 1.5 s when the parse check says it doesn't parse; it was 700 ms always.
+  await check(`syntax error: its run waits for the parse check's long pause (started after ${pause} ms)`, pause !== null && pause >= 1200, pause);
   before = await runs(page);
+  t0 = await pageNow(page);
   await page.keyboard.press('ControlOrMeta+z');
   ms = await settle(page, before, RUN_MS);
+  pause = await startedAfter(page, t0);
   w = await word(page);
   diags = await diagnostics(page);
   await check(`syntax error fixed: ok again (${ms} ms)`, w === 'ok', await statusText(page));
+  // 300 ms when it parses, with room for a slow machine; 700 ms before.
+  await check(`syntax error fixed: its run starts after the short pause (started after ${pause} ms)`, pause !== null && pause < 650, pause);
   await check('syntax error fixed: no diagnostic', diags.length === 0, diags);
 
   // 4. The hover card of a span mark.
@@ -329,6 +354,26 @@ async function fixtures(browser, origin) {
     }
     await page.close();
   }
+  // The editors stop at what a share link holds, with a word, and cut nothing.
+  const page = await newPage(context, errors, 'caps');
+  await page.goto(`${origin}${base}?fixture=expr`);
+  const tests = page.locator('[data-panel="tests"] .cm-content').first();
+  await tests.waitFor({ timeout: RUN_MS });
+  const was = await editorText(page, 'tests');
+  await tests.click();
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.insertText('x'.repeat(16 * 1024 + 1));
+  const said = await page.locator('[data-panel="tests"] .p101-refusal').waitFor({ timeout: 10000 }).then(() => true, () => false);
+  const now = await editorText(page, 'tests');
+  await check('caps: a test string past 16 KiB is refused with a word, the text kept', said && now === was, { said, len: now.length, was: was.length });
+  const add = page.locator('[data-panel="tests"] .p101-tab-add');
+  const tab = page.locator('[data-panel="tests"] .p101-tab');
+  for (let n = await tab.count(); n < 100; n++) await add.click();
+  const tabs = await tab.count();
+  const title = await add.getAttribute('title');
+  await check('caps: no test string past 100, and the add button says why', tabs === 100 && (await add.isDisabled()) && /^At most 100 /.test(title || ''),
+    { tabs, title });
+  await page.close();
   await check('fixtures: no page errors, console errors or failed requests', errors.length === 0, errors);
   await context.close();
 }

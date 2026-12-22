@@ -2,7 +2,7 @@
 
 When an edit in the playground starts a run, and what stays on screen meanwhile. Phase 0 put MicroHs in the fallback zone (`docs/phase0-results.md`): a code edit takes 1.2 to 1.6 s median to a result, a test-string edit 0.34 to 0.65 s. This design keeps the page close to live without a Run button for everyday edits, and without errors appearing while the user is still typing.
 
-Code: `crates/parse-check` (the syntax check), `crates/edit-timing` (the scheduler), and an early `compiled` message in the spike worker (`spike/web/`). The Leptos UI doesn't exist yet, so both crates are standalone and tested on their own. Wiring them into the UI is issue #14.
+Code: `crates/parse-check` (the syntax check), `crates/edit-timing` (the scheduler), and an early `compiled` message in the worker. In the UI, `ui/src/runtime.rs` drives the scheduler, `ui/src/parsecheck.rs` loads the parse check into the page, and `ui/src/syntax.rs` turns its answer into the scheduler's hint.
 
 ## The rules
 
@@ -11,7 +11,7 @@ Code: `crates/parse-check` (the syntax check), `crates/edit-timing` (the schedul
 | A test-string edit, module unchanged since it last compiled | 200 ms | Nothing recompiles, so a run is fast; a short wait keeps it feeling live |
 | A code edit, and the module parses | 300 ms | Likely a finished thought; start compiling soon |
 | A code edit, and the module doesn't parse | 1.5 s, then run anyway | Probably mid-edit, so don't show an error yet. Running after the wait means MicroHs's own error appears, and a wrong parse check can never block a run |
-| A code edit before the parse check has loaded | 700 ms | A middle value until tree-sitter answers |
+| A code edit before the parse check has loaded, or on a site without it | 700 ms | A middle value until tree-sitter answers |
 | Run button (or Ctrl-Enter) | none | Runs the state it was pressed on as soon as the worker is free, even if it already ran. An edit to a different state cancels the press, so that state waits its own pause |
 
 Every value is in `Timing` and can change at run time (`Scheduler::set_timing`), so the UI can offer them as settings.
@@ -42,14 +42,22 @@ It builds for `wasm32-unknown-unknown`, the Leptos target, with no JavaScript im
 
 | | |
 | --- | --- |
-| Size | 3.95 MB raw, 347 KB gzip, 230 KB brotli (adds about 9% to the 2.44 MB download) |
+| Size | 3.95 MB raw, 330 KB gzip, 231 KB brotli (adds about 8% to the 3.0 MB brotli site) |
 | Compile and instantiate | 11 ms |
 | First check of a module | 2 to 6 ms |
 | Check after a one-character edit, median | 0.28 ms (date, 22 lines) to 1.05 ms (143 lines) |
 
-Natively it is 2 to 4 times faster. To keep the first result on load as fast as before, the UI should load the parse check after the worker, and use the 700 ms wait until it has.
+Natively it is 2 to 4 times faster.
 
-False alarms matter more than misses: a false alarm costs the user the 1.5 s wait, a miss only an early compile error. Every Haskell module in the repo checks clean, as does a module written to cover common styles (`tests/corpus/Styles.hs`: operators, records, guards, comments and strings holding brackets, Arabic and emoji). tree-sitter-haskell may still reject some GHC extensions; the cost is the long wait, never a blocked run. Two known false alarms in plain Haskell 2010, both pinned in `tests/corpus.rs` so a grammar update that fixes them shows up: a list comprehension with no space after the bar, `[x|x<-xs]`, and a character literal `'|'` inside a list, `['|', c]`.
+### In the page
+
+The parse check is its own wasm module, not linked into the app's. Linked in, its 231 KB brotli would add about 65% to the app's 355 KB wasm, which the page waits for before it draws anything, and every app build would need a C compiler for wasm32. On its own it costs the first load nothing:
+
+- `ui/scripts/stage-build.sh` builds it with `build-wasm.sh` and serves it as `build/parse-check.<hash>.wasm`, a hash of its content, named by `<meta name="p101-parse-check">`. So a browser never pairs a page with a parse check cached from another deploy; `ci/check-asset-urls.cjs` checks this, as for the worker, the MicroHs build and the harness. Without a clang for wasm32 the site still builds, without the parse check, and code edits always wait 700 ms; the asset check refuses such a site, so CI and the deploy can't ship one.
+- `ui/src/parsecheck.rs` fetches it after the worker's first answer, so it never competes with MicroHs's download and boot, and compiles it with `WebAssembly.compile` (Chrome refuses a synchronous compile of a module this size on the main thread). Until then, and for good if it fails to load or to answer, code edits wait 700 ms as before.
+- `ui/src/syntax.rs` (`tell_source`) checks a module once, when it first changes, and gives the scheduler `Clean`, `Errors` or `Unknown`. An edit made before the check loaded keeps its 700 ms; if it loads before that run starts, the answer moves the run's due time to 300 ms or 1.5 s after the edit, not after the load.
+
+False alarms matter more than misses: a false alarm costs the user the 1.5 s wait, a miss only an early compile error. A false alarm never skips a compile: the run still starts after 1.5 s, and MicroHs decides (`a_false_alarm_only_costs_the_longer_pause` in `ui/src/syntax.rs`). Every Haskell module in the repo checks clean (all 78 tracked `.hs` files, by `cargo run --release -p parse-check --example scan -- $(git ls-files '*.hs')`), and `tests/corpus.rs` keeps it so for every grammar the gallery ships, the harness and a module written to cover common styles (`tests/corpus/Styles.hs`: operators, records, guards, comments and strings holding brackets, Arabic and emoji). tree-sitter-haskell may still reject some GHC extensions; the cost is the long wait, never a blocked run. Two known false alarms in plain Haskell 2010, both pinned in `tests/corpus.rs` so a grammar update that fixes them shows up: a list comprehension with no space after the bar, `[x|x<-xs]`, and a character literal `'|'` inside a list, `['|', c]`.
 
 ## Tests
 
@@ -72,12 +80,19 @@ Each `cargo test` runs 20,000 sessions (about 29 user events and 11 runs each) a
 
 **Worker message (`spike/web/test/`).** `node --test spike/web/test/*.test.cjs`, run by CI with the other Node tests, checks the early `compiled` callback against a fake REPL: sent before the harness runs, `false` on a compile error, not sent when only the test strings changed; `spike/web/client.test.cjs` checks that the worker client hands it to the run that asked, before that run's result. Neither has been run against the real wasm build in this branch.
 
+**In the UI (`ui/src/syntax.rs`).** Against the real parse check and scheduler: before the check loads a code edit waits 700 ms; one that parses runs after 300 ms; one that doesn't (the smoke test's `broken = = 1`) and the known false alarm `[x|x<-xs, even x]` both run after 1.5 s and still compile; every gallery grammar gets 300 ms; a check that loads late moves the pending run without restarting its pause; a module is checked once; and a test-string edit keeps its 200 ms when the module doesn't parse. Seven of the eight fail with the old wiring, which always said `Unknown` (the 700 ms one is the case that wiring kept). The smoke test (`ui/e2e/smoke.cjs`) checks the same in Chrome against the real worker: the syntax error's run starts no sooner than 1.2 s after the edit, and the undo's within 650 ms.
+
 ## Using it from the UI
+
+This is what `ui/src/runtime.rs` and `ui/src/syntax.rs` do.
 
 ```rust
 let mut s = Scheduler::new(Timing::default(), snapshot, SyntaxHint::Unknown);
-// On every editor change: hash the text, check the module, report the edit.
-s.edit(now, Edit::Source { key: hash(&src), syntax: hint(checker.check(&src)) });
+// On every editor change: hash the text and report the edit, checking the
+// module only when it changed (tell_source).
+s.edit(now, Edit::Source { key: hash(&src), syntax: hint(parsecheck::parses(&src)) });
+// When the parse check finishes loading, for an edit still waiting:
+s.set_syntax(key, hint(parsecheck::parses(&src)));
 // After every event, and when the timer from next_wakeup() fires:
 // The scheduler's run id never goes to the worker: the worker client numbers
 // its own runs. The glue's callbacks capture run.id, so no mapping is needed.

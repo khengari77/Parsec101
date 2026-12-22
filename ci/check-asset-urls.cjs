@@ -1,12 +1,14 @@
 'use strict';
 // Checks that a staged site (ui/scripts/stage-build.sh) names the worker, the
-// MicroHs build and the harness by URLs that carry a hash of their content,
-// so a browser that cached an older deploy can't pair it with a newer page:
+// MicroHs build, the harness and the parse check by URLs that carry a hash of
+// their content, so a browser that cached an older deploy can't pair it with
+// a newer page:
 //  - index.html has <meta name="p101-worker" content="worker/<hash>/worker.js">,
-//    <meta name="p101-build" content="build/<hash>/"> and
-//    <meta name="p101-harness" content="build/Harness.<hash>.hs.txt">
-//  - a folder's <hash> is the hash of its files (folderHash), and the
-//    harness's is the hash of the file (fileHash)
+//    <meta name="p101-build" content="build/<hash>/">,
+//    <meta name="p101-harness" content="build/Harness.<hash>.hs.txt"> and
+//    <meta name="p101-parse-check" content="build/parse-check.<hash>.wasm">
+//  - a folder's <hash> is the hash of its files (folderHash), and a file's is
+//    the hash of the file (fileHash)
 //  - the worker folder has every script worker.js loads with importScripts,
 //    and the build folder has mhs-embed.js and mhs-embed.wasm
 //  - worker/ and build/ hold nothing else, so no unhashed copy is served
@@ -42,7 +44,12 @@ function check(site) {
   const problems = [];
   const html = fs.readFileSync(path.join(site, 'index.html'), 'utf8');
   const urls = {};
-  const shapes = { worker: /^worker\/([0-9a-f]{16})\/worker\.js$/, build: /^build\/([0-9a-f]{16})\/$/, harness: /^build\/Harness\.([0-9a-f]{16})\.hs\.txt$/ };
+  const shapes = {
+    worker: /^worker\/([0-9a-f]{16})\/worker\.js$/,
+    build: /^build\/([0-9a-f]{16})\/$/,
+    harness: /^build\/Harness\.([0-9a-f]{16})\.hs\.txt$/,
+    'parse-check': /^build\/parse-check\.([0-9a-f]{16})\.wasm$/,
+  };
   for (const [name, shape] of Object.entries(shapes)) {
     const url = meta(html, name);
     const m = url == null ? null : url.match(shape);
@@ -54,7 +61,8 @@ function check(site) {
   const workerDir = path.join(site, 'worker', urls.worker.hash);
   const buildDir = path.join(site, 'build', urls.build.hash);
   const harness = path.join(site, urls.harness.url);
-  for (const f of [path.join(workerDir, 'worker.js'), path.join(buildDir, 'mhs-embed.js'), path.join(buildDir, 'mhs-embed.wasm'), harness]) {
+  const parseCheck = path.join(site, urls['parse-check'].url);
+  for (const f of [path.join(workerDir, 'worker.js'), path.join(buildDir, 'mhs-embed.js'), path.join(buildDir, 'mhs-embed.wasm'), harness, parseCheck]) {
     if (!fs.existsSync(f)) problems.push(`${path.relative(site, f)} is missing`);
   }
   if (problems.length > 0) return problems;
@@ -65,9 +73,12 @@ function check(site) {
   }
   if (folderHash(workerDir) !== urls.worker.hash) problems.push(`worker/${urls.worker.hash}/ holds files whose hash is ${folderHash(workerDir)}`);
   if (folderHash(buildDir) !== urls.build.hash) problems.push(`build/${urls.build.hash}/ holds files whose hash is ${folderHash(buildDir)}`);
-  if (fileHash(harness) !== urls.harness.hash) problems.push(`${urls.harness.url} has the hash ${fileHash(harness)}`);
+  for (const name of ['harness', 'parse-check']) {
+    const file = path.join(site, urls[name].url);
+    if (fileHash(file) !== urls[name].hash) problems.push(`${urls[name].url} has the hash ${fileHash(file)}`);
+  }
 
-  const expected = { worker: [urls.worker.hash], build: [urls.build.hash, path.basename(urls.harness.url)] };
+  const expected = { worker: [urls.worker.hash], build: [urls.build.hash, path.basename(urls.harness.url), path.basename(urls['parse-check'].url)] };
   for (const [dir, keep] of Object.entries(expected)) {
     for (const extra of fs.readdirSync(path.join(site, dir)).filter((n) => !keep.includes(n))) {
       problems.push(`${dir}/${extra} is served but no hashed URL names it`);
@@ -87,5 +98,5 @@ if (require.main === module) {
   const problems = check(site);
   for (const p of problems) console.log(`::error::${site}: ${p}`);
   if (problems.length > 0) process.exit(1);
-  console.log(`asset URLs in ${site}: worker, MicroHs build and harness carry their content hashes`);
+  console.log(`asset URLs in ${site}: worker, MicroHs build, harness and parse check carry their content hashes`);
 }

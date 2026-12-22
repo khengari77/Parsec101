@@ -3,7 +3,7 @@
 //! ui/CONTRACT.md.
 //!
 //! The app exists only on wasm32. On other targets only the pure modules
-//! (`derive`, `bridge::marks`, `content`, `permalink`'s codec, `supersede`) build, so
+//! (`derive`, `bridge::marks`, `content`, `permalink`'s codec, `raw`, `supersede`, `syntax`, `trace`, `viewport`) build, so
 //! `cargo test -p ui` runs their tests natively and the workspace's native
 //! checks never compile Leptos.
 
@@ -17,12 +17,18 @@ mod content;
 mod derive;
 #[cfg(target_arch = "wasm32")]
 mod fixture;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod keys;
 #[cfg(target_arch = "wasm32")]
 mod layout;
 #[cfg(target_arch = "wasm32")]
 mod panels;
+#[cfg(target_arch = "wasm32")]
+mod parsecheck;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod permalink;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod raw;
 #[cfg(target_arch = "wasm32")]
 mod runtime;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
@@ -33,7 +39,13 @@ mod state;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod supersede;
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod syntax;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod trace;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod verdict;
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod viewport;
 
 #[cfg(target_arch = "wasm32")]
 fn main() {

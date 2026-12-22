@@ -87,8 +87,9 @@ jobs:
           (cd ui && trunk build --release --locked --public-url "$PUBLIC_URL" --dist "$RUNNER_TEMP/site")
           # trunk 0.22 leaves its build lock in the dist; it is not part of the site.
           rm -f "$RUNNER_TEMP/site/.trunk-lock"
-          # The MicroHs build is in, and the worker, build and harness URLs
-          # carry their hashes, so no browser mixes them across deploys.
+          # The MicroHs build and the parse check are in, and the worker,
+          # build, harness and parse-check URLs carry their hashes, so no
+          # browser mixes them across deploys.
           node ci/check-asset-urls.cjs "$RUNNER_TEMP/site"
           ci/check-static-bundle.sh "$RUNNER_TEMP/site" "$APP_BUNDLE_BROTLI_MAX"
       - name: Chrome for Testing, cached zip checked against its sha256

@@ -19,8 +19,10 @@
 //! queue a microtask, so nothing here is re-entered while it holds the
 //! runtime's `RefCell`.
 
+use crate::raw::Raw;
 use crate::state::{AppState, Options, RunPhase, RunResult, RunState, TraceRun};
 use crate::supersede::{Act, InFlight, RUN_TIMEOUT_MS, RecentCompiles};
+use crate::trace::Refused;
 use edit_timing::{
     Edit, Millis, Outcome as Ended, RunKind, Scheduler, Snapshot, StartRun, SyntaxHint, Timing,
 };
@@ -28,16 +30,25 @@ use leptos::prelude::*;
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
-use trace_contract::TraceDoc;
 use wasm_bindgen::JsCast;
 use worker_client::protocol::{CrashKind, Engine, Outcome, RunOptions};
 use worker_client::supervisor::{Answer, Config, Request, Status};
 use worker_client::web::Client;
 
-/// The last answer, as pretty JSON, for debugging (status panel).
-#[derive(Clone, Copy)]
-pub struct RawAnswer(pub RwSignal<Option<String>>);
+/// The last answer, for debugging (status panel), formatted only while the
+/// panel is open: pretty-printing every answer, with its trace of megabytes
+/// escaped inside, cost as much as decoding it. Its trace is kept only while
+/// the panel is open too ([`Raw`]).
+/// The default has no answer and the panel closed.
+#[derive(Clone, Copy, Default)]
+pub struct RawAnswer {
+    /// The answer.
+    pub answer: RwSignal<Option<Raw>>,
+    /// Whether the panel is open.
+    pub open: RwSignal<bool>,
+}
 
 /// Live figures for the status bar while a run is in flight. Kept out of
 /// `AppState::run` so the 10 Hz tick doesn't wake every panel.
@@ -180,6 +191,8 @@ struct Flight {
     terminating: bool,
     /// The tabs and limit it was sent.
     on: TraceRun,
+    /// The test strings it was sent, which its trace's rows must be.
+    examples: Vec<String>,
 }
 
 /// A run that ended, kept while the scheduler shows it.
@@ -209,6 +222,8 @@ struct Runtime {
     clock: RunClock,
     client: Client,
     sched: Scheduler,
+    /// The editors' keys, hashed again only after an edit.
+    keys: crate::keys::Keys<Snapshot>,
     flight: Option<Flight>,
     /// The newest trace, and the newest error since it.
     results: Option<Finished>,
@@ -236,7 +251,7 @@ type Rt = Rc<RefCell<Runtime>>;
 /// or the options change, or `state.run_now` is notified. Call once,
 /// inside `App`.
 pub fn start(state: AppState) {
-    let raw = RawAnswer(RwSignal::new(None));
+    let raw = RawAnswer::default();
     provide_context(raw);
     let clock = RunClock { elapsed: RwSignal::new(None) };
     provide_context(clock);
@@ -250,13 +265,15 @@ pub fn start(state: AppState) {
     config.run_timeout = RUN_TIMEOUT_MS;
     config.cancel_grace = CANCEL_GRACE_MS;
     let client = Client::new(&staged("worker"), config);
-    let sched = Scheduler::new(Timing::default(), snapshot(state), SyntaxHint::Unknown);
+    let keys = snapshot(state);
+    let sched = Scheduler::new(Timing::default(), keys, SyntaxHint::Unknown);
     let rt: Rt = Rc::new(RefCell::new(Runtime {
         state,
         raw,
         clock,
         client,
         sched,
+        keys: crate::keys::Keys::new(keys),
         flight: None,
         results: None,
         problem: None,
@@ -278,12 +295,16 @@ pub fn start(state: AppState) {
         state.source.track();
         state.examples.track();
         state.options.track();
+        edits.borrow_mut().keys.edited();
         step(&edits);
     });
     let run_now = rt.clone();
     Effect::new(move |first: Option<()>| {
         state.run_now.track();
         if first.is_some() {
+            // Its notice may come before the edits effect hears of the
+            // same click's edit, so hash now.
+            run_now.borrow_mut().keys.edited();
             sync(&run_now);
             run_now.borrow_mut().sched.run_now();
             step(&run_now);
@@ -306,10 +327,12 @@ fn sync(rt: &Rt) {
     let mut r = rt.borrow_mut();
     let now = millis(clock());
     let current = r.sched.current();
-    let next = snapshot(r.state);
-    if next.source != current.source {
-        r.sched.edit(now, Edit::Source { key: next.source, syntax: SyntaxHint::Unknown });
-    }
+    let state = r.state;
+    let next = r.keys.get(|| snapshot(state));
+    let source = state.source;
+    crate::syntax::tell_source(&mut r.sched, now, next.source, || {
+        source.with_untracked(|s| crate::parsecheck::parses(s))
+    });
     if next.examples != current.examples {
         r.sched.edit(now, Edit::Examples { key: next.examples });
     }
@@ -347,6 +370,7 @@ fn step(rt: &Rt) {
 fn launch(rt: &Rt, start: StartRun, now: f64) {
     let (client, req) = {
         let mut r = rt.borrow_mut();
+        let req = request(r.state);
         r.flight = Some(Flight {
             sid: start.id,
             cid: None,
@@ -362,8 +386,9 @@ fn launch(rt: &Rt, start: StartRun, now: f64) {
                 limit: r.state.options.with_untracked(|o| o.limit),
                 cap: r.state.options.with_untracked(|o| o.cap),
             },
+            examples: req.examples.clone(),
         });
-        (r.client.clone(), request(r.state))
+        (r.client.clone(), req)
     };
     let sid = start.id;
     let weak = Rc::downgrade(rt);
@@ -410,22 +435,29 @@ fn compiled(rt: &Rt, sid: edit_timing::RunId, ok: bool, cached: bool) {
 }
 
 /// How an answer ends the run, for the scheduler and for the panels.
-fn classify(answer: Answer) -> (Ended, RunResult) {
+/// The trace is decoded here, once, into the `Arc` every panel shares; the
+/// answer itself goes to the raw-answer panel. `sent` is the test strings
+/// the run was sent: a trace whose rows aren't those is refused
+/// ([`crate::trace::decode_run`]).
+fn classify(answer: &Answer, sent: &[String]) -> (Ended, RunResult) {
     match answer {
-        Answer::Done { outcome: Outcome::Run { json }, .. } => {
-            match serde_json::from_str::<TraceDoc>(&json) {
-                Ok(doc) => (Ended::Ran, RunResult::Trace(doc)),
-                Err(e) => (Ended::RuntimeError, RunResult::Internal(format!("the trace didn't decode: {e}"))),
+        Answer::Done { outcome: Outcome::Run { json }, .. } => match crate::trace::decode_run(json, sent) {
+            Ok(doc) => (Ended::Ran, RunResult::Trace(doc)),
+            Err(Refused::Decode(e)) => {
+                (Ended::RuntimeError, RunResult::Internal(format!("the trace didn't decode: {e}")))
             }
-        }
+            Err(Refused::Rows) => {
+                (Ended::RuntimeError, RunResult::Runtime(crate::trace::ROWS_REFUSED.into()))
+            }
+        },
         Answer::Done { outcome: Outcome::Compile { diagnostics, .. }, .. } => {
-            (Ended::CompileError, RunResult::Compile(diagnostics))
+            (Ended::CompileError, RunResult::Compile(diagnostics.clone()))
         }
         Answer::Done { outcome: Outcome::RuntimeError { message, .. }, .. } => {
-            (Ended::RuntimeError, RunResult::Runtime(message))
+            (Ended::RuntimeError, RunResult::Runtime(message.clone()))
         }
         Answer::Done { outcome: Outcome::Rejected { diagnostics }, .. } => {
-            (Ended::CompileError, RunResult::Rejected(diagnostics))
+            (Ended::CompileError, RunResult::Rejected(diagnostics.clone()))
         }
         // A cancel, the user's or ours for a newer state. The worker keeps
         // its module, so the next test-string edit needs no compile. A
@@ -435,8 +467,8 @@ fn classify(answer: Answer) -> (Ended, RunResult) {
             (Ended::Cancelled, RunResult::Cancelled)
         }
         Answer::TimedOut => (Ended::Timeout, RunResult::TimedOut),
-        Answer::Crashed { kind, reason } => (Ended::Crash, RunResult::Crashed(crash_message(kind, &reason))),
-        Answer::Broken { reason, .. } => (Ended::Crash, RunResult::Broken(reason)),
+        Answer::Crashed { kind, reason } => (Ended::Crash, RunResult::Crashed(crash_message(*kind, reason))),
+        Answer::Broken { reason, .. } => (Ended::Crash, RunResult::Broken(reason.clone())),
     }
 }
 
@@ -480,11 +512,9 @@ fn ms(t: f64) -> serde_json::Value {
 }
 
 fn done(rt: &Rt, sid: edit_timing::RunId, answer: Answer) {
-    let raw_json = serde_json::to_string_pretty(&answer).ok();
     {
         let mut r = rt.borrow_mut();
         let Some(f) = r.flight.take_if(|f| f.sid == sid) else { return };
-        r.raw.0.set(raw_json);
         let now = clock();
         // The worker's own timings when it answered (write, compile, run,
         // total, inside the worker); otherwise measured here. The wait for a
@@ -508,7 +538,8 @@ fn done(rt: &Rt, sid: edit_timing::RunId, answer: Answer) {
             timings.insert("boot".into(), ms(sent - f.requested));
         }
         let load = load_failed(&answer);
-        let (ended, result) = classify(answer);
+        let (ended, result) = classify(&answer, &f.examples);
+        r.raw.answer.set(Some(Raw::new(answer, r.raw.open.get_untracked())));
         let result = update_hint(result, load, r.loaded);
         r.sched.finished(sid, ended);
         let fin = Finished { sid, cid: f.cid, result, timings, on: f.on };
@@ -519,6 +550,14 @@ fn done(rt: &Rt, sid: edit_timing::RunId, answer: Answer) {
             r.problem = Some(fin);
         }
     }
+    // After the first answer, so it doesn't compete with the worker's boot;
+    // loads once. `step` then hands its answer to the pending edit.
+    let weak = Rc::downgrade(rt);
+    crate::parsecheck::load(move || {
+        if let Some(rt) = weak.upgrade() {
+            step(&rt);
+        }
+    });
     step(rt);
 }
 
@@ -606,7 +645,7 @@ fn render(rt: &Rt, now: f64) {
         r.trace_id = trace_id;
         if let Some(Finished { result: RunResult::Trace(doc), on, .. }) = &r.results {
             state.trace_run.set(on.clone());
-            state.last_trace.set(Some(doc.clone()));
+            state.last_trace.set(Some(Arc::clone(doc)));
         }
     }
     let stale = view.results.is_some_and(|s| s.stale);

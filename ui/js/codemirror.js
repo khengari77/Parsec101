@@ -10,8 +10,10 @@
 // `posOfLineColumn` below converts it. `cpToUtf16` is exported for code that
 // needs the same conversion in JavaScript.
 //
-// Data crosses the boundary as JSON strings, so the Rust side needs no
-// serde-wasm-bindgen.
+// Options and diagnostics cross the boundary as JSON strings, so the Rust
+// side needs no serde-wasm-bindgen. Marks change on every hover and debugger
+// step, so they come packed in an array of numbers and one string instead
+// (`unpack`).
 
 import { EditorState, Compartment, StateEffect, StateField, RangeSetBuilder, Prec } from '@codemirror/state';
 import {
@@ -152,7 +154,16 @@ function posOfLineColumn(doc, line, column) {
   return l.from + Math.min(cpToUtf16(l.text, Math.max((column || 1) - 1, 0)), l.length);
 }
 
-// ---- Marks: spans and other ranges, as a replaceable decoration set ----
+// ---- Marks: spans and other ranges, in two layers ----
+//
+// The span marks of a long test string number in the thousands and change
+// only with the trace (`setSpans`); the hover, the selection and the
+// debugger's step change a few marks at a time (`setMarks`). A mark of the
+// second layer with the `data-span` of a span mark takes that mark's place;
+// the others join in by `from`, after the span marks that start there. Both
+// end up in one decoration set, so CodeMirror nests their elements by size
+// exactly as for one list of marks, and the span marks' decorations are
+// made once per trace.
 
 const setMarksEffect = StateEffect.define();
 
@@ -166,21 +177,77 @@ const marksField = StateField.define({
   provide: (f) => EditorView.decorations.from(f),
 });
 
-/** marks: [{ from, to, class, attrs? }], UTF-16. Empty ranges are skipped. */
-function buildMarks(doc, marks) {
+/**
+ * Marks as Rust packs them (ui/src/bridge/marks.rs, `pack`): `nums` holds,
+ * per mark, from and to (UTF-16), the number of attributes, then the
+ * UTF-16 length of each of its strings (the class, then each attribute's
+ * name and value); `text` is those strings one after another.
+ */
+function unpack(nums, text) {
+  const marks = [];
+  let i = 0;
+  let at = 0;
+  const str = () => {
+    const s = text.slice(at, at + nums[i]);
+    at += nums[i++];
+    return s;
+  };
+  while (i < nums.length) {
+    const from = nums[i++];
+    const to = nums[i++];
+    const n = nums[i++];
+    const spec = { class: str() };
+    if (n) {
+      spec.attributes = {};
+      for (let k = 0; k < n; k++) {
+        const name = str();
+        spec.attributes[name] = str();
+      }
+    }
+    marks.push({ from, to, key: spec.attributes ? spec.attributes['data-span'] : undefined, deco: Decoration.mark(spec) });
+  }
+  return marks;
+}
+
+/** The two layers as one decoration set over `doc`. Empty ranges are skipped. */
+export function buildMarks(doc, spans, top) {
   const len = doc.length;
   const ranges = [];
-  for (const m of marks) {
+  const add = (m) => {
     const from = Math.max(0, Math.min(m.from, len));
     const to = Math.max(0, Math.min(m.to, len));
-    if (to <= from) continue;
-    const spec = { class: m.class || '' };
-    if (m.attrs && Object.keys(m.attrs).length) spec.attributes = m.attrs;
-    ranges.push(Decoration.mark(spec).range(from, to));
+    if (to > from) ranges.push(m.deco.range(from, to));
+  };
+  const instead = new Map();
+  const extra = [];
+  // A top mark stands in for its span only where both start at the same
+  // place. The two layers are set one after the other, so for a moment one
+  // can come from the trace before, where the same key names another span;
+  // put in that span's slot, the mark would break the order RangeSet needs.
+  for (const m of top) {
+    const i = m.key === undefined ? undefined : spans.index.get(m.key);
+    if (i === undefined || spans.marks[i].from !== m.from) extra.push(m);
+    else if (!instead.has(m.key)) instead.set(m.key, m);
   }
-  // Nested spans: CodeMirror wants them sorted by from, then by startSide.
-  return Decoration.set(ranges, true);
+  extra.sort((a, b) => a.from - b.from);
+  let j = 0;
+  for (const s of spans.marks) {
+    while (j < extra.length && extra[j].from < s.from) add(extra[j++]);
+    const m = s.key === undefined ? undefined : instead.get(s.key);
+    add(m !== undefined && m.from === s.from ? m : s);
+  }
+  while (j < extra.length) add(extra[j++]);
+  return Decoration.set(ranges);
 }
+
+/** The span layer: its marks sorted by `from`, and their `data-span` keys. */
+export function spanLayer(marks) {
+  marks.sort((a, b) => a.from - b.from);
+  const index = new Map();
+  marks.forEach((m, i) => { if (m.key !== undefined && !index.has(m.key)) index.set(m.key, i); });
+  return { marks, index };
+}
+const noSpans = spanLayer([]);
 
 // ---- The caret marker: a zero-width widget at one position ----
 
@@ -229,7 +296,8 @@ export class P101Editor {
     const o = JSON.parse(optionsJson || '{}');
     this.onChange = onChange;
     this.quiet = false;
-    this.marks = [];
+    this.spans = noSpans;
+    this.top = [];
     this.onMark = null;
     this.hoveredSpan = null;
     this.readOnly = new Compartment();
@@ -276,12 +344,14 @@ export class P101Editor {
   setText(text) {
     if (text === this.getText()) return;
     const head = Math.min(this.view.state.selection.main.head, text.length);
+    // One Text for the change and the marks, split into lines once.
+    const doc = this.view.state.toText(text);
     this.quiet = true;
     try {
       // The marks last set may have been meant for this text (Leptos can
       // sync marks before text), so build them again against it.
-      const effects = this.marks.length ? [setMarksEffect.of(buildMarks(EditorState.create({ doc: text }).doc, this.marks))] : [];
-      this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: text }, selection: { anchor: head }, effects });
+      const effects = this.hasMarks() ? [setMarksEffect.of(buildMarks(doc, this.spans, this.top))] : [];
+      this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: doc }, selection: { anchor: head }, effects });
     } finally {
       this.quiet = false;
     }
@@ -289,11 +359,18 @@ export class P101Editor {
 
   setReadOnly(on) { this.view.dispatch({ effects: this.readOnly.reconfigure(readOnlyExts(on)) }); }
 
-  /** marksJson: `[{ from, to, class, attrs? }]` in UTF-16, replacing the previous marks. */
-  setMarks(marksJson) {
-    const marks = JSON.parse(marksJson || '[]');
-    this.marks = marks;
-    this.view.dispatch({ effects: setMarksEffect.of(buildMarks(this.view.state.doc, marks)) });
+  hasMarks() { return this.spans.marks.length > 0 || this.top.length > 0; }
+
+  /** The span layer, packed (see `unpack`), replacing the previous one. */
+  setSpans(nums, text) {
+    this.spans = spanLayer(unpack(nums, text));
+    this.view.dispatch({ effects: setMarksEffect.of(buildMarks(this.view.state.doc, this.spans, this.top)) });
+  }
+
+  /** The second layer, packed (see `unpack`), replacing the previous one. */
+  setMarks(nums, text) {
+    this.top = unpack(nums, text);
+    this.view.dispatch({ effects: setMarksEffect.of(buildMarks(this.view.state.doc, this.spans, this.top)) });
   }
 
   /**
@@ -379,14 +456,13 @@ export class P101Editor {
     if (this.view.state.field(cardField, false) === undefined) return;
     let card = null;
     if (span) {
-      this.view.state.field(marksField).between(0, this.view.state.doc.length, (from, to, deco) => {
-        const a = deco.spec.attributes;
-        if (a && a['data-span'] === span && a['data-label']) {
-          card = { from, to, attrs: a };
-          return false;
-        }
-        return undefined;
-      });
+      const i = this.spans.index.get(span);
+      const m = this.top.find((x) => x.key === span) || (i !== undefined ? this.spans.marks[i] : null);
+      const a = m && m.deco.spec.attributes;
+      const len = this.view.state.doc.length;
+      const from = m ? Math.min(m.from, len) : 0;
+      const to = m ? Math.min(m.to, len) : 0;
+      if (a && a['data-label'] && to > from) card = { from, to, attrs: a };
     }
     this.view.dispatch({ effects: setCardEffect.of(card) });
   }

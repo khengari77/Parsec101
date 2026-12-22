@@ -5,6 +5,11 @@
 #   build/<hash>/   mhs-embed.js and mhs-embed.wasm from $P101_BUILD_DIR (the
 #                   MicroHs web build, made by spike/scripts/build-web.sh)
 #   build/Harness.<hash>.hs.txt  spike/hs/Harness.hs
+#   build/parse-check.<hash>.wasm  crates/parse-check as its own wasm module,
+#               which the page loads after the worker's first answer for the
+#               edit pause (ui/src/parsecheck.rs): $P101_PARSE_CHECK_WASM, or
+#               else built by crates/parse-check/build-wasm.sh (needs clang
+#               with the wasm32 target)
 #   fixtures/   for ?fixture=<name>: golden/<name>.json from parsec-traced/golden,
 #               and grammars/<name>/ from spike/grammars and
 #               parsec-traced/golden/grammars, with UserParser.hs renamed to
@@ -13,18 +18,20 @@
 #   THIRD_PARTY_NOTICES.txt  every third-party component and its licence
 #               texts (scripts/third-party-notices.cjs); needs ui/js/node_modules
 #               (npm ci --prefix ui/js) for the npm packages' texts
-# <hash> is a hash of the content, and index.html gets the three URLs as
-# <meta name="p101-worker">, "p101-build" and "p101-harness", which the app
-# reads. So each deploy that changes them has new URLs, and a browser never
-# pairs a page with a worker, MicroHs build or harness cached from another
-# deploy. The worker still loads its sibling scripts and mhs-embed.wasm by
+# <hash> is a hash of the content, and index.html gets the four URLs as
+# <meta name="p101-worker">, "p101-build", "p101-harness" and
+# "p101-parse-check", which the app reads. So each deploy that changes them
+# has new URLs, and a browser never pairs a page with a worker, MicroHs build,
+# harness or parse check cached from another deploy. The worker still loads its sibling scripts and mhs-embed.wasm by
 # plain names, from its own folder and the build folder.
 # ci/check-asset-urls.cjs checks this on a staged site.
 # Files are copied, never linked, and every name ends in an extension a
 # static host serves: ci/check-static-bundle.sh refuses symlinks and other
 # file types (.hs, no extension).
 # Without $P101_BUILD_DIR the site still builds and ?fixture= works; only
-# real runs fail (the worker can't load the build). Without ui/js/node_modules
+# real runs fail (the worker can't load the build). Without a clang for
+# parse-check it builds without the parse check, so code edits always wait
+# 700 ms, and ci/check-asset-urls.cjs refuses it. Without ui/js/node_modules
 # it builds with no notices, which ci/check-static-bundle.sh refuses.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -54,10 +61,20 @@ else
 fi
 harness="build/Harness.$(hash_file "$root/spike/hs/Harness.hs").hs.txt"
 cp "$root/spike/hs/Harness.hs" "$site/$harness"
+parse_check="${P101_PARSE_CHECK_WASM:-}"
+if [ -z "$parse_check" ] && ! parse_check="$("$root/crates/parse-check/build-wasm.sh" | tail -n 1)"; then
+  echo "stage-build: parse-check's wasm didn't build (clang with the wasm32 target? set CC_wasm32_unknown_unknown); code edits will wait 700 ms" >&2
+  parse_check=""
+fi
 grep -q '</head>' "$site/index.html" || { echo "stage-build: $site/index.html has no </head>" >&2; exit 1; }
 metas="<meta name=\"p101-worker\" content=\"worker/$worker_hash/worker.js\" />"
 metas+="<meta name=\"p101-build\" content=\"build/$build_hash/\" />"
 metas+="<meta name=\"p101-harness\" content=\"$harness\" />"
+if [ -n "$parse_check" ]; then
+  checker="build/parse-check.$(hash_file "$parse_check").wasm"
+  cp "$parse_check" "$site/$checker"
+  metas+="<meta name=\"p101-parse-check\" content=\"$checker\" />"
+fi
 sed "s|</head>|$metas</head>|" "$site/index.html" > "$site/index.html.new"
 mv "$site/index.html.new" "$site/index.html"
 mkdir -p "$site/fixtures/golden"

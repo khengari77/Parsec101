@@ -17,16 +17,45 @@ use serde_json::{Map, Value, json};
 /// The format's version, `v`.
 pub const VERSION: u64 = 1;
 
-/// The most a fragment may inflate to, so a crafted link can't eat the tab's memory.
-const MAX_JSON_BYTES: usize = 4 << 20;
+/// The most a fragment may inflate to, so a crafted link can't eat the tab's
+/// memory. It holds the most the editors allow (they count UTF-8 bytes)
+/// written in JSON's longest escape, six bytes for one (`\u0001`), and
+/// 64 KiB for the keys and the options: about 20.3 MiB.
+const MAX_JSON_BYTES: usize = 6 * (MAX_SOURCE_BYTES + MAX_EXAMPLES * 2 * MAX_TEXT_BYTES) + (64 << 10);
 /// The bounds of the cap and the limit, in Settings and in a link, so a
 /// typo or a crafted link can't ask for a trace the tab can't hold.
 pub const MAX_CAP: u64 = 50_000;
 pub const MAX_LIMIT: u64 = 100_000;
 /// What a link may hold, so a crafted one can't freeze the tab: each example
-/// is a tab, a table row and part of every run.
-const MAX_EXAMPLES: usize = 100;
-const MAX_SOURCE_BYTES: usize = 256 << 10;
+/// is a tab, a table row and part of every run. The editors stop here too
+/// ([`can_add`], [`accepts`]), so the work is always one a link and the
+/// draft can carry.
+pub const MAX_EXAMPLES: usize = 100;
+pub const MAX_SOURCE_BYTES: usize = 256 << 10;
+/// The most bytes of UTF-8 the editors take for a test string or a "shows"
+/// value. Not checked in a link: a draft from before the cap must still
+/// restore. At 64 KiB, 100 strings would be past what a link inflates to.
+pub const MAX_TEXT_BYTES: usize = 16 << 10;
+
+/// Whether the tests editor may add another test string to `count`.
+#[must_use]
+pub fn can_add(count: usize) -> bool {
+    count < MAX_EXAMPLES
+}
+
+/// Whether an editor capped at `max` bytes may take `new` in place of `old`:
+/// it fits, or it is no longer than `old`, so a text already over the cap
+/// can still be cut down.
+#[must_use]
+pub fn accepts(old: &str, new: &str, max: usize) -> bool {
+    new.len() <= max || new.len() <= old.len()
+}
+
+/// What an editor says when it refuses an edit past `max` bytes.
+#[must_use]
+pub fn refused(what: &str, max: usize) -> String {
+    format!("{what} holds at most {} KiB, the most a share link carries: that edit was not made.", max >> 10)
+}
 
 /// What an example is expected to do (mirrors `state::Expect`, which only
 /// builds on wasm).
@@ -176,11 +205,30 @@ pub fn newlines(text: &str) -> String {
     if text.contains('\r') { text.replace("\r\n", "\n").replace('\r', "\n") } else { text.to_owned() }
 }
 
+/// How hard a share link is deflated: it is made once, on a click, and
+/// goes into a URL, so it takes the smallest output.
+const LINK_LEVEL: u8 = 9;
+
+/// How hard the draft is deflated: it is written at every pause in typing
+/// and only this browser reads it back, so time counts, not bytes.
+pub const DRAFT_LEVEL: u8 = 1;
+
 /// The fragment for a link: deflated JSON in base64url, no `#`.
 #[must_use]
 pub fn encode(link: &Link) -> String {
+    encode_at(link, LINK_LEVEL)
+}
+
+/// The draft as `autosave` stores it: [`encode`], deflated at
+/// [`DRAFT_LEVEL`]. [`decode`] reads either.
+#[must_use]
+pub fn encode_draft(link: &Link) -> String {
+    encode_at(link, DRAFT_LEVEL)
+}
+
+fn encode_at(link: &Link, level: u8) -> String {
     let json = to_json(link).to_string();
-    let packed = miniz_oxide::deflate::compress_to_vec(json.as_bytes(), 9);
+    let packed = miniz_oxide::deflate::compress_to_vec(json.as_bytes(), level);
     URL_SAFE_NO_PAD.encode(packed)
 }
 
@@ -408,7 +456,7 @@ pub use web::*;
 /// The browser half: the page's URL and the state.
 #[cfg(target_arch = "wasm32")]
 mod web {
-    use super::{Drafts, Link, LinkExample, LinkExpect, LinkOptions, decode, encode, keep_bad};
+    use super::{Drafts, Link, LinkExample, LinkExpect, LinkOptions, decode, encode, encode_draft, keep_bad};
     use crate::state::{AppState, Expect, Options};
     use leptos::prelude::*;
 
@@ -552,7 +600,7 @@ mod web {
                     }
                     let write = |key, link: Option<&Link>| {
                         let _ = match link {
-                            Some(l) => s.set_item(key, &encode(l)),
+                            Some(l) => s.set_item(key, &encode_draft(l)),
                             None => s.remove_item(key),
                         };
                     };
@@ -893,6 +941,25 @@ mod tests {
     }
 
     #[test]
+    fn the_draft_is_deflated_lightly_and_reads_back() {
+        let src = include_str!("../../spike/grammars/expr/UserParser.hs");
+        let long = "(1+2)*3-4/5 ".repeat(1000);
+        let link = Link {
+            src: src.into(),
+            ex: vec![LinkExample { text: long, expect: LinkExpect::Parses }],
+            opt: LinkOptions::default(),
+        };
+        let draft = encode_draft(&link);
+        assert_eq!(decode(&draft).unwrap(), link);
+        let json = to_json(&link).to_string();
+        let light =
+            URL_SAFE_NO_PAD.encode(miniz_oxide::deflate::compress_to_vec(json.as_bytes(), DRAFT_LEVEL));
+        assert_eq!(draft, light);
+        // A share link still takes the smallest output.
+        assert!(encode(&link).len() <= draft.len());
+    }
+
+    #[test]
     fn refuses_bad_fragments_without_panicking() {
         let deflate =
             |s: &str| URL_SAFE_NO_PAD.encode(miniz_oxide::deflate::compress_to_vec(s.as_bytes(), 6));
@@ -961,5 +1028,53 @@ mod tests {
         let big = format!(r#"{{"v": 1, "src": "{}"}}"#, "a".repeat(MAX_JSON_BYTES + 10));
         let frag = URL_SAFE_NO_PAD.encode(miniz_oxide::deflate::compress_to_vec(big.as_bytes(), 9));
         assert!(decode(&frag).is_err());
+    }
+
+    #[test]
+    fn the_editors_stop_at_what_a_link_holds() {
+        assert!(can_add(0) && can_add(MAX_EXAMPLES - 1));
+        assert!(!can_add(MAX_EXAMPLES));
+        let full = "a".repeat(MAX_TEXT_BYTES);
+        assert!(accepts("", &full, MAX_TEXT_BYTES));
+        assert!(!accepts(&full, &format!("{full}b"), MAX_TEXT_BYTES));
+        assert!(!accepts("", &format!("{full}b"), MAX_TEXT_BYTES), "a paste over the cap");
+        // Bytes, not code points: the link and the draft count bytes.
+        assert!(!accepts("", &"é".repeat(MAX_TEXT_BYTES / 2 + 1), MAX_TEXT_BYTES));
+        // A text already over the cap (a link or a draft from before the
+        // cap) can still be cut down, but not made longer.
+        let over = "a".repeat(MAX_TEXT_BYTES + 10);
+        assert!(accepts(&over, &over[1..], MAX_TEXT_BYTES));
+        assert!(!accepts(&over[1..], &over, MAX_TEXT_BYTES));
+        assert_eq!(
+            refused("A test string", MAX_TEXT_BYTES),
+            "A test string holds at most 16 KiB, the most a share link carries: that edit was not made."
+        );
+    }
+
+    #[test]
+    fn a_link_holds_the_most_the_editors_allow() {
+        // Every field at its cap, in a character JSON writes as six bytes
+        // (`\u0001`; the editors count the one byte of UTF-8). If the editors
+        // allowed more than this, the draft of that work would be refused on
+        // the next visit, and the work lost.
+        let ex = LinkExample {
+            text: "\u{1}".repeat(MAX_TEXT_BYTES),
+            expect: LinkExpect::Shows("\u{1}".repeat(MAX_TEXT_BYTES)),
+        };
+        let link = Link {
+            src: "\u{1}".repeat(MAX_SOURCE_BYTES),
+            ex: vec![ex; MAX_EXAMPLES],
+            opt: LinkOptions { limit: Some(MAX_LIMIT), cap: Some(MAX_CAP), tokens: true },
+        };
+        // Compared here, not by `assert_eq!`, which would print 20 MiB.
+        assert_eq!(decode(&encode_draft(&link)).map(|l| l == link), Ok(true));
+        assert_eq!(decode(&encode(&link)).map(|l| l == link), Ok(true));
+        // Both draft slots, as autosave stores them, read back (two
+        // different links: a prev equal to the draft is dropped).
+        let mut other = link.clone();
+        other.opt.tokens = false;
+        let d = Drafts::read(Some(encode_draft(&link)), Some(encode_draft(&other)), true, Link::default());
+        assert!(d.bad().is_empty(), "a slot didn't decode");
+        assert!(d.draft.as_ref() == Some(&link) && d.prev.as_ref() == Some(&other));
     }
 }

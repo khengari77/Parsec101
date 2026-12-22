@@ -6,6 +6,7 @@
 //! shows while a run is in flight.
 
 use crate::layout::RailSection;
+use crate::raw::Raw;
 use crate::runtime::{RawAnswer, RunClock, RunControl};
 use crate::shell;
 use crate::state::{AppState, RunPhase, RunResult, RunState, use_app_state};
@@ -120,11 +121,13 @@ fn trace_line(state: AppState, doc: &TraceDoc) -> Line {
     };
     let selected = state.selected_example.get();
     let index = state.examples.with(|ex| ex.iter().position(|e| e.id == selected)).unwrap_or(0);
-    let tab = state.examples.with(|ex| ex.get(index).map(|e| (e.id, e.text.clone())));
-    let example = tab.and_then(|(id, text)| {
-        state.trace_run.with(|run| shell::entry_for(&doc.examples, &run.ids, id, &text, false).cloned())
+    let example = state.trace_run.with(|run| {
+        state.examples.with(|ex| {
+            let e = ex.get(index)?;
+            shell::entry_index(&doc.examples, &run.ids, e.id, &e.text, false)
+        })
     });
-    let example = example.as_ref();
+    let example = example.map(|at| &doc.examples[at]);
     if let Some(t) = doc.examples.iter().position(|e| e.truncated) {
         let cap = state.trace_run.with(|r| r.cap).unwrap_or(DEFAULT_CAP);
         return Line {
@@ -379,15 +382,27 @@ pub fn StatusPanel() -> impl IntoView {
     }
 }
 
-/// The worker's last answer as JSON, folded, for debugging.
+/// The worker's last answer as JSON, folded, for debugging. Formatted only
+/// while open, and a run's trace, a string of megabytes, is let go when it
+/// closes (`raw.rs`).
 #[component]
 pub fn RawAnswerPanel() -> impl IntoView {
-    let raw = use_context::<RawAnswer>();
+    let raw = use_context::<RawAnswer>().unwrap_or_default();
+    let open = raw.open;
+    Effect::new(move || {
+        if !open.get() {
+            raw.answer.update(|a| a.iter_mut().for_each(Raw::drop_trace));
+        }
+    });
+    let text = move || {
+        if !open.get() {
+            return String::new();
+        }
+        raw.answer.with(|a| a.as_ref().map(Raw::text)).unwrap_or_default()
+    };
     view! {
-        <RailSection title="Raw answer" panel="raw-answer" collapsed=true>
-            <pre class="p101-value" data-testid="raw-answer">
-                {move || raw.and_then(|r| r.0.get()).unwrap_or_default()}
-            </pre>
+        <RailSection title="Raw answer" panel="raw-answer" open=open>
+            <pre class="p101-value" data-testid="raw-answer">{text}</pre>
         </RailSection>
     }
 }

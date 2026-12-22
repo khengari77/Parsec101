@@ -21,8 +21,9 @@
     )
 )]
 
-use crate::bridge::marks::Mark;
+use crate::bridge::marks::{Mark, Text};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 use trace_contract::{Attempt, Event, Example, ParseError, Span, SpanIndex, Status};
 
 /// The UTF-16 offset of code point `cp` in `text`, clamped to the end. The
@@ -201,14 +202,82 @@ pub fn span_at(flat: &[FlatSpan], o: u64) -> Option<&FlatSpan> {
 /// different anyway.
 pub const MARK_DEPTH_CAP: usize = 32;
 
-/// The span marks for the test string, UTF-16, outer spans first. Empty and
-/// quiet spans are left out, and so are spans more than [`MARK_DEPTH_CAP`]
-/// shown levels down, unless selected or hovered (the tree still lists them).
-/// The rest get `p101-span`, `data-depth` (from
-/// the shown depth), `data-span` (the span's index, as `shell::span_key`
-/// writes it), `data-label`, `data-range` (`3–7`, for the hover card), and
-/// `is-selected` or `is-hovered` when they apply.
-#[must_use]
+/// The span marks for the test string, UTF-16, in two layers: the
+/// [`base`](Self::base) marks, made once per trace, and the few
+/// [`picked`](Self::picked) ones that the selection and the hover change.
+/// The editor puts a picked mark in place of the base mark of the same span
+/// (`bridge::marks::combine`), so a hover rebuilds two marks, not
+/// thousands.
+pub struct SpanMarks {
+    conv: Utf16,
+    flat: Vec<FlatSpan>,
+    base: Arc<Vec<Mark>>,
+}
+
+impl SpanMarks {
+    /// The layers for an example's input and spans.
+    #[must_use]
+    pub fn new(input: &str, spans: &[Span]) -> Self {
+        let conv = Utf16::new(input);
+        let flat = flatten_spans(spans);
+        let base = flat
+            .iter()
+            .filter(|f| f.shown && f.shown_depth <= MARK_DEPTH_CAP)
+            .map(|f| span_mark(&conv, f, ""))
+            .collect();
+        Self { conv, flat, base: Arc::new(base) }
+    }
+
+    /// Every span mark with neither state, outer spans first. Empty and
+    /// quiet spans are left out, and so are spans more than
+    /// [`MARK_DEPTH_CAP`] shown levels down (the tree still lists them).
+    /// Each gets `p101-span`, `data-depth` (from the shown depth),
+    /// `data-span` (the span's index, as `shell::span_key` writes it),
+    /// `data-label` and `data-range` (`3–7`, for the hover card).
+    #[must_use]
+    pub fn base(&self) -> &Arc<Vec<Mark>> {
+        &self.base
+    }
+
+    /// The marks of the selected and the hovered span, as [`base`](Self::base)
+    /// makes them plus `is-selected` or `is-hovered`; a span past the depth
+    /// cap too, so a pick deep in the tree still shows.
+    #[must_use]
+    pub fn picked(&self, selected: Option<SpanId>, hovered: Option<SpanId>) -> Vec<Mark> {
+        let mut ids: Vec<SpanId> = selected.into_iter().chain(hovered).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids.into_iter()
+            .filter_map(|id| self.flat.get(id))
+            .filter(|f| f.shown)
+            .map(|f| {
+                let mut state = String::new();
+                if selected == Some(f.id) {
+                    state.push_str(" is-selected");
+                }
+                if hovered == Some(f.id) {
+                    state.push_str(" is-hovered");
+                }
+                span_mark(&self.conv, f, &state)
+            })
+            .collect()
+    }
+}
+
+/// One span's mark, its class `p101-span` then `state`.
+fn span_mark(conv: &Utf16, f: &FlatSpan, state: &str) -> Mark {
+    const DEPTHS: [&str; 8] = ["1", "2", "3", "4", "5", "6", "7", "8"];
+    let class: Text = if state.is_empty() { "p101-span".into() } else { format!("p101-span{state}").into() };
+    Mark::new(conv.at(f.start), conv.at(f.end), class)
+        .attr("data-depth", DEPTHS[depth_attr(f.shown_depth) - 1])
+        .attr("data-span", crate::shell::span_key(f.id))
+        .attr("data-label", f.name.clone())
+        .attr("data-range", range_text(f.start, f.end))
+}
+
+/// The span marks in one list, as the editor drew them before they came in
+/// two layers: what [`SpanMarks`] must add up to.
+#[cfg(test)]
 pub fn highlight_marks(
     input: &str,
     spans: &[Span],
@@ -988,6 +1057,20 @@ pub fn choice_runs(trees: &[AttemptTree]) -> ChoiceRuns {
     runs
 }
 
+/// [`choice_runs`] of a run's examples (each one's attempts), building one
+/// tree at a time: a long trace's trees, all at once, are a copy of the
+/// whole trace.
+#[must_use]
+pub fn run_choice_runs<'a>(examples: impl IntoIterator<Item = &'a [Attempt]>) -> ChoiceRuns {
+    let mut runs = ChoiceRuns::new();
+    for attempts in examples {
+        for (key, mut seqs) in choice_runs(std::slice::from_ref(&attempt_tree(attempts))) {
+            runs.entry(key).or_default().append(&mut seqs);
+        }
+    }
+    runs
+}
+
 /// The labels after `culprit` in any run under the commit's label.
 #[must_use]
 pub fn probably_skipped(runs: &ChoiceRuns, marker_label: &str, culprit: &str) -> Vec<String> {
@@ -1052,7 +1135,12 @@ pub fn quote(cps: &[char], from: u64, to: u64) -> String {
 /// `at N` for an empty range, `from–to` otherwise.
 #[must_use]
 pub fn range_text(from: u64, to: u64) -> String {
-    if from == to { format!("at {from}") } else { format!("{from}\u{2013}{to}") }
+    use std::fmt::Write;
+    // Sized up front: a span mark has one each, and `format!` would grow
+    // most of them once.
+    let mut out = String::with_capacity(16);
+    let _ = if from == to { write!(out, "at {from}") } else { write!(out, "{from}\u{2013}{to}") };
+    out
 }
 
 /// Decodes a Haskell `show`n character or string literal for display
@@ -1933,6 +2021,8 @@ mod tests {
     fn check_lines(file: &str, doc: &TraceDoc, out: &mut String) {
         let trees: Vec<AttemptTree> = doc.examples.iter().map(|e| attempt_tree(&e.attempts)).collect();
         let runs = choice_runs(&trees);
+        // The sentences take them one tree at a time: the same runs.
+        assert_eq!(run_choice_runs(doc.examples.iter().map(|e| &e.attempts[..])), runs, "{file}");
         for (i, (e, t)) in doc.examples.iter().zip(&trees).enumerate() {
             assert_eq!(t.of_event.len(), e.attempts.len());
             for k in 0..e.attempts.len() {
@@ -2032,6 +2122,52 @@ mod tests {
         assert_eq!(error_step(&doc.examples[0]), None);
     }
 
+    /// The test binary's allocator, counting each thread's allocations.
+    mod allocs {
+        use std::alloc::{GlobalAlloc, Layout, System};
+        use std::cell::Cell;
+
+        struct Counting;
+        thread_local!(static COUNT: Cell<usize> = const { Cell::new(0) });
+
+        // SAFETY: System's, with a count beside it.
+        unsafe impl GlobalAlloc for Counting {
+            unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+                let _ = COUNT.try_with(|c| c.set(c.get() + 1));
+                unsafe { System.alloc(l) }
+            }
+            unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+                unsafe { System.dealloc(p, l) }
+            }
+        }
+
+        #[global_allocator]
+        static A: Counting = Counting;
+
+        /// This thread's allocations so far.
+        pub fn count() -> usize {
+            COUNT.with(Cell::get)
+        }
+    }
+
+    #[test]
+    fn a_span_mark_allocates_only_the_text_of_its_span() {
+        // A long trace has tens of thousands of span marks, made at load.
+        let spans: Vec<Span> = (0..1000u32)
+            .map(|k| Span { name: format!("s{k}"), start: u64::from(k), end: u64::from(k) + 1, depth: 0 })
+            .collect();
+        let input = "x".repeat(1000);
+        let conv = Utf16::new(&input);
+        let flat = flatten_spans(&spans);
+        let before = allocs::count();
+        let marks: Vec<Mark> = flat.iter().map(|f| span_mark(&conv, f, "")).collect();
+        let n = allocs::count() - before;
+        // Each: its attribute list, its key, label and range; the class,
+        // the depth and the attribute names are shared. Plus the Vec.
+        assert!(n <= 4 * marks.len() + 1, "{n} allocations for {} marks", marks.len());
+        assert_eq!((&*marks[7].class, &marks[7].attrs["data-label"][..]), ("p101-span", "s7"));
+    }
+
     #[test]
     fn marks_skip_quiet_and_empty_spans() {
         let doc = golden("json");
@@ -2040,9 +2176,9 @@ mod tests {
         let second = SpanIndex::new(&e.spans).roots().nth(1).unwrap();
         let marks = highlight_marks(&e.input, &e.spans, Some(second), None);
         assert!(marks.iter().all(|m| m.to > m.from));
-        assert!(marks.iter().all(|m| m.attrs["data-label"] != "white space"));
+        assert!(marks.iter().all(|m| m.attrs.get("data-label") != Some("white space")));
         assert!(marks[0].class.contains("is-selected"));
-        assert_eq!(marks[0].attrs["data-depth"], "1");
+        assert_eq!(marks[0].attrs.get("data-depth"), Some("1"));
     }
 
     #[test]
@@ -2073,7 +2209,7 @@ mod tests {
         let keys = |selected, hovered| -> Vec<String> {
             highlight_marks("123456789", &spans, selected, hovered)
                 .iter()
-                .map(|m| m.attrs["data-span"].clone())
+                .map(|m| m.attrs["data-span"].to_string())
                 .collect()
         };
         let capped: Vec<String> = (0..MARK_DEPTH_CAP).map(crate::shell::span_key).collect();
@@ -2081,6 +2217,56 @@ mod tests {
         let mut picked = capped.clone();
         picked.extend([crate::shell::span_key(100), crate::shell::span_key(n - 1)]);
         assert_eq!(keys(Some(n - 1), Some(100)), picked);
+    }
+
+    /// What the editor drew from one list of marks: CodeMirror sorted them
+    /// by `from`, stably.
+    fn drawn(mut marks: Vec<Mark>) -> Vec<Mark> {
+        marks.sort_by_key(|m| m.from);
+        marks
+    }
+
+    #[test]
+    fn span_layers_add_up_to_the_one_list() {
+        use crate::bridge::marks::combine;
+        let check = |name: &str, input: &str, spans: &[Span], overlay: &[Mark]| {
+            let layers = SpanMarks::new(input, spans);
+            let mut picks: Vec<Option<SpanId>> = vec![None];
+            let step = (spans.len() / 40).max(1);
+            picks.extend((0..spans.len()).step_by(step).map(Some));
+            picks.push(spans.len().checked_sub(1));
+            for &selected in &picks {
+                for &hovered in [None, selected, picks[picks.len() / 2], picks[picks.len() - 1]].iter() {
+                    let picked = layers.picked(selected, hovered);
+                    // The hover and the selection change two marks at most.
+                    assert!(picked.len() <= 2, "{name}");
+                    let mut top = picked;
+                    top.extend_from_slice(overlay);
+                    let mut one = highlight_marks(input, spans, selected, hovered);
+                    one.extend_from_slice(overlay);
+                    assert_eq!(combine(layers.base(), &top), drawn(one), "{name} {selected:?} {hovered:?}");
+                }
+            }
+        };
+        for name in ["json", "expr", "unicode", "capped", "throws"] {
+            for e in &golden(name).examples {
+                let t = attempt_tree(&e.attempts);
+                let k = e.attempts.len() / 2;
+                let o = Overlay { debug_step: Some(k), hovered_range: Some((0, 1)), error: true };
+                check(name, &e.input, &e.spans, &[]);
+                check(name, &e.input, &e.spans, &overlay_marks(e, Some(&t), &o));
+            }
+        }
+        // Past the depth cap, where only picked spans are drawn.
+        let deep: Vec<Span> = (0..200)
+            .map(|d| Span {
+                name: format!("s{d}"),
+                start: u64::try_from(d / 70).unwrap(),
+                end: 9,
+                depth: u32::try_from(d).unwrap(),
+            })
+            .collect();
+        check("deep", "123456789", &deep, &[Mark::new(0, 9, "p101-hover-range")]);
     }
 
     #[test]
@@ -2097,7 +2283,11 @@ mod tests {
         let got: Vec<_> = highlight_marks("123456789", &spans, None, None)
             .iter()
             .map(|m| {
-                (m.attrs["data-span"].clone(), m.attrs["data-label"].clone(), m.attrs["data-depth"].clone())
+                (
+                    m.attrs["data-span"].to_string(),
+                    m.attrs["data-label"].to_string(),
+                    m.attrs["data-depth"].to_string(),
+                )
             })
             .collect();
         let want = |k: &str, l: &str, d: &str| (k.to_string(), l.to_string(), d.to_string());

@@ -8,7 +8,6 @@ use crate::state::{AppState, Mode, use_app_state};
 use crate::{shell, verdict};
 use leptos::prelude::*;
 use std::sync::Arc;
-use trace_contract::Example;
 
 /// The selected example of the last trace, with what every panel derives.
 #[derive(Debug, PartialEq)]
@@ -16,8 +15,8 @@ pub struct Current {
     /// The tab's index in `examples` (its entry in the trace can be at
     /// another: the trace is paired by tab id).
     pub index: usize,
-    /// The example.
-    pub example: Example,
+    /// The example, its entry in the trace.
+    pub example: shell::Entry,
     /// Its attempt tree.
     pub tree: AttemptTree,
     /// The input's code points.
@@ -34,44 +33,90 @@ pub fn selected_index(state: AppState) -> Memo<usize> {
     })
 }
 
+/// What the analysis panels share, made once for the page
+/// ([`provide_analysis`]): each panel making its own built the attempt tree
+/// and the explanation once per panel, and compared them deeply on every
+/// edit.
+#[derive(Clone, Copy)]
+pub struct Analysis {
+    current: Memo<Option<Arc<Current>>>,
+    sentences: Memo<Vec<Sentence>>,
+}
+
+/// Makes the shared [`current`] and [`sentences`]. Call once, inside `App`.
+pub fn provide_analysis(state: AppState) {
+    let current = new_current(state);
+    let sentences = new_sentences(state, current);
+    provide_context(Analysis { current, sentences });
+}
+
+/// Whether two `current` values differ: by pointer, as `new_current` keeps
+/// its `Arc` while the selected entry stays the same.
+fn other_current(a: Option<&Option<Arc<Current>>>, b: Option<&Option<Arc<Current>>>) -> bool {
+    match (a, b) {
+        (Some(Some(a)), Some(Some(b))) => !Arc::ptr_eq(a, b),
+        (Some(None), Some(None)) => false,
+        _ => true,
+    }
+}
+
 /// The selected example's entry in `last_trace`, or `None` when the trace
 /// has none for it (`shell::entry_for`: found by the tab's id, and for
 /// other text only while a run is pending, when the panels show it dimmed
-/// as the last run's).
+/// as the last run's). The page's one memo ([`provide_analysis`]).
 pub fn current(state: AppState) -> Memo<Option<Arc<Current>>> {
+    use_context::<Analysis>().map_or_else(|| new_current(state), |a| a.current)
+}
+
+fn new_current(state: AppState) -> Memo<Option<Arc<Current>>> {
     let index = selected_index(state);
-    Memo::new(move |_| {
-        let i = index.get();
-        let (id, text) = state.examples.with(|ex| ex.get(i).map(|e| (e.id, e.text.clone())))?;
-        let stale = state.stale.get();
-        state.trace_run.with(|run| {
-            state.last_trace.with(|doc| {
-                let example = shell::entry_for(&doc.as_ref()?.examples, &run.ids, id, &text, stale)?.clone();
-                let index = i;
-                let tree = derive::attempt_tree(&example.attempts);
-                let error_step = derive::error_step(&example);
-                let cps = example.input.chars().collect();
-                Some(Arc::new(Current { index, example, tree, cps, error_step }))
-            })
-        })
-    })
+    Memo::new_with_compare(
+        move |prev: Option<&Option<Arc<Current>>>| {
+            let i = index.get();
+            let stale = state.stale.get();
+            let doc = state.last_trace.get()?;
+            let example = state.trace_run.with(|run| {
+                state.examples.with(|ex| {
+                    let e = ex.get(i)?;
+                    shell::Entry::find(&doc, &run.ids, e.id, &e.text, stale)
+                })
+            })?;
+            // The same entry for the same tab: the same `Current`, without
+            // building its tree again (an edit to any tab's text, or to
+            // this one while the trace is stale, gets here).
+            if let Some(Some(c)) = prev
+                && c.index == i
+                && c.example == example
+            {
+                return Some(Arc::clone(c));
+            }
+            let tree = derive::attempt_tree(&example.attempts);
+            let error_step = derive::error_step(&example);
+            let cps = example.input.chars().collect();
+            Some(Arc::new(Current { index: i, example, tree, cps, error_step }))
+        },
+        other_current,
+    )
 }
 
 /// The explanation of the selected example (docs/interface.md, 5), with
-/// the choice runs of every example of the trace (rule F7).
-pub fn sentences(state: AppState, cur: Memo<Option<Arc<Current>>>) -> Memo<Vec<Sentence>> {
+/// the choice runs of every example of the trace (rule F7). The page's one
+/// memo ([`provide_analysis`]).
+pub fn sentences(state: AppState) -> Memo<Vec<Sentence>> {
+    use_context::<Analysis>().map_or_else(|| new_sentences(state, current(state)), |a| a.sentences)
+}
+
+fn new_sentences(state: AppState, cur: Memo<Option<Arc<Current>>>) -> Memo<Vec<Sentence>> {
+    // Once per trace, not per selected example.
+    let runs = Memo::new(move |_| {
+        state.last_trace.with(|doc| {
+            derive::run_choice_runs(doc.iter().flat_map(|d| d.examples.iter()).map(|e| &e.attempts[..]))
+        })
+    });
     Memo::new(move |_| {
         let Some(c) = cur.get() else { return Vec::new() };
         let limit = Some(state.trace_run.with(|r| r.limit).unwrap_or(verdict::DEFAULT_LIMIT));
-        state.last_trace.with_untracked(|doc| {
-            let trees: Vec<AttemptTree> = doc
-                .iter()
-                .flat_map(|d| d.examples.iter())
-                .map(|e| derive::attempt_tree(&e.attempts))
-                .collect();
-            let runs = derive::choice_runs(&trees);
-            derive::explain(&c.example, &c.tree, ExplainCtx { runs: Some(&runs), limit })
-        })
+        runs.with(|runs| derive::explain(&c.example, &c.tree, ExplainCtx { runs: Some(runs), limit }))
     })
 }
 
@@ -156,23 +201,38 @@ pub fn tag_view(status: Option<&'static str>, glyph: &'static str, word: &'stati
     }
 }
 
-/// The test string's marks: the spans (with the selected and hovered one),
-/// then the error caret or the debugger's cursor, progress and subject, then
-/// the hovered range. UTF-16. Empty while `text` differs from the traced
+/// The test string's marks, in the editor's two layers (`CodeEditor`'s
+/// `spans` and `marks`): the span marks, made once per trace; then the
+/// selected and hovered spans, the error caret or the debugger's cursor,
+/// progress and subject, and the hovered range, which change on every
+/// hover and step. UTF-16. Both empty while `text` differs from the traced
 /// input (the trace is stale).
 ///
 /// The test-string editor (`panels::tests`) shows these.
-pub fn test_string_marks(state: AppState, text: Signal<String>) -> Signal<Vec<Mark>> {
+pub fn test_string_marks(
+    state: AppState,
+    text: Signal<String>,
+) -> (Signal<Arc<Vec<Mark>>>, Signal<Vec<Mark>>) {
     let cur = current(state);
-    Signal::derive(move || {
-        let Some(c) = cur.get() else { return Vec::new() };
-        let fresh = text.with(|t| *t == c.example.input);
-        if !fresh {
+    // A new trace or example makes new layers; nothing else does.
+    let layers = Memo::new_with_compare(
+        move |_| cur.get().map(|c| Arc::new(derive::SpanMarks::new(&c.example.input, &c.example.spans))),
+        |old, new| !matches!((old, new), (Some(None), Some(None))),
+    );
+    let fresh =
+        Memo::new(move |_| cur.with(|c| c.as_ref().is_some_and(|c| text.with(|t| *t == c.example.input))));
+    let spans = Signal::derive(move || {
+        let base = layers.with(|l| l.as_ref().map(|l| l.base().clone()));
+        base.filter(|_| fresh.get()).unwrap_or_default()
+    });
+    let marks = Signal::derive(move || {
+        if !fresh.get() {
             return Vec::new();
         }
+        let Some(c) = cur.get() else { return Vec::new() };
         let selected = state.selected_span.get();
         let hovered = state.hovered_span.get();
-        let mut marks = derive::highlight_marks(&c.example.input, &c.example.spans, selected, hovered);
+        let mut marks = layers.with(|l| l.as_ref().map(|l| l.picked(selected, hovered))).unwrap_or_default();
         let debugging = state.mode.get() == Mode::Debugger;
         let overlay = Overlay {
             debug_step: if debugging { state.debug_step.get() } else { None },
@@ -181,7 +241,8 @@ pub fn test_string_marks(state: AppState, text: Signal<String>) -> Signal<Vec<Ma
         };
         marks.extend(derive::overlay_marks(&c.example, Some(&c.tree), &overlay));
         marks
-    })
+    });
+    (spans, marks)
 }
 
 /// Wraps a panel's body: dimmed, with `data-stale="true"`, while the trace

@@ -20,7 +20,7 @@ use std::sync::Arc;
 pub fn ErrorPanel() -> impl IntoView {
     let state = use_app_state();
     let cur = current(state);
-    let said = sentences(state, cur);
+    let said = sentences(state);
     let failed = fail_count(state);
     let meta = Signal::derive(move || match failed.get() {
         Some((0, _)) => "none".to_string(),

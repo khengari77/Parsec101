@@ -12,6 +12,9 @@
 #   CARGO_TARGET_DIR default ~/p101-throwaway/cargo-target-ui
 #   CARGO_BUILD_JOBS default 2 (the machine is shared)
 #   PORT             default 8101
+#   CC_wasm32_unknown_unknown, AR_wasm32_unknown_unknown  the C compiler for
+#                    parse-check's wasm (stage-build.sh), default clang on
+#                    PATH, else emsdk's (${EMSDK:-~/emsdk}/upstream/bin)
 set -euo pipefail
 ui="$(cd "$(dirname "$0")/.." && pwd)"
 export P101_BUILD_DIR="${P101_BUILD_DIR:-$HOME/p101-throwaway/build/parsec}"
@@ -20,6 +23,11 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/p101-throwaway/cargo-target-u
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 export TMPDIR="${TMPDIR:-$HOME/p101-throwaway/tmp}"
 mkdir -p "$TMPDIR"
+emsdk_llvm="${EMSDK:-$HOME/emsdk}/upstream/bin"
+if ! command -v clang >/dev/null && [ -x "$emsdk_llvm/clang" ]; then
+  export CC_wasm32_unknown_unknown="${CC_wasm32_unknown_unknown:-$emsdk_llvm/clang}"
+  export AR_wasm32_unknown_unknown="${AR_wasm32_unknown_unknown:-$emsdk_llvm/llvm-ar}"
+fi
 command -v trunk >/dev/null || { echo "dev.sh: no trunk on PATH; run: ci/install-tools.sh trunk wasm-bindgen --dir ~/p101-throwaway/bin" >&2; exit 1; }
 [ -d "$ui/js/node_modules" ] || npm ci --prefix "$ui/js" --no-audit --no-fund
 cmd="${1:-serve}"

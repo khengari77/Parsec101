@@ -15,7 +15,8 @@
 
 use crate::bridge::codemirror::{CodeEditor, MarkEvent, Variant};
 use crate::layout::Icon;
-use crate::shell::{entry_for, lineage, parse_span, snippet, sync_text};
+use crate::permalink::{MAX_EXAMPLES, MAX_TEXT_BYTES, accepts, can_add, refused};
+use crate::shell::{Entry, entry_for, lineage, parse_span, snippet, sync_text};
 use crate::state::{AppState, ExampleInput, Expect, use_app_state};
 use crate::verdict::{self, Verdict, Want};
 use leptos::prelude::*;
@@ -40,10 +41,26 @@ fn expect_of(want: Want<'_>) -> Expect {
 }
 
 /// The trace's result for example `i`, if it was run on this very tab and text.
-fn result_for(state: AppState, i: usize) -> Option<Example> {
-    let (id, text) = state.examples.with(|ex| ex.get(i).map(|e| (e.id, e.text.clone())))?;
-    state.trace_run.with(|run| {
-        state.last_trace.with(|doc| entry_for(&doc.as_ref()?.examples, &run.ids, id, &text, false).cloned())
+fn result_for(state: AppState, i: usize) -> Option<Entry> {
+    state.last_trace.with(|doc| {
+        let doc = doc.as_ref()?;
+        state.trace_run.with(|run| {
+            state.examples.with(|ex| ex.get(i).and_then(|e| Entry::find(doc, &run.ids, e.id, &e.text, false)))
+        })
+    })
+}
+
+/// Example `i`'s dot: ok or fail, if it has a result. Reads the entry in
+/// place; a tab's dot needs nothing else from the example.
+fn status_for(state: AppState, i: usize) -> Option<&'static str> {
+    state.last_trace.with(|doc| {
+        let doc = doc.as_ref()?;
+        state.trace_run.with(|run| {
+            state.examples.with(|ex| {
+                let e = ex.get(i)?;
+                entry_for(&doc.examples, &run.ids, e.id, &e.text, false).map(ok_status)
+            })
+        })
     })
 }
 
@@ -120,12 +137,28 @@ pub fn TestsPanel(
             text.set(t);
         }
     });
+    // Why the last edit was not made, if it wasn't (a link's caps).
+    let refusal = RwSignal::new(None::<String>);
     Effect::new(move |_| {
         let t = text.get();
-        if let Some(i) = selected_index.get_untracked()
-            && state.examples.with_untracked(|ex| ex.get(i).is_some_and(|e| e.text != t))
-        {
-            state.examples.update(|ex| ex[i].text = t);
+        let Some(i) = selected_index.get_untracked() else { return };
+        // An edit past what a link holds is undone with a word, never cut:
+        // the editor takes back the example's text.
+        let old = state.examples.with_untracked(|ex| {
+            ex.get(i)
+                .filter(|e| e.text != t)
+                .map(|e| (!accepts(&e.text, &t, MAX_TEXT_BYTES)).then(|| e.text.clone()))
+        });
+        match old {
+            Some(None) => {
+                refusal.set(None);
+                state.examples.update(|ex| ex[i].text = t);
+            }
+            Some(Some(old)) => {
+                refusal.set(Some(refused("A test string", MAX_TEXT_BYTES)));
+                text.set(old);
+            }
+            None => {}
         }
     });
     // A new test string clears the span selection.
@@ -134,6 +167,7 @@ pub fn TestsPanel(
         if prev.is_some_and(|p| p != id) {
             state.selected_span.set(None);
             state.hovered_span.set(None);
+            refusal.set(None);
         }
         id
     });
@@ -142,7 +176,7 @@ pub fn TestsPanel(
     // The span marks, the debugger's cursor, the error caret and other views'
     // hovered range, shared with the analysis panels. None while the text on
     // screen is not the one the trace was made from.
-    let marks = crate::panels::analysis::test_string_marks(state, text.into());
+    let (span_marks, marks) = crate::panels::analysis::test_string_marks(state, text.into());
     let span_range =
         move |id: usize| spans.with_untracked(|s| s.get(id).map(|s| (s.start as usize, s.end as usize)));
     let on_mark = Callback::new(move |(event, key): (MarkEvent, String)| match event {
@@ -161,7 +195,11 @@ pub fn TestsPanel(
         }
     });
     let focus = RwSignal::new(0u32);
+    let full = move || !can_add(state.examples.with(Vec::len));
     let add = move |_| {
+        if !can_add(state.examples.with_untracked(Vec::len)) {
+            return;
+        }
         let id = state.new_example_id();
         state.examples.update(|ex| ex.push(ExampleInput { id, text: String::new(), expect: Expect::None }));
         state.selected_example.set(id);
@@ -236,7 +274,7 @@ pub fn TestsPanel(
                         let label = move || {
                             state.examples.with(|ex| ex.iter().find(|x| x.id == id).map(|x| snippet(&x.text, 8)))
                         };
-                        let dot = move || result_for(state, i).map(|r| ok_status(&r));
+                        let dot = Memo::new(move |_| status_for(state, i));
                         let verdict = move || verdicts.with(|vs| vs.get(i).cloned().flatten());
                         view! {
                             <button
@@ -283,8 +321,15 @@ pub fn TestsPanel(
                     <button
                         class="p101-btn p101-btn--ghost p101-btn--sm p101-btn--icon p101-tab-add"
                         on:click=add
+                        disabled=full
                         aria-label="Add a test string"
-                        title="Add a test string"
+                        title=move || {
+                            if full() {
+                                format!("At most {MAX_EXAMPLES} test strings, the most a share link carries")
+                            } else {
+                                "Add a test string".to_string()
+                            }
+                        }
                     >
                         <Icon name="plus" />
                     </button>
@@ -305,7 +350,12 @@ pub fn TestsPanel(
                     }
                 }
             >
-                <TestBar index=Signal::derive(move || selected_index.get().unwrap_or(0)) result=result />
+                <TestBar
+                    index=Signal::derive(move || selected_index.get().unwrap_or(0))
+                    result=result
+                    verdicts=verdicts
+                    refusal=refusal
+                />
             </Show>
             <div
                 class="p101-teststring p101-teststring--editor"
@@ -314,6 +364,7 @@ pub fn TestsPanel(
             >
                 <CodeEditor
                     text=text
+                    spans=span_marks
                     marks=marks
                     no_gutter=true
                     variant=Variant::TestString
@@ -322,6 +373,9 @@ pub fn TestsPanel(
                     label="Test string"
                 />
             </div>
+            {move || {
+                refusal.get().map(|why| view! { <p class="p101-hint p101-refusal" role="status">{why}</p> })
+            }}
             <Crumbs spans=spans />
         </section>
     }
@@ -329,10 +383,16 @@ pub fn TestsPanel(
 
 /// The run's result for the selected string and its expectation.
 #[component]
-fn TestBar(index: Signal<usize>, result: Memo<Option<Example>>) -> impl IntoView {
+fn TestBar(
+    index: Signal<usize>,
+    result: Memo<Option<Entry>>,
+    /// The tests panel's verdicts, shared.
+    verdicts: Memo<Vec<Option<Verdict>>>,
+    /// Why the last edit was not made.
+    refusal: RwSignal<Option<String>>,
+) -> impl IntoView {
     let state = use_app_state();
     let expect = Memo::new(move |_| state.examples.with(|ex| ex.get(index.get()).map(|e| e.expect.clone())));
-    let verdicts = verdicts(state);
     let set_expect = move |e: Expect| {
         let i = index.get_untracked();
         state.examples.update(|ex| {
@@ -355,6 +415,7 @@ fn TestBar(index: Signal<usize>, result: Memo<Option<Example>>) -> impl IntoView
                 on_change=Callback::new(set_expect)
                 label=Signal::derive(move || format!("expectation for test string {}", index.get() + 1))
                 current=Signal::derive(move || result.get())
+                refusal=refusal
             />
             {move || {
                 verdicts
@@ -380,7 +441,9 @@ fn ExpectControl(
     on_change: Callback<Expect>,
     label: Signal<String>,
     /// The current result, to start a "shows" value from.
-    current: Signal<Option<Example>>,
+    current: Signal<Option<Entry>>,
+    /// Why the last edit was not made.
+    refusal: RwSignal<Option<String>>,
 ) -> impl IntoView {
     let kind = move || match expect.get() {
         Expect::None => "none",
@@ -422,7 +485,21 @@ fn ExpectControl(
                                 aria-label=move || format!("{}: the value", label.get())
                                 placeholder="the shown value"
                                 prop:value=v
-                                on:input=move |ev| on_change.run(Expect::Shows(event_target_value(&ev)))
+                                on:input=move |ev| {
+                                    let new = event_target_value(&ev);
+                                    let old = match expect.get_untracked() {
+                                        Expect::Shows(v) => v,
+                                        _ => String::new(),
+                                    };
+                                    if accepts(&old, &new, MAX_TEXT_BYTES) {
+                                        refusal.set(None);
+                                        on_change.run(Expect::Shows(new));
+                                    } else {
+                                        // The state didn't change, so put the box back by hand.
+                                        event_target::<web_sys::HtmlInputElement>(&ev).set_value(&old);
+                                        refusal.set(Some(refused("A value", MAX_TEXT_BYTES)));
+                                    }
+                                }
                             />
                         }
                     })
@@ -504,13 +581,26 @@ pub fn UnitTestsPanel() -> impl IntoView {
             format!("{pass} of {total} pass")
         }
     };
+    let refusal = RwSignal::new(None::<String>);
     let fill = move |_| {
         let limit = state.trace_run.with_untracked(|r| r.limit);
+        let mut long = 0;
         let results: Vec<Option<Expect>> = state.examples.with_untracked(|ex| {
             (0..ex.len())
-                .map(|i| result_for(state, i).and_then(|r| verdict::fill(&r, limit).map(expect_of)))
+                .map(|i| {
+                    let r = result_for(state, i)?;
+                    long += usize::from(verdict::too_long(&r, limit));
+                    verdict::fill(&r, limit).map(expect_of)
+                })
                 .collect()
         });
+        // Said, not silent: such a value would not fit in a share link.
+        refusal.set((long > 0).then(|| {
+            format!(
+                "{long} of the values are past {} KiB, the most a share link carries: those strings expect only to parse.",
+                MAX_TEXT_BYTES >> 10
+            )
+        }));
         state.examples.update(|ex| {
             for (e, r) in ex.iter_mut().zip(results) {
                 if let Some(r) = r {
@@ -536,6 +626,9 @@ pub fn UnitTestsPanel() -> impl IntoView {
                 </div>
             </header>
             <div class="p101-panel-body">
+                {move || {
+                    refusal.get().map(|why| view! { <p class="p101-hint p101-refusal" role="status">{why}</p> })
+                }}
                 <table class="p101-table">
                     <thead>
                         <tr>
@@ -585,6 +678,7 @@ pub fn UnitTestsPanel() -> impl IntoView {
                                                     format!("expectation for test string {}", i + 1)
                                                 })
                                                 current=Signal::derive(move || result_for(state, i))
+                                                refusal=refusal
                                             />
                                         </td>
                                         <td>

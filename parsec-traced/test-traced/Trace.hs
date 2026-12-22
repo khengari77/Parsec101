@@ -11,7 +11,8 @@
 --   * spans nest, siblings are in input order, and each span lies inside
 --     the consumed input and has its 'Ok' event;
 --   * label events bracket properly, with depth the nesting level;
---   * the cap keeps the first events and marks the result truncated.
+--   * the cap keeps the first events and spans, and marks the result
+--     truncated.
 --
 -- The random parsers are in RandomParser.hs and Parsers.inc, with the
 -- QuickCheck settings (P101_QC_SCALE, P101_QC_SEED).
@@ -151,6 +152,17 @@ units =
       length (traceSpans r) @?= 3
       traceTruncated r @?= True
 
+  , testCase "past the cap, a label is not even looked at" $ do
+      -- The name that throws stands for a label's tracing work: once no
+      -- event can be stored and the spans are full, none is done.
+      let o = defaultTraceOptions { traceCap = 1 }
+          p = (anyChar <?> "a") >> (anyChar <?> error "traced past the cap")
+          (res, r) = runParserTraced o p () "" "ab"
+      res @?= Right 'b'
+      spans r @?= [("a", 0, 1, 0)]
+      evs r @?= [(EvEnter, "a", 0, 0, 0)]
+      traceTruncated r @?= True
+
   , testCase "lookAhead keeps no spans and does not move the offset" $ do
       let (res, r) = tr (lookAhead (anyChar <?> "L") >> getInput) "ab"
       res @?= Right "ab"
@@ -274,14 +286,14 @@ properties qc =
       let o = defaultTraceOptions { traceTokens = withTokens }
           (_, r) = runParserTraced o (withRest p) 0 "" s
       in not (traceTruncated r) ==> bracketProblems (traceEvents r) === []
-  , prop "the cap keeps the first events" $ \(Case p s) (Positive k) ->
-      let o = defaultTraceOptions { traceCap = k }
+  , prop "the cap keeps the first events and the first spans" $ \(Case p s) (Positive k) withTokens ->
+      let o = TraceOptions { traceTokens = withTokens, traceCap = k }
           (_, r) = runParserTraced o (withRest p) 0 "" s
-          (_, full) = trP p s
+          (_, full) = runParserTraced o { traceCap = 2000 } (withRest p) 0 "" s
           dropped = length (traceEvents full) > k || length (traceSpans full) > k
       in conjoin
            [ traceEvents r === take k (traceEvents full)
-           , property (length (traceSpans r) <= k)
+           , traceSpans r === take k (traceSpans full)
            , counterexample "dropped but not marked truncated" (not dropped || traceTruncated r)
            , counterexample "spans differ though nothing was dropped"
                (traceTruncated r || traceSpans r == traceSpans full)

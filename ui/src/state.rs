@@ -5,6 +5,7 @@
 //! Owned by the integrator; the bootstrap keeps it minimal.
 
 use leptos::prelude::*;
+use std::sync::Arc;
 use trace_contract::TraceDoc;
 use worker_client::protocol::{Diagnostic, RunId};
 
@@ -59,7 +60,7 @@ pub struct TraceRun {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunResult {
     /// The parser ran on every example.
-    Trace(TraceDoc),
+    Trace(Arc<TraceDoc>),
     /// The module didn't compile.
     Compile(Vec<Diagnostic>),
     /// The parser threw while running.
@@ -153,7 +154,7 @@ pub struct AppState {
     /// The current run. Written only by the runtime (runtime.rs).
     pub run: RwSignal<RunState>,
     /// The last good trace. Written only by the runtime (runtime.rs) and the fixture loader.
-    pub last_trace: RwSignal<Option<TraceDoc>>,
+    pub last_trace: RwSignal<Option<Arc<TraceDoc>>>,
     /// What `last_trace` was run on: a tab's entry is found by its id, and a
     /// value is cut by the run's limit, not by the tabs and options now.
     /// Written with `last_trace`, just before it.
