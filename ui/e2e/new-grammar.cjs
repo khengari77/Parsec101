@@ -58,17 +58,33 @@ const focused = (p) => p.evaluate(() => {
   const a = document.activeElement;
   return a ? a.getAttribute('data-testid') || (a.hasAttribute('data-mine') ? `mine:${a.getAttribute('data-mine')}` : a.tagName) : null;
 });
-// Autosave waits 500 ms after the last change; a gallery click fills on the next tick.
-const quiet = (p) => p.waitForTimeout(1500);
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+/** Checks `ok(get())`, reading `get` every 50 ms until it holds or `ms` pass; a failure shows the last value read. */
+async function expect(name, get, ok, ms = 5000) {
+  const end = Date.now() + ms;
+  let v;
+  for (;;) {
+    try { v = await get(); } catch (e) { v = { threw: String(e) }; }
+    const holds = (() => { try { return Boolean(ok(v)); } catch { return false; } })();
+    if (holds || Date.now() >= end) { check(name, holds, v); return holds; }
+    await sleep(50);
+  }
+}
 async function open(p, url) {
   await p.goto(url);
   await p.locator('[data-panel="source"] .cm-content').first().waitFor({ timeout: 60000 });
-  await quiet(p);
+  await newButton(p).waitFor({ state: 'visible', timeout: 10000 });
 }
 async function edit(p, text) {
   await p.locator('[data-panel="source"] .cm-content').first().click();
   await p.keyboard.press('ControlOrMeta+Home');
   await p.keyboard.insertText(text);
+}
+/** Opens the name field and waits until it has the focus (it takes it on the next frame), so typing lands in it. */
+async function openField(p, name = 'the name field has the focus') {
+  await newButton(p).click();
+  await field(p).waitFor({ timeout: 5000 });
+  return expect(name, () => focused(p), (f) => f === 'new-grammar-name');
 }
 /** Waits for the run of what's on screen: the status leaves "running" and stays out of it. */
 async function settled(p) {
@@ -97,20 +113,14 @@ async function context(browser, seed) {
   return ctx;
 }
 
-(async () => {
-  const server = await serve();
-  const site = `http://127.0.0.1:${server.address().port}/`;
-  const browser = await chromium.launch({ executablePath: chromePath || undefined });
-  const errors = [];
-  const watch = (p, label) => {
-    p.on('pageerror', (e) => errors.push(`${label}: page error: ${e}`));
-    p.on('console', (m) => { if (m.type() === 'error') errors.push(`${label}: console error: ${m.text()}`); });
-  };
+const errors = [];
+function watch(p, label) {
+  p.on('pageerror', (e) => errors.push(`${label}: page error: ${e}`));
+  p.on('console', (m) => { if (m.type() === 'error') errors.push(`${label}: console error: ${m.text()}`); });
+}
 
-  let ctx = await context(browser, null);
-  let p = await ctx.newPage(); watch(p, 'new');
-  await open(p, site);
-
+/** Steps 1 to 7, a first visit: the button, the field, csv made, edited, reloaded, removed. */
+async function firstVisit({ p, site }) {
   // 1. The button, and the note under it.
   check('the New grammar button is shown', (await newButton(p).isVisible()) && (await newButton(p).innerText()).includes('New grammar'));
   const note = p.locator('[data-testid="mine-note"]');
@@ -121,88 +131,97 @@ async function context(browser, seed) {
   // 2. A click turns it into the focused name field; Esc puts the button back.
   await newButton(p).click();
   await field(p).waitFor({ timeout: 5000 });
-  check('click: the name field is shown and focused, the button hidden', (await focused(p)) === 'new-grammar-name' && !(await newButton(p).isVisible()));
+  await expect('click: the name field is shown and focused, the button hidden',
+    async () => ({ focused: await focused(p), button: await newButton(p).isVisible() }),
+    (v) => v.focused === 'new-grammar-name' && !v.button);
   check('click: the placeholder and the hint', (await field(p).getAttribute('placeholder')) === 'name, e.g. csv' && /Enter to create · Esc to cancel/.test(await hint(p).innerText()), await hint(p).innerText());
   check('click: the hint is a polite status', (await hint(p).getAttribute('role')) === 'status' && (await hint(p).getAttribute('aria-live')) === 'polite');
   check('click: the .hs suffix', (await gallery(p).locator('.p101-new-suffix').innerText()) === '.hs');
   await shot(p, '2-open');
   await p.keyboard.press('Escape');
-  await newButton(p).waitFor({ state: 'visible', timeout: 5000 });
-  await p.waitForTimeout(100);
-  check('Esc: the button is back and focused', (await field(p).count()) === 0 && (await focused(p)) === 'new-grammar');
+  await expect('Esc: the button is back and focused',
+    async () => ({ field: await field(p).count(), focused: await focused(p) }),
+    (v) => v.field === 0 && v.focused === 'new-grammar');
 
   // 3. By keyboard; a bad name keeps the field open and says why.
   await p.keyboard.press('Enter');
   await field(p).waitFor({ timeout: 5000 });
-  await p.waitForTimeout(100);
-  check('Enter on the button opens the field', (await focused(p)) === 'new-grammar-name');
+  await expect('Enter on the button opens the field', () => focused(p), (f) => f === 'new-grammar-name');
   await p.keyboard.type('bad/name');
   await p.keyboard.press('Enter');
-  await p.waitForTimeout(200);
-  check('a bad name: the field stays open, aria-invalid', (await field(p).isVisible()) && (await field(p).getAttribute('aria-invalid')) === 'true');
-  check('a bad name: the hint says why', /letters, digits/.test(await hint(p).innerText()) && (await hint(p).getAttribute('data-status')) === 'fail', await hint(p).innerText());
+  await expect('a bad name: the field stays open, aria-invalid',
+    async () => ({ visible: await field(p).isVisible(), invalid: await field(p).getAttribute('aria-invalid') }),
+    (v) => v.visible && v.invalid === 'true');
+  await expect('a bad name: the hint says why',
+    async () => ({ text: await hint(p).innerText(), status: await hint(p).getAttribute('data-status') }),
+    (v) => /letters, digits/.test(v.text) && v.status === 'fail');
   await shot(p, '3-invalid');
   await p.keyboard.press('ControlOrMeta+A');
   await p.keyboard.press('Backspace');
-  await p.waitForTimeout(100);
-  check('a cleared field is no longer invalid', (await field(p).getAttribute('aria-invalid')) === null && !(/letters, digits/.test(await hint(p).innerText())));
+  await expect('a cleared field is no longer invalid',
+    async () => ({ invalid: await field(p).getAttribute('aria-invalid'), text: await hint(p).innerText() }),
+    (v) => v.invalid === null && !/letters, digits/.test(v.text));
   await p.locator('[data-panel="tests"]').first().click({ position: { x: 5, y: 5 } });
-  await p.waitForTimeout(200);
-  check('blur while empty: the button is back', (await field(p).count()) === 0 && (await newButton(p).isVisible()));
+  await expect('blur while empty: the button is back',
+    async () => ({ field: await field(p).count(), button: await newButton(p).isVisible() }),
+    (v) => v.field === 0 && v.button);
 
   // 4. "csv" + Enter: selected, the starter on screen, focused, and it runs.
-  await newButton(p).click();
-  await field(p).waitFor({ timeout: 5000 });
+  await openField(p);
   await p.keyboard.type('csv');
   await p.keyboard.press('Enter');
   await entry(p, 'csv').waitFor({ timeout: 5000 });
-  await quiet(p);
-  check('create: csv is listed under Your grammars, selected', (await entry(p, 'csv').getAttribute('aria-current')) === 'true' && (await p.locator('[data-testid="mine-list"]').isVisible()));
+  await expect('create: csv is listed under Your grammars, selected',
+    async () => ({ current: await entry(p, 'csv').getAttribute('aria-current'), list: await p.locator('[data-testid="mine-list"]').isVisible() }),
+    (v) => v.current === 'true' && v.list);
   // textContent: while the row has the focus the tag steps aside for the ×.
   const tag = await entry(p, 'csv').locator('.p101-list-item-meta').textContent();
   check('create: the entry shows its name and a mine tag', (await entry(p, 'csv').locator('.p101-mine-name').textContent()) === 'csv' && tag === 'mine', tag);
-  check('create: the focus is on the new entry', (await focused(p)) === 'mine:csv', await focused(p));
+  await expect('create: the focus is on the new entry', () => focused(p), (f) => f === 'mine:csv');
   check('create: the button is back for the next one', (await field(p).count()) === 0 && (await newButton(p).isVisible()));
   check('create: no built-in is selected', (await gallery(p).locator('button.p101-list-item[aria-current="true"]:not([data-mine])').count()) === 0);
-  const starter = await source(p);
-  check('create: the editor shows the starter', starter.includes('module UserParser (parser) where') && starter.includes('many1 letter'), starter.slice(0, 80));
-  check('create: one test string, hello', (await tests(p)).trim() === 'hello', await tests(p));
-  check('create: the header and the download are named csv.hs', (await p.locator('[data-testid="source-file"]').innerText()).trim() === 'csv.hs' && (await p.locator('[data-panel="export"]').innerText().catch(() => '')).includes('csv.hs'), await p.locator('[data-testid="source-file"]').innerText());
+  await expect('create: the editor shows the starter', () => source(p), (t) => t.includes('module UserParser (parser) where') && t.includes('many1 letter'));
+  await expect('create: one test string, hello', () => tests(p), (t) => t.trim() === 'hello');
+  await expect('create: the header and the download are named csv.hs',
+    async () => ({ header: (await p.locator('[data-testid="source-file"]').innerText()).trim(), exp: await p.locator('[data-panel="export"]').innerText().catch(() => '') }),
+    (v) => v.header === 'csv.hs' && v.exp.includes('csv.hs'));
   const status = await settled(p);
   const word = (await p.locator('[data-testid="run-word"]').innerText()).trim();
   const said = (await p.locator('[data-panel="status"]').innerText()).replace(/\s+/g, ' ').trim();
   check('create: the starter runs and passes', status === 'ok' && word === 'ok', { status, word, said });
-  check('create: the list is stored', (await mine(p)).csv?.includes('many1 letter'), await store(p));
+  await expect('create: the list is stored', () => mine(p), (m) => m.csv?.includes('many1 letter'));
 
   // A name already taken, in other case, is refused.
-  await newButton(p).click();
-  await field(p).waitFor({ timeout: 5000 });
+  await openField(p);
   await p.keyboard.type('CSV');
   await p.keyboard.press('Enter');
-  await p.waitForTimeout(200);
-  check('a taken name is refused', (await field(p).isVisible()) && /already have/.test(await hint(p).innerText()), await hint(p).innerText());
+  await expect('a taken name is refused',
+    async () => ({ visible: await field(p).isVisible(), hint: await hint(p).innerText() }),
+    (v) => v.visible && /already have/.test(v.hint));
   await p.keyboard.press('Escape');
-  await p.waitForTimeout(100);
+  await expect('Esc after a refusal: the button is back', () => field(p).count(), (n) => n === 0);
 
   // 5. Edit csv, click a built-in at once, then csv: the edit is back.
   await edit(p, '-- CSV EDITED\n');
   await gallery(p).locator('button.p101-list-item:not([data-mine])').nth(1).click();
-  await quiet(p);
-  check('a built-in: its source on screen, csv not selected', !(await source(p)).startsWith('-- CSV EDITED') && (await entry(p, 'csv').getAttribute('aria-current')) === null);
-  check('a built-in: the header is UserParser.hs again', (await p.locator('[data-testid="source-file"]').innerText()).trim() === 'UserParser.hs');
-  check('a built-in: the edit made just before was saved into csv', (await mine(p)).csv?.startsWith('-- CSV EDITED'), (await mine(p)).csv?.slice(0, 30));
+  await expect('a built-in: its source on screen, csv not selected',
+    async () => ({ src: (await source(p)).slice(0, 40), current: await entry(p, 'csv').getAttribute('aria-current') }),
+    (v) => !v.src.startsWith('-- CSV EDITED') && v.src.includes('module') && v.current === null);
+  await expect('a built-in: the header is UserParser.hs again', async () => (await p.locator('[data-testid="source-file"]').innerText()).trim(), (t) => t === 'UserParser.hs');
+  await expect('a built-in: the edit made just before was saved into csv', async () => (await mine(p)).csv?.slice(0, 30), (t) => t?.startsWith('-- CSV EDITED'));
   await entry(p, 'csv').click();
-  await quiet(p);
-  check('csv again: the edit is back', (await source(p)).startsWith('-- CSV EDITED') && (await entry(p, 'csv').getAttribute('aria-current')) === 'true', (await source(p)).slice(0, 40));
+  await expect('csv again: the edit is back',
+    async () => ({ src: (await source(p)).slice(0, 40), current: await entry(p, 'csv').getAttribute('aria-current') }),
+    (v) => v.src.startsWith('-- CSV EDITED') && v.current === 'true');
   await edit(p, '-- AGAIN\n');
-  await quiet(p);
-  check('an edit while selected is saved into csv by autosave', (await mine(p)).csv?.startsWith('-- AGAIN\n-- CSV EDITED'), (await mine(p)).csv?.slice(0, 30));
-  const s = await store(p);
-  check('the draft is saved as before', dec(s.draft)?.src.startsWith('-- AGAIN'), dec(s.draft)?.src.slice(0, 30));
+  await expect('an edit while selected is saved into csv by autosave', async () => (await mine(p)).csv?.slice(0, 30), (t) => t?.startsWith('-- AGAIN\n-- CSV EDITED'));
+  await expect('the draft is saved as before', async () => dec((await store(p)).draft)?.src.slice(0, 30), (t) => t?.startsWith('-- AGAIN'));
 
   // 6. A reload: csv is still listed, and selected, the draft on screen.
   await open(p, site);
-  check('reload: csv is listed and selected, the draft on screen', (await entry(p, 'csv').isVisible()) && (await entry(p, 'csv').getAttribute('aria-current')) === 'true' && (await source(p)).startsWith('-- AGAIN'));
+  await expect('reload: csv is listed and selected, the draft on screen',
+    async () => ({ visible: await entry(p, 'csv').isVisible(), current: await entry(p, 'csv').getAttribute('aria-current'), src: (await source(p)).slice(0, 30) }),
+    (v) => v.visible && v.current === 'true' && v.src.startsWith('-- AGAIN'));
   check('reload: the note is still shown', await p.locator('[data-testid="mine-note"]').isVisible());
   await p.mouse.move(0, 0);
   await shot(p, '4-list');
@@ -210,35 +229,55 @@ async function context(browser, seed) {
   // 7. Remove asks first, forgets after 3 s, and then removes.
   const remove = gallery(p).locator('[data-testid="mine-remove"]').first();
   await remove.click();
-  await p.waitForTimeout(150);
-  check('remove: the × asks "Remove?", csv still listed', (await remove.innerText()).includes('Remove?') && (await entry(p, 'csv').count()) === 1);
+  await expect('remove: the × asks "Remove?", csv still listed',
+    async () => ({ text: await remove.innerText(), csv: await entry(p, 'csv').count() }),
+    (v) => v.text.includes('Remove?') && v.csv === 1);
   await shot(p, '5-remove');
-  await p.waitForTimeout(3300);
-  check('remove: after 3 s it is a × again', !(await remove.innerText()).includes('Remove?'));
+  // The 3 s run from the press: 2 s on, it still asks.
+  await p.waitForTimeout(2000);
+  check('remove: 2 s on it still asks', (await remove.innerText()).includes('Remove?'));
+  await expect('remove: after 3 s it is a × again', () => remove.innerText(), (t) => !t.includes('Remove?'), 3000);
   await remove.click();
-  await p.waitForTimeout(150);
+  await expect('remove: the first press asks again', () => remove.innerText(), (t) => t.includes('Remove?'));
   await remove.click();
-  await p.waitForTimeout(300);
-  check('remove: a second press removes it, the focus on the button', (await entry(p, 'csv').count()) === 0 && (await focused(p)) === 'new-grammar', await focused(p));
+  await expect('remove: a second press removes it, the focus on the button',
+    async () => ({ csv: await entry(p, 'csv').count(), focused: await focused(p) }),
+    (v) => v.csv === 0 && v.focused === 'new-grammar');
   check('remove: the screen keeps the grammar', (await source(p)).startsWith('-- AGAIN'));
+  await expect('remove: it is gone from storage', () => mine(p), (m) => Object.keys(m).length === 0);
   await open(p, site);
   check('remove: gone after a reload', (await entry(p, 'csv').count()) === 0 && Object.keys(await mine(p)).length === 0 && (await p.locator('[data-testid="mine-list"]').count()) === 0);
-  await ctx.close();
+}
 
-  // 8. A stored list that doesn't read is kept, not written over.
-  ctx = await context(browser, 'not json');
-  p = await ctx.newPage(); watch(p, 'bad');
-  // The app says why it ignores the list; that warning is expected.
-  await open(p, site);
+/** 8. A stored list that doesn't read is kept, not written over. The app says why it ignores the list; that warning is expected. */
+async function badList({ p }) {
   check('bad list: nothing listed', (await p.locator('[data-testid="mine-list"]').count()) === 0);
-  await newButton(p).click();
-  await field(p).waitFor({ timeout: 5000 });
+  await openField(p);
   await p.keyboard.type('x');
   await p.keyboard.press('Enter');
   await entry(p, 'x').waitFor({ timeout: 5000 });
-  const b = await store(p);
-  check('bad list: kept under p101-mine-bad, and the new list saved', b.bad === 'not json' && Object.keys(await mine(p)).join() === 'x', b);
-  await ctx.close();
+  await expect('bad list: kept under p101-mine-bad, and the new list saved',
+    async () => ({ ...(await store(p)), names: Object.keys(await mine(p)).join() }),
+    (v) => v.bad === 'not json' && v.names === 'x');
+}
+
+(async () => {
+  const server = await serve();
+  const site = `http://127.0.0.1:${server.address().port}/`;
+  const browser = await chromium.launch({ executablePath: chromePath || undefined });
+  // Each in a new browser context, seeded with p101-mine (or not), on a page of the site.
+  const scenarios = [
+    { seed: null, label: 'new', run: firstVisit },
+    { seed: 'not json', label: 'bad', run: badList },
+  ];
+  for (const { seed, label, run } of scenarios) {
+    const ctx = await context(browser, seed);
+    const p = await ctx.newPage(); watch(p, label);
+    await open(p, site);
+    const page = { p, site, ctx };
+    await run(page);
+    await ctx.close();
+  }
 
   check('no page errors or console errors', errors.length === 0, errors);
   await browser.close();
