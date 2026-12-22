@@ -116,8 +116,10 @@ echo "== golden trace files"
 ci/golden.sh --check || status=1
 
 # Every other .hs file on its own, unless it is listed as MicroHs-only.
+declare -A is_compiled
+for f in "${compiled[@]}"; do is_compiled[$f]=1; done
 for f in "${hs[@]}"; do
-  if printf '%s\n' "${compiled[@]}" | grep -qxF -- "$f"; then continue; fi
+  if [ -n "${is_compiled[$f]+x}" ]; then continue; fi
   if listed "$f" ci/ghc-skip.txt; then echo "skip $f (ci/ghc-skip.txt)"; continue; fi
   tc "$(echo "$f" | tr '/.' '__')" -i"$(dirname "$f")" "$f"
 done

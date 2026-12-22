@@ -40,6 +40,8 @@ part[app]=$(has '**/Trunk.toml' Trunk.toml)
 
 required=ci/required-parts
 mapfile -t listed < <(grep -vE '^[[:space:]]*(#|$)' "$required" | sed 's/[[:space:]]//g' | sort -u)
+declare -A is_listed
+for name in "${listed[@]}"; do is_listed[$name]=1; done
 status=0
 for name in "${listed[@]}"; do
   if [ -z "${part[$name]+x}" ]; then
@@ -49,7 +51,7 @@ for name in "${listed[@]}"; do
   fi
 done
 for name in "${!part[@]}"; do
-  if [ "${part[$name]}" = true ] && ! printf '%s\n' "${listed[@]}" | grep -qxF -- "$name"; then
+  if [ "${part[$name]}" = true ] && [ -z "${is_listed[$name]+x}" ]; then
     echo "::error file=$required::part '$name' exists but is not listed; add a line '$name' so CI can't lose it later"; status=1
   fi
 done
