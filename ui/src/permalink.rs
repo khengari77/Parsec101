@@ -563,6 +563,9 @@ mod web {
     pub struct SavedDrafts {
         drafts: StoredValue<Drafts>,
         offer: RwSignal<bool>,
+        /// The visitor's grammars: whatever fills the screen ends the
+        /// selection of one, so later edits aren't saved into it.
+        mine: Option<crate::mine::MyGrammars>,
     }
 
     impl SavedDrafts {
@@ -574,17 +577,27 @@ mod web {
 
         /// A link or the gallery has just filled the screen.
         pub fn filled(self, state: &AppState) {
+            if let Some(m) = self.mine {
+                m.deselect();
+            }
             let screen = from_state(state);
             self.drafts.update_value(|d| d.filled(screen.clone()));
             self.store(&screen);
         }
 
         /// Puts the set-aside draft on screen, and sets the screen aside.
+        /// The visitor's grammar the draft equals is selected again.
         pub fn take_back(self, state: &AppState) {
+            if let Some(m) = self.mine {
+                m.flush(state);
+            }
             let screen = from_state(state);
             if let Some(back) = self.drafts.try_update_value(|d| d.swap(screen)).flatten() {
                 apply(state, back.clone());
                 self.store(&back);
+            }
+            if let Some(m) = self.mine {
+                m.select_equal(&from_state(state));
             }
         }
 
@@ -632,7 +645,8 @@ mod web {
     /// reload would bring back the shared version). A link pasted into the
     /// address bar of an open page is restored. Call it after the state has
     /// been restored, with whether it came from a link, and before the
-    /// layout, which finds the drafts in the context.
+    /// layout, which finds the drafts in the context; and after
+    /// [`crate::mine::provide`], whose selected grammar it saves too.
     pub fn autosave(state: AppState, from_link: bool) {
         let pending = StoredValue::new(None::<TimeoutHandle>);
         let screen = from_state(&state);
@@ -641,7 +655,8 @@ mod web {
         if from_link {
             drafts.filled(screen.clone());
         }
-        let saved = SavedDrafts { drafts: StoredValue::new(drafts), offer: RwSignal::new(false) };
+        let mine = crate::mine::my_grammars();
+        let saved = SavedDrafts { drafts: StoredValue::new(drafts), offer: RwSignal::new(false), mine };
         saved.store(&screen);
         provide_context(saved);
         Effect::new(move |_| {
@@ -662,14 +677,25 @@ mod web {
                         d.should_save(&link);
                     });
                     saved.store(&link);
+                    // And into the visitor's grammar, while one is selected.
+                    if let Some(m) = mine {
+                        m.saved(&link);
+                    }
                 },
                 std::time::Duration::from_millis(500),
             );
             pending.set_value(handle.ok());
         });
         let listener = window_event_listener(leptos::ev::hashchange, move |_| {
+            if let Some(m) = mine {
+                m.flush(&state);
+            }
             if restore(&state) {
                 saved.filled(&state);
+                // As on start-up: a link equal to a grammar of the visitor's selects it.
+                if let Some(m) = mine {
+                    m.select_equal(&from_state(&state));
+                }
             }
         });
         on_cleanup(move || listener.remove());

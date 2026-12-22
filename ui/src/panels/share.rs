@@ -2,7 +2,8 @@
 //!
 //! - Share writes the state into the URL fragment (permalink.rs), copies
 //!   the link and says so on the button for a moment.
-//! - Export downloads a standalone `Main.hs` (content/export.rs).
+//! - Export downloads a standalone `Main.hs` (content/export.rs), named
+//!   after the grammar when it is one of the visitor's (mine.rs).
 //! - "Restore your previous draft" appears while a link or the gallery has
 //!   set the visitor's draft aside (permalink.rs, `Drafts`), and swaps it
 //!   back.
@@ -71,11 +72,18 @@ pub fn SharePanel() -> impl IntoView {
             );
         });
     };
+    // One of the visitor's grammars downloads under its own name.
+    let mine = crate::mine::my_grammars();
+    let file = Memo::new(move |_| {
+        mine.and_then(crate::mine::MyGrammars::selected)
+            .map_or_else(|| "Main.hs".to_owned(), |n| crate::mine::file_name(&n))
+    });
     let export = move |_| {
         let link = permalink::from_state(&state);
-        let text = export::main_hs(&link.src, &link.ex);
-        if let Err(e) = download("Main.hs", "text/x-haskell;charset=utf-8", &text) {
-            leptos::logging::warn!("Parsec101: the Main.hs download failed: {e:?}");
+        let name = file.get_untracked();
+        let text = export::main_hs_as(&link.src, &link.ex, &name);
+        if let Err(e) = download(&name, "text/x-haskell;charset=utf-8", &text) {
+            leptos::logging::warn!("Parsec101: the {name} download failed: {e:?}");
         }
     };
     let saved = permalink::saved_drafts();
@@ -110,13 +118,16 @@ pub fn SharePanel() -> impl IntoView {
         <button
             class="p101-btn p101-btn--sm"
             data-panel="export"
-            title="Download Main.hs: your module and a main that runs it on the test strings (ghc Main.hs)"
+            title=move || {
+                let f = file.get();
+                format!("Download {f}: your module and a main that runs it on the test strings (ghc {f})")
+            }
             on:click=export
         >
             <svg class="p101-icon" viewBox="0 0 16 16" aria-hidden="true">
                 <path d="M8 2.5v7.5M5 7l3 3 3-3M3 12.5h10" />
             </svg>
-            "Main.hs"
+            {move || file.get()}
         </button>
     }
 }

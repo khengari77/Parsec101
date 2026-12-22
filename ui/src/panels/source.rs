@@ -121,6 +121,10 @@ pub fn SourcePanel(
     });
     let sig = Memo::new(move |_| state.source.with(|s| parser_type(s)));
     let badge = Memo::new(move |_| state.run.with(badge));
+    // One of the visitor's grammars shows its own name; the module is still
+    // `UserParser`, which the harness imports.
+    let mine = crate::mine::my_grammars();
+    let file = Memo::new(move |_| mine.and_then(crate::mine::MyGrammars::selected));
     view! {
         <section
             class="p101-panel"
@@ -151,7 +155,15 @@ pub fn SourcePanel(
                         })
                 }}
                 <div class="p101-panel-meta">
-                    <span>"UserParser.hs"</span>
+                    <span
+                        data-testid="source-file"
+                        title=move || {
+                            file.get()
+                                .map(|n| format!("Your grammar {n}; the module is still UserParser, as the runner expects"))
+                        }
+                    >
+                        {move || file.get().map_or_else(|| "UserParser.hs".to_owned(), |n| crate::mine::file_name(&n))}
+                    </span>
                     {move || {
                         badge.get().map(|(status, text)| view! { <span class="p101-badge" data-status=status>{text}</span> })
                     }}
