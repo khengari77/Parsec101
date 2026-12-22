@@ -42,7 +42,7 @@ pub fn reveal(top: f64, height: f64, row: f64, k: usize) -> Option<f64> {
 }
 
 /// The heights of a list's rows when they differ (sentences that wrap):
-/// each drawn row's as measured, and for the rest the mean of those
+/// each drawn row's as measured, and for the rest the median of those
 /// (`guess` before any), with their running sums, so the rows not drawn
 /// still take about their room.
 #[derive(Clone, Debug, PartialEq)]
@@ -63,8 +63,18 @@ impl Heights {
     }
 
     fn sum(&mut self) {
-        let (n, total) = self.measured.iter().flatten().fold((0u32, 0.0), |(n, t), &h| (n + 1, t + h));
-        let guess = if n == 0 { self.guess } else { total / f64::from(n) };
+        // The median, not the mean: one sentence thousands of pixels high
+        // in the first screenful would double the guessed height of the
+        // rest, and the list would shrink by half under the scroll as more
+        // were measured.
+        let mut seen: Vec<f64> = self.measured.iter().flatten().copied().collect();
+        let n = seen.len();
+        let guess = if n == 0 {
+            self.guess
+        } else {
+            let (low, &mut mid, _) = seen.select_nth_unstable_by(n / 2, f64::total_cmp);
+            if n % 2 == 1 { mid } else { f64::midpoint(low.iter().copied().fold(f64::MIN, f64::max), mid) }
+        };
         self.tops.clear();
         self.tops.push(0.0);
         let mut at = 0.0;
@@ -221,7 +231,7 @@ mod tests {
     fn measured_rows_move_the_ones_after_them() {
         let mut h = Heights::new(10, 20.0);
         // Rows 0 and 1 are 50 and 30 high: row 2 starts at 80, and the
-        // others are guessed at their mean, 40.
+        // others are guessed at their median, 40.
         assert!(h.measure([(0, 50.0), (1, 30.0)]));
         assert_eq!((h.top(1), h.top(2), h.top(3), h.top(10)), (50.0, 80.0, 120.0, 400.0));
         // 79 px down, row 1 is still in view; at 80 it is not.
@@ -233,6 +243,15 @@ mod tests {
         assert!(!h.measure([(2, 0.0), (3, f64::NAN), (99, 10.0)]));
         assert!(h.measure([(1, 31.0)]));
         assert_eq!(h.top(2), 81.0);
+    }
+
+    #[test]
+    fn one_tall_row_does_not_stretch_the_rest() {
+        // The first screenful of a long trace's explanation holds the one
+        // sentence that lists the matched array, thousands of pixels high.
+        let mut h = Heights::new(15_000, 36.0);
+        h.measure((0..10).map(|k| (k, if k == 3 { 3_770.0 } else { 40.0 })));
+        assert_eq!(h.top(usize::MAX), 9.0 * 40.0 + 3_770.0 + 14_990.0 * 40.0);
     }
 
     #[test]
