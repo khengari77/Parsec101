@@ -468,7 +468,7 @@ labels p msgs =
                   else setExpectErrors error msgs) t'
         eerr' err l' = eerr (setExpectErrors err msgs) l'
 
-    in if T.tracing (trLog t)
+    in if T.tracingLabel t
        then traceLabel msgs p s t cok cerr eok' eerr'
        else unParser p s t cok cerr eok' eerr'
 
