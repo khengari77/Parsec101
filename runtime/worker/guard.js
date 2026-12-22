@@ -1,9 +1,11 @@
 // Refuses user modules that could reach stdin, the FFI or the runtime's
 // files, before compiling.
 //
-// User code shares stdin with the REPL: code that read stdin would swallow
-// the REPL's next command (#18), and code that read the runtime's files
-// could forge a result. A parser of type `Parsec String () a` is pure, so it
+// The REPL and the serve loop read their input through the FFI (GETRAW, the
+// ring the worker types into), so user code that reached the FFI could
+// swallow the next request (#18); at this pin getLine reads C stdin, which
+// is at EOF in a worker. Code that read the runtime's files could forge a
+// result. A parser of type `Parsec String () a` is pure, so it
 // can only get at IO through an escape hatch: unsafePerformIO and friends,
 // MicroHs's `_primitive`, the FFI, the ST constructor, or the C preprocessor
 // (which runs a program). This is a filter against accidents and shared
