@@ -7,33 +7,79 @@
 //! bridge converts it.
 
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+
+/// Text of a mark: most of it the same in every mark (`p101-span`,
+/// `data-depth`'s values), so borrowed, not allocated per mark.
+pub type Text = Cow<'static, str>;
 
 /// A decorated range, `[from, to)` in UTF-16. Empty ranges are skipped.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mark {
     /// Start, UTF-16.
     pub from: usize,
     /// End, UTF-16.
     pub to: usize,
     /// CSS classes, space separated (`p101-span is-selected`).
-    pub class: String,
+    pub class: Text,
     /// Extra attributes on the mark's element (`data-depth`, `title`).
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub attrs: BTreeMap<String, String>,
+    pub attrs: Attrs,
+}
+
+/// A mark's attributes, in the order added. A long trace has tens of
+/// thousands of marks with four each: a map, with a key allocated per
+/// entry, cost more than the marks themselves.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Attrs(Vec<(&'static str, Text)>);
+
+impl Attrs {
+    /// Attribute `name`'s value.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&str> {
+        self.0.iter().find(|(k, _)| *k == name).map(|(_, v)| &**v)
+    }
+
+    /// How many there are.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether there are none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Each `(name, value)`.
+    pub fn iter(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        self.0.iter().map(|(k, v)| (*k, &**v))
+    }
+}
+
+impl std::ops::Index<&str> for Attrs {
+    type Output = str;
+
+    fn index(&self, name: &str) -> &str {
+        self.get(name).unwrap_or_else(|| panic!("no attribute {name}"))
+    }
 }
 
 impl Mark {
     /// A mark with classes and no attributes.
     #[must_use]
-    pub fn new(from: usize, to: usize, class: impl Into<String>) -> Self {
-        Self { from, to, class: class.into(), attrs: BTreeMap::new() }
+    pub fn new(from: usize, to: usize, class: impl Into<Text>) -> Self {
+        Self { from, to, class: class.into(), attrs: Attrs::default() }
     }
 
-    /// Adds an attribute.
+    /// Adds an attribute, or sets it again.
     #[must_use]
-    pub fn attr(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
-        self.attrs.insert(name.into(), value.into());
+    pub fn attr(mut self, name: &'static str, value: impl Into<Text>) -> Self {
+        let value = value.into();
+        match self.attrs.0.iter_mut().find(|(k, _)| *k == name) {
+            Some((_, v)) => *v = value,
+            None => self.attrs.0.push((name, value)),
+        }
         self
     }
 }
@@ -49,7 +95,7 @@ pub fn pack(marks: &[Mark]) -> (Vec<u32>, String) {
     let num = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
     for m in marks {
         nums.extend([num(m.from), num(m.to), num(m.attrs.len())]);
-        let strings = std::iter::once(&m.class).chain(m.attrs.iter().flat_map(|(k, v)| [k, v]));
+        let strings = std::iter::once(&*m.class).chain(m.attrs.iter().flat_map(|(k, v)| [k, v]));
         for s in strings {
             nums.push(num(s.encode_utf16().count()));
             text.push_str(s);
@@ -65,7 +111,7 @@ pub fn pack(marks: &[Mark]) -> (Vec<u32>, String) {
 /// order a stable sort by `from` gives one list of all the marks.
 #[must_use]
 pub fn combine(spans: &[Mark], top: &[Mark]) -> Vec<Mark> {
-    let key = |m: &Mark| m.attrs.get("data-span").cloned();
+    let key = |m: &Mark| m.attrs.get("data-span").map(str::to_owned);
     let mut base = spans.to_vec();
     base.sort_by_key(|m| m.from);
     let keys: std::collections::HashSet<String> = base.iter().filter_map(key).collect();
@@ -183,7 +229,7 @@ mod tests {
             i += 3;
             let mut m = Mark::new(from, to, str(&mut i));
             for _ in 0..n {
-                let k = str(&mut i);
+                let k = str(&mut i).leak();
                 let v = str(&mut i);
                 m = m.attr(k, v);
             }
@@ -220,13 +266,15 @@ mod tests {
         let (nums, text) = pack(&marks);
         assert_eq!(unpack(&nums, &text), marks);
         // Lengths count UTF-16 units, as JS slices: the emoji is two.
-        assert_eq!(nums[3..6], [21, 10, 12]);
+        assert_eq!(nums[3..8], [21, 9, 1, 10, 12]);
         assert_eq!(pack(&[]), (Vec::new(), String::new()));
     }
 
     #[test]
     fn a_picked_mark_takes_its_span_marks_place_and_the_rest_follow_equal_starts() {
-        let span = |from, to, key: &str, class: &str| Mark::new(from, to, class).attr("data-span", key);
+        let span = |from, to, key: &str, class: &str| {
+            Mark::new(from, to, class.to_string()).attr("data-span", key.to_string())
+        };
         let spans =
             [span(4, 6, "2", "p101-span"), span(0, 9, "0", "p101-span"), span(4, 5, "1", "p101-span")];
         let top = [
@@ -236,7 +284,7 @@ mod tests {
             Mark::new(1, 2, "p101-hover-range"),
         ];
         let got: Vec<(usize, String)> =
-            combine(&spans, &top).into_iter().map(|m| (m.from, m.class)).collect();
+            combine(&spans, &top).into_iter().map(|m| (m.from, m.class.into_owned())).collect();
         let want = [
             (0, "p101-span"),
             (1, "p101-hover-range"),

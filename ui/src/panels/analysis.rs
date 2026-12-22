@@ -107,18 +107,16 @@ pub fn sentences(state: AppState) -> Memo<Vec<Sentence>> {
 }
 
 fn new_sentences(state: AppState, cur: Memo<Option<Arc<Current>>>) -> Memo<Vec<Sentence>> {
+    // Once per trace, not per selected example.
+    let runs = Memo::new(move |_| {
+        state.last_trace.with(|doc| {
+            derive::run_choice_runs(doc.iter().flat_map(|d| d.examples.iter()).map(|e| &e.attempts[..]))
+        })
+    });
     Memo::new(move |_| {
         let Some(c) = cur.get() else { return Vec::new() };
         let limit = Some(state.trace_run.with(|r| r.limit).unwrap_or(verdict::DEFAULT_LIMIT));
-        state.last_trace.with_untracked(|doc| {
-            let trees: Vec<AttemptTree> = doc
-                .iter()
-                .flat_map(|d| d.examples.iter())
-                .map(|e| derive::attempt_tree(&e.attempts))
-                .collect();
-            let runs = derive::choice_runs(&trees);
-            derive::explain(&c.example, &c.tree, ExplainCtx { runs: Some(&runs), limit })
-        })
+        runs.with(|runs| derive::explain(&c.example, &c.tree, ExplainCtx { runs: Some(runs), limit }))
     })
 }
 

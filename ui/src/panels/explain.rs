@@ -4,11 +4,14 @@
 //! a click selects its span or opens its step in the debugger.
 
 use super::analysis::{Current, StaleDim, current, hover, open_node, parts_view, sentences};
+use super::windowed::{self, View};
 use crate::derive::Sentence;
 use crate::layout::RailSection;
 use crate::state::{AppState, RunPhase, RunResult, use_app_state};
+use crate::viewport::Heights;
 use leptos::prelude::*;
 use std::sync::Arc;
+use wasm_bindgen::JsCast;
 
 /// The explanation.
 #[component]
@@ -27,7 +30,7 @@ pub fn ExplainPanel() -> impl IntoView {
         <RailSection title="Explanation" panel="explain" meta=meta>
             <StaleDim>
                 {move || match cur.get() {
-                    Some(c) => body(state, &c, &lines.get()),
+                    Some(c) => body(state, &c, lines.get()),
                     None => no_trace(state).into_any(),
                 }}
             </StaleDim>
@@ -49,13 +52,70 @@ fn no_trace(state: AppState) -> impl IntoView {
     }
 }
 
-fn body(state: AppState, c: &Arc<Current>, lines: &[Sentence]) -> AnyView {
+/// A sentence's height before any is measured: one line of text.
+const GUESS_H: f64 = 36.0;
+
+/// The sentences, one per span of a long trace (tens of thousands): only
+/// those in view of the rail are in the DOM. They wrap, so each drawn one's
+/// height is measured and the rest are guessed (`viewport::Heights`); the
+/// padding above and below the drawn ones stands for the rest.
+fn body(state: AppState, c: &Arc<Current>, lines: Vec<Sentence>) -> AnyView {
     if lines.is_empty() {
         return view! { <p class="p101-empty">"Nothing to explain for this test string."</p> }.into_any();
     }
-    let items: Vec<AnyView> = lines.iter().map(|s| sentence(state, c, s)).collect();
+    let heights = RwSignal::new(Heights::new(lines.len(), GUESS_H));
+    let list = NodeRef::<leptos::html::Ul>::new();
+    let view = View::watch(list, |ul| ul.closest(".p101-right-rail").ok().flatten()?.dyn_into().ok());
+    let win = Memo::new(move |_| {
+        let (top, height) = (view.top.get(), view.height.get());
+        heights.with(|h| h.visible(top, height, windowed::OVERSCAN))
+    });
+    // After the drawn sentences are laid out, and again when the list is
+    // scrolled or resized (a narrower rail wraps them more).
+    Effect::new(move || {
+        win.track();
+        view.top.track();
+        request_animation_frame(move || {
+            let Some(ul) = list.get_untracked() else { return };
+            let kids = ul.children();
+            let drawn = (0..kids.length()).filter_map(|i| {
+                let li: web_sys::HtmlElement = kids.item(i)?.dyn_into().ok()?;
+                Some((li.dataset().get("k")?.parse().ok()?, f64::from(li.offset_height())))
+            });
+            let drawn: Vec<(usize, f64)> = drawn.collect();
+            // The sentence at the top of the view stays where it is when the
+            // ones above it, guessed or measured, change height; otherwise a
+            // long jump down lands somewhere else once the list's length is
+            // re-guessed. The browser's own scroll anchoring does not act on
+            // a change to the list's padding.
+            let top = view.top.get_untracked();
+            let (k, was) = heights.with_untracked(|h| {
+                let k = h.visible(top, 0.0, 0).start;
+                (k, h.top(k))
+            });
+            heights.maybe_update(|h| h.measure(drawn));
+            let moved = heights.with_untracked(|h| h.top(k)) - was;
+            if moved != 0.0
+                && top > 0.0
+                && let Some(rail) = ul.closest(".p101-right-rail").ok().flatten()
+            {
+                rail.scroll_by_with_x_and_y(0.0, moved);
+            }
+        });
+    });
+    let pad = move || {
+        let w = win.get();
+        heights.with(|h| {
+            let (top, end) = (h.top(w.start), h.top(w.end));
+            format!("padding-block: {top}px {}px", h.top(usize::MAX) - end)
+        })
+    };
+    let (lines, c) = (Arc::new(lines), Arc::clone(c));
+    let children = move |k: usize| sentence(state, &c, &lines[k], k);
     view! {
-        <ul class="p101-list" aria-label="Explanation">{items}</ul>
+        <ul class="p101-list" aria-label="Explanation" node_ref=list style=pad>
+            <For each=move || win.get() key=|&k| k children=children />
+        </ul>
         <p class="p101-hint">
             "Generated from the trace. Hover a sentence to see its range in the test string; \
              click to select its span or open its step in the debugger."
@@ -64,7 +124,8 @@ fn body(state: AppState, c: &Arc<Current>, lines: &[Sentence]) -> AnyView {
     .into_any()
 }
 
-fn sentence(state: AppState, c: &Arc<Current>, s: &Sentence) -> AnyView {
+/// Sentence `k`, `s`.
+fn sentence(state: AppState, c: &Arc<Current>, s: &Sentence, k: usize) -> AnyView {
     let range = (s.from, s.to);
     let node = s.node;
     let span = s.span;
@@ -97,6 +158,7 @@ fn sentence(state: AppState, c: &Arc<Current>, s: &Sentence) -> AnyView {
         <li
             class="p101-list-item"
             tabindex="0"
+            data-k=k
             data-rule=s.rule
             style=move || {
                 format!(
