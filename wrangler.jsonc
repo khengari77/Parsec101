@@ -1,0 +1,21 @@
+// The site on Cloudflare: a Worker with static assets and no script, so every
+// request is a file from the release site, with the headers of its _headers
+// (ui/scripts/site-headers.cjs). Deployed by the cloudflare job of
+// .github/workflows/deploy.yml, which downloads the checked site into ui/dist
+// and runs the wrangler pinned in ci/wrangler. See docs/deploy.md.
+{
+  "$schema": "./ci/wrangler/node_modules/wrangler/config-schema.json",
+  "name": "parsec101",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./ui/dist",
+    // A path with no file is a 404, not index.html: the site has one page,
+    // and a missing hashed file must not come back as HTML.
+    "not_found_handling": "none",
+    // /index.html redirects to /, and / serves index.html.
+    "html_handling": "auto-trailing-slash"
+  },
+  // parsec101.<account subdomain>.workers.dev, until a custom domain is added.
+  "workers_dev": true,
+  "preview_urls": false
+}
