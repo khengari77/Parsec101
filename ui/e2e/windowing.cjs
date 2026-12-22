@@ -118,6 +118,16 @@ const explainDrawn = (page, timeout = 120000) => page.waitForSelector(`${EXPLAIN
  * @param {import('playwright').Page} page @param {string} name @param {number} rounds
  * @param {string[]} errors @param {(msg: string) => void} fail
  */
+/**
+ * Sets the debugger's Play to `on`. Play goes on across an edit and stops by
+ * itself at the last step, so the button's label depends on timing.
+ * @param {import('playwright').Page} page @param {boolean} on
+ */
+async function setPlaying(page, on) {
+  const button = page.locator('[data-panel="debugger"] button[aria-pressed]');
+  if ((await button.getAttribute('aria-pressed')) !== String(on)) await button.click();
+}
+
 async function editWhilePending(page, name, rounds, errors, fail) {
   const debug = name === 'raf-debugger';
   if (debug) {
@@ -134,7 +144,8 @@ async function editWhilePending(page, name, rounds, errors, fail) {
       // Nothing else asks for frames now, so the frame the edit waits for
       // is the timeline's (the Explanation's measure is settled).
       await frames(page, 3);
-      await page.locator('[data-panel="debugger"] button', { hasText: 'Play' }).click();
+      // Play restarts from the first step when it's at the last.
+      await setPlaying(page, true);
       await page.waitForTimeout(250);
     } else {
       // Somewhere new in the list: sentences not measured yet, so the
@@ -150,7 +161,7 @@ async function editWhilePending(page, name, rounds, errors, fail) {
     await frames(page, 3);
     if (errors.length) return fail(`round ${i}: ${errors.join(' | ')}`);
     if (n < 0) {
-      if (debug) await page.locator('[data-panel="debugger"] button', { hasText: 'Pause' }).click();
+      if (debug) await setPlaying(page, false);
       continue;
     }
     hits += 1;
