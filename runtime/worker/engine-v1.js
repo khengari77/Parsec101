@@ -36,15 +36,25 @@
    * harness empties ex/nonce before the parser runs (files() writes it again
    * for every run), and the nonce is never typed into the REPL, whose
    * history file a parser could read (runtime.js, harnessMain), so a parser
-   * that gets IO past the guard can't learn it either. The result is the last line that ends with the end
-   * marker, from its last begin marker. A line with the begin marker and no
-   * end marker means the parser threw while the harness printed: a runtime
-   * error, never a partial result.
+   * that gets IO past the guard can't print the markers itself. It can still
+   * print into the line between two examples, which the harness prints one
+   * at a time, inside the genuine markers. So the document must have one row
+   * per test string, in order, each with the test string as its input: an
+   * added or replaced row is refused. (A real row folded into a field of
+   * another is a type or a duplicate field, which the UI's decode refuses.)
+   * The guard is what keeps IO out; this only limits what a way past it
+   * could print.
+   *
+   * The result is the last line that ends with the end marker, from its last
+   * begin marker. A line with the begin marker and no end marker means the
+   * parser threw while the harness printed: a runtime error, never a
+   * partial result.
    * @param {string[]} lines what `Harness.main` printed
    * @param {string} nonce
+   * @param {string[]} inputs the test strings, as written to ex/
    * @returns {{ phase: 'run', json: string } | { phase: 'runtime-error', message: string, output: string[] }}
    */
-  function result(lines, nonce) {
+  function result(lines, nonce, inputs) {
     const BEGIN = '@@BEGIN' + nonce + '@@', END = '@@END' + nonce + '@@';
     for (let i = lines.length - 1; i >= 0; i--) {
       const line = lines[i];
@@ -56,6 +66,11 @@
         try { doc = JSON.parse(json); } catch { return runtimeError(lines, 'the harness printed text that is not JSON'); }
         if (doc === null || typeof doc !== 'object' || doc.version !== VERSION) {
           return runtimeError(lines, 'the harness printed JSON of another version');
+        }
+        const rows = doc.examples;
+        if (!Array.isArray(rows) || rows.length !== inputs.length
+          || !rows.every((e, k) => e !== null && typeof e === 'object' && e.input === inputs[k])) {
+          return runtimeError(lines, 'the harness printed rows that are not the test strings');
         }
         return { phase: 'run', json };
       }

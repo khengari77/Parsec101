@@ -18,7 +18,7 @@
    *   | { phase: 'cancelled' }} Outcome
    * @typedef {Outcome & { timings: Record<string, number> }} RunResult
    * @typedef {{ files: (req: RunRequest, nonce: string) => Record<string, string>,
-   *   result: (lines: string[], nonce: string) => Outcome }} Engine
+   *   result: (lines: string[], nonce: string, inputs: string[]) => Outcome }} Engine
    * @typedef {{ runId: number, cancelled: boolean, interruptNow: () => void }} RunState
    */
 
@@ -120,7 +120,7 @@
         const out = await this.harnessMain(run, nonce);
         timings.run = now() - t2;
         if (run.cancelled) return done(await this.cancelled(run));
-        return done(this.engine.result(out, nonce));
+        return done(this.engine.result(out, nonce, req.examples.map(wellFormed)));
       } finally {
         if (this.current === run) this.current = null;
       }
