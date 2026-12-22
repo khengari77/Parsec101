@@ -73,7 +73,8 @@ fn same(a: &str, b: &str) -> bool {
 /// # Errors
 ///
 /// When the list is full, or the name is empty, too long, has another
-/// character than letters, digits, space, `-` and `_`, or is taken.
+/// character than letters, digits, space, `-` and `_`, starts with `-`,
+/// is taken, or has the file name of another ([`file_name`]).
 pub fn check_name(raw: &str, list: &[Mine]) -> Result<String, String> {
     if list.len() >= MAX_GRAMMARS {
         return Err(format!("You have {MAX_GRAMMARS} grammars, the most kept: remove one first."));
@@ -88,8 +89,20 @@ pub fn check_name(raw: &str, list: &[Mine]) -> Result<String, String> {
     if !name.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_')) {
         return Err("Use letters, digits, spaces, - and _ only.".into());
     }
+    // Its file, -x.hs, would read as an option in a shell.
+    if name.starts_with('-') {
+        return Err("Start with a letter, a digit or _, not -.".into());
+    }
     if let Some(m) = list.iter().find(|m| same(&m.name, name)) {
         return Err(format!("You already have \u{201c}{}\u{201d}.", m.name));
+    }
+    // "my csv" and "my-csv" would both download as my-csv.hs.
+    if let Some(m) = list.iter().find(|m| same(&file_name(&m.name), &file_name(name))) {
+        return Err(format!(
+            "\u{201c}{}\u{201d} downloads as {} too: choose another name.",
+            m.name,
+            file_name(&m.name)
+        ));
     }
     Ok(name.to_owned())
 }
@@ -520,6 +533,37 @@ mod tests {
         }
         assert_eq!(err("CSV"), "You already have \u{201c}csv\u{201d}.");
         assert_eq!(err(" my json "), "You already have \u{201c}My JSON\u{201d}.");
+    }
+
+    #[test]
+    fn a_name_does_not_start_with_a_dash() {
+        // Its file, -x.hs, would read as an option in a shell.
+        let err = |raw: &str| check_name(raw, &[]).unwrap_err();
+        for bad in ["-x", "--help", " -x", "- x"] {
+            assert_eq!(err(bad), "Start with a letter, a digit or _, not -.", "{bad:?}");
+        }
+        assert_eq!(check_name("x-", &[]), Ok("x-".into()));
+        assert_eq!(check_name("_x", &[]), Ok("_x".into()));
+    }
+
+    #[test]
+    fn two_grammars_do_not_share_a_file_name() {
+        // A space downloads as -, so "my csv" and "my-csv" are both my-csv.hs.
+        let list = [mine("my csv"), mine("Big-JSON")];
+        let err = |raw: &str| check_name(raw, &list).unwrap_err();
+        assert_eq!(err("my-csv"), "\u{201c}my csv\u{201d} downloads as my-csv.hs too: choose another name.");
+        assert_eq!(err("MY-CSV"), "\u{201c}my csv\u{201d} downloads as my-csv.hs too: choose another name.");
+        assert_eq!(
+            err("big json"),
+            "\u{201c}Big-JSON\u{201d} downloads as Big-JSON.hs too: choose another name."
+        );
+        // The same name is said so plainly.
+        assert_eq!(err("My CSV"), "You already have \u{201c}my csv\u{201d}.");
+        assert_eq!(check_name("my_csv", &list), Ok("my_csv".into()));
+        let mut s = Store::default();
+        s.create("my csv").unwrap();
+        assert!(s.create("my-csv").is_err());
+        assert_eq!(s.list.len(), 1);
     }
 
     #[test]
