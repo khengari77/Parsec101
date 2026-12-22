@@ -271,7 +271,7 @@ else (async () => {
   recording = false;
   check(`20 test-string edits leave ex/cancel closed (at most ${cancelOpen} open)`, cancelOpen === 0, cancelOpen);
   check(`20 test-string edits leave no printed lines behind (${kept} characters)`, kept === 0, kept);
-  check(`20 test-string edits type only request lines (${Math.round(editMs / 20)} ms each)`, typed.length === 20 && typed.every((t) => /^r[0-9a-f]{16}\n$/.test(t)), typed.slice(0, 3));
+  check(`20 test-string edits type only request lines (${Math.round(editMs / 20)} ms each)`, typed.length === 20 && typed.every((t) => /^r[0-9a-f]{16}\n:delete p101-[0-9a-f]{16}\n$/.test(t)), typed.slice(0, 3));
   // Ctrl-C while the loop waits for a request is only a character to it.
   h.driver.interrupt();
   await sleep(100);

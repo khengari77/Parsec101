@@ -48,8 +48,9 @@
   // It prints @@READY<token>@@, then reads lines from the REPL's input
   // (Haskell's stdin is at its end in the web build; GETRAW reads the bytes
   // _set_input_char gives, one per call). `r<tok>` runs the harness between
-  // @@RUN<tok>@@ and @@DONE<tok>@@; any other line ends the loop, back at the
-  // REPL's prompt. Ctrl-C raises UserInterrupt only while GETRAW isn't
+  // @@RUN<tok>@@ and @@DONE<tok>@@; a line starting with ':' is skipped (the
+  // driver's marker after each request, see ReplDriver.send); any other line
+  // ends the loop, back at the REPL's prompt. Ctrl-C raises UserInterrupt only while GETRAW isn't
   // waiting for input; one that comes while it waits is just the character
   // 3, which the reader drops. For the waits on ex/cancel, see harnessMain.
   const SERVE = `module Serve (serve) where
@@ -67,6 +68,7 @@ serve main token = say ("@@READY" ++ token ++ "@@") >> loop
       l <- request
       case l of
         'r' : t -> one main t >> loop
+        ':' : _ -> loop
         _ -> return ()
 
 request :: IO String

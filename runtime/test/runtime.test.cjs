@@ -140,7 +140,7 @@ test('an examples-only edit types one request line, not an expression to compile
     assert.strictEqual(r.phase, 'run');
     assert.deepStrictEqual(JSON.parse(r.json).examples, ex);
     assert.strictEqual(typed.length, 1, JSON.stringify(typed));
-    assert.match(typed[0], /^r[0-9a-f]{16}\n$/);
+    assert.match(typed[0], /^r[0-9a-f]{16}\n:delete p101-[0-9a-f]{16}\n$/);
   }
 });
 
@@ -184,6 +184,34 @@ test('a serve loop that ended is started again, and the run still answers', asyn
   assert.match(seen[0], /^r[0-9a-f]{16}$/, 'the REPL read the request');
   assert.deepStrictEqual(seen.slice(1), ['', 'Serve.serve', 'Harness.main']);
 });
+
+for (const [how, typed] of /** @type {const} */ ([['before-done', 'r'], ['mid-request', 'the rest of a request']])) {
+  test('a serve loop that ends ' + how + ' is started again, and the run still answers', async () => {
+    // Only the REPL's echo of the marker typed after the request says the
+    // loop ended: it had read the request line (or the start of it), and an
+    // exception line is printed for the user's code too.
+    const { runtime, log, control } = setup();
+    await run(runtime, { runId: 1, source: GOOD, examples: ['1'] });
+    log.length = 0;
+    control.die = how;
+    const answer = run(runtime, { runId: 2, source: GOOD, examples: ['2'] });
+    const got = await Promise.race([answer, new Promise((r) => { setTimeout(r, 2000, null); })]);
+    assert.ok(got, 'answered');
+    assert.strictEqual(got.r.phase, 'run');
+    assert.deepStrictEqual(JSON.parse(got.r.json).examples, ['2']);
+    assert.deepStrictEqual(got.compiled, ['cached']);
+    const seen = log.filter(notMarker);
+    if (how === 'before-done') assert.deepStrictEqual(seen, ['Harness.main', '', 'Serve.serve', 'Harness.main']);
+    else {
+      assert.match(seen[0], /^[0-9a-f]{12}$/, typed);
+      assert.deepStrictEqual(seen.slice(1), ['', 'Serve.serve', 'Harness.main']);
+    }
+    log.length = 0;
+    const next = await run(runtime, { runId: 3, source: GOOD, examples: ['3'] });
+    assert.strictEqual(next.r.phase, 'run');
+    assert.deepStrictEqual(log.filter(notMarker), ['Harness.main']);
+  });
+}
 
 test('a serve loop that fails to start is a runtime error, and the next run imports again', async () => {
   const { runtime, log } = setup();
