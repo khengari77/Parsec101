@@ -405,15 +405,18 @@ test('no line typed into the REPL carries the nonce', async () => {
   // MicroHs's REPL appends every line it reads to ~/.mhsi before running
   // it, so a nonce typed there could be read back by IO that got past the
   // guard, and used to mark a forged result (#32).
-  const { runtime, driver, files } = setup();
+  const { runtime, driver } = setup();
   /** @type {string[]} */
   const typed = [];
   const type = driver.type.bind(driver);
   driver.type = (/** @type {string} */ t) => { typed.push(t); type(t); };
+  // The harness empties ex/nonce once read, so keep it as it is written.
+  let nonce = '';
+  const writeFiles = driver.writeFiles.bind(driver);
+  driver.writeFiles = (/** @type {Record<string, string>} */ fs) => { if ('ex/nonce' in fs) nonce = fs['ex/nonce']; writeFiles(fs); };
   for (const runId of [1, 2]) {
     const { r } = await run(runtime, { runId, source: GOOD, examples: ['1'] });
     assert.strictEqual(r.phase, 'run');
-    const nonce = files['ex/nonce'];
     assert.match(nonce, /^[0-9a-f]{16}$/);
     for (const l of typed) assert.ok(!l.includes(nonce), l);
   }

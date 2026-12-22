@@ -27,6 +27,7 @@ test('a finished command leaves no lines behind, however many run', async () => 
   files['ex/n'] = '1';
   files['ex/0'] = 'x'.repeat(100000);
   for (let i = 0; i < 50; i++) {
+    files['ex/nonce'] = 'abcd'; // the harness empties it once read, as Run.hs does
     const out = await driver.command('putStrLn "@@RUNabcd@@" >> Harness.main >> return ()');
     assert.ok(out.some((l) => l.startsWith('@@BEGINabcd@@') && l.length > 100000), 'the result line is returned');
     assert.strictEqual(driver.lines.length, 0, 'after command ' + i);

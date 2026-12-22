@@ -113,12 +113,6 @@ const typeWhilePending = (page, ch) => page.evaluate((c) => new Promise((resolve
 const explainDrawn = (page, timeout = 120000) => page.waitForSelector(`${EXPLAIN} li`, { timeout });
 
 /**
- * Edits the test string while a frame is pending, `rounds` times, after
- * scrolling the Explanation (raf-explain) or pressing Play (raf-debugger).
- * @param {import('playwright').Page} page @param {string} name @param {number} rounds
- * @param {string[]} errors @param {(msg: string) => void} fail
- */
-/**
  * Sets the debugger's Play to `on`. Play goes on across an edit and stops by
  * itself at the last step, so the button's label depends on timing.
  * @param {import('playwright').Page} page @param {boolean} on
@@ -128,6 +122,12 @@ async function setPlaying(page, on) {
   if ((await button.getAttribute('aria-pressed')) !== String(on)) await button.click();
 }
 
+/**
+ * Edits the test string while a frame is pending, `rounds` times, after
+ * scrolling the Explanation (raf-explain) or pressing Play (raf-debugger).
+ * @param {import('playwright').Page} page @param {string} name @param {number} rounds
+ * @param {string[]} errors @param {(msg: string) => void} fail
+ */
 async function editWhilePending(page, name, rounds, errors, fail) {
   const debug = name === 'raf-debugger';
   if (debug) {

@@ -210,7 +210,7 @@ function unpack(nums, text) {
 }
 
 /** The two layers as one decoration set over `doc`. Empty ranges are skipped. */
-function buildMarks(doc, spans, top) {
+export function buildMarks(doc, spans, top) {
   const len = doc.length;
   const ranges = [];
   const add = (m) => {
@@ -220,22 +220,28 @@ function buildMarks(doc, spans, top) {
   };
   const instead = new Map();
   const extra = [];
+  // A top mark stands in for its span only where both start at the same
+  // place. The two layers are set one after the other, so for a moment one
+  // can come from the trace before, where the same key names another span;
+  // put in that span's slot, the mark would break the order RangeSet needs.
   for (const m of top) {
-    if (m.key === undefined || !spans.index.has(m.key)) extra.push(m);
+    const i = m.key === undefined ? undefined : spans.index.get(m.key);
+    if (i === undefined || spans.marks[i].from !== m.from) extra.push(m);
     else if (!instead.has(m.key)) instead.set(m.key, m);
   }
   extra.sort((a, b) => a.from - b.from);
   let j = 0;
   for (const s of spans.marks) {
     while (j < extra.length && extra[j].from < s.from) add(extra[j++]);
-    add((s.key !== undefined && instead.get(s.key)) || s);
+    const m = s.key === undefined ? undefined : instead.get(s.key);
+    add(m !== undefined && m.from === s.from ? m : s);
   }
   while (j < extra.length) add(extra[j++]);
   return Decoration.set(ranges);
 }
 
 /** The span layer: its marks sorted by `from`, and their `data-span` keys. */
-function spanLayer(marks) {
+export function spanLayer(marks) {
   marks.sort((a, b) => a.from - b.from);
   const index = new Map();
   marks.forEach((m, i) => { if (m.key !== undefined && !index.has(m.key)) index.set(m.key, i); });
