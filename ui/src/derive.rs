@@ -1057,6 +1057,20 @@ pub fn choice_runs(trees: &[AttemptTree]) -> ChoiceRuns {
     runs
 }
 
+/// [`choice_runs`] of a run's examples (each one's attempts), building one
+/// tree at a time: a long trace's trees, all at once, are a copy of the
+/// whole trace.
+#[must_use]
+pub fn run_choice_runs<'a>(examples: impl IntoIterator<Item = &'a [Attempt]>) -> ChoiceRuns {
+    let mut runs = ChoiceRuns::new();
+    for attempts in examples {
+        for (key, mut seqs) in choice_runs(std::slice::from_ref(&attempt_tree(attempts))) {
+            runs.entry(key).or_default().append(&mut seqs);
+        }
+    }
+    runs
+}
+
 /// The labels after `culprit` in any run under the commit's label.
 #[must_use]
 pub fn probably_skipped(runs: &ChoiceRuns, marker_label: &str, culprit: &str) -> Vec<String> {
@@ -2007,6 +2021,8 @@ mod tests {
     fn check_lines(file: &str, doc: &TraceDoc, out: &mut String) {
         let trees: Vec<AttemptTree> = doc.examples.iter().map(|e| attempt_tree(&e.attempts)).collect();
         let runs = choice_runs(&trees);
+        // The sentences take them one tree at a time: the same runs.
+        assert_eq!(run_choice_runs(doc.examples.iter().map(|e| &e.attempts[..])), runs, "{file}");
         for (i, (e, t)) in doc.examples.iter().zip(&trees).enumerate() {
             assert_eq!(t.of_event.len(), e.attempts.len());
             for k in 0..e.attempts.len() {
