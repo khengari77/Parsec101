@@ -74,13 +74,85 @@ const LOOP_WAIT_MS = 6000;
 // interrupt inside the request, so the runs after it answer, and the loop
 // isn't started again. No code that passes the guard can throw these.
 async function serveFaults(/** @type {string} */ buildDir) {
+  const f = await faultHost(buildDir, 'FAULTS');
+  /** @type {unknown[]} */
+  const bad = [];
+  for (const fault of ['async', 'bad-message']) {
+    const r = await f.run(fault);
+    if (r.phase !== 'runtime-error') { bad.push([fault, r]); break; }
+    const after = [];
+    for (let i = 0; i < 3; i++) after.push((await f.run('ok')).phase);
+    if (after.some((p) => p !== 'run')) { bad.push([fault, 'then', after]); break; }
+  }
+  if (f.opens() !== 1) bad.push('the serve loop was started ' + f.opens() + ' times');
+  console.log(bad.length ? 'FAULTS ' + JSON.stringify(bad) : 'FAULTS OK');
+  process.exit(0);
+}
+
+// The serve loop's mask, in its own process for the same harness. MicroHs
+// doesn't raise a Ctrl-C where it finds it: at the end of a time slice it
+// spawns a thread that throws UserInterrupt to the main thread, and that
+// stays pending until the main thread takes it, at its own next slice end
+// or as soon as anything unmasks, such as the end of every catch handler,
+// which sets back the masking state the catch began with (T_CATCHR,
+// primSetMaskingState -> check_thrown). Here it is pending for about
+// 200,000 reductions. If the harness throws in that time, the catch of the
+// loop's first stage takes it, and without the mask its handler's unmask
+// raises the interrupt outside every catch: the loop ends, and the run
+// after it starts it again. With the mask the handler ends masked, and the
+// interrupt is taken at the next stage's restore, inside its catch.
+//
+// A request "at <how> n" counts n reductions from the start of the time
+// slice in which Ctrl-C was sent, then throws; "landing" counts the same
+// way until the interrupt lands (FaultHarness.hs). The throws are spread
+// over that time, so each comes before the interrupt lands: it is reported
+// if it came before the interrupt was found, and otherwise the interrupt
+// is taken before the report. Every one must give a runtime error with the
+// loop started only once, and a third at least must be unreported, or the
+// interrupt was never pending when the harness threw and this tests
+// nothing: with restore = id those are the ones that end the loop.
+async function serveMask(/** @type {string} */ buildDir) {
+  const f = await faultHost(buildDir, 'MASK');
+  /** @type {unknown[]} */
+  const bad = [];
+  const l = await f.run('landing');
+  const m = /^@@LANDED (\d+) user interrupt@@$/.exec(f.lines.find((s) => s.startsWith('@@LANDED')) || '');
+  const landing = m ? Number(m[1]) : 0;
+  if (!(landing > 0) || l.phase !== 'runtime-error') bad.push(['landing', l]);
+  const POINTS = 30;
+  /** @type {Record<string, number>} */
+  const unreported = {};
+  for (const how of ['async', 'bad-message']) {
+    if (bad.length) break;
+    unreported[how] = 0;
+    for (let i = 0; i < POINTS; i++) {
+      const n = Math.floor(landing * i / POINTS);
+      const r = await f.run('at ' + how + ' ' + n);
+      if (!r.output || !r.output.some((/** @type {string} */ s) => s.startsWith('*** Exception: '))) unreported[how]++;
+      if (r.phase !== 'runtime-error' || f.opens() !== 1) { bad.push([how, n, r.phase, r.message, 'started ' + f.opens() + ' times']); break; }
+    }
+    if (!bad.length && unreported[how] < POINTS / 3) bad.push([how, 'only ' + unreported[how] + ' throws came after the interrupt was found']);
+  }
+  const after = [];
+  for (let i = 0; i < 3; i++) after.push((await f.run('ok')).phase);
+  if (after.some((p) => p !== 'run')) bad.push(['then', after]);
+  if (f.opens() !== 1) bad.push('the serve loop was started ' + f.opens() + ' times');
+  console.log(bad.length ? 'MASK ' + JSON.stringify(bad) : `MASK OK: the interrupt landed ${landing} reductions in; of ${POINTS} throws of each kind before that, ${JSON.stringify(unreported)} came after it was found`);
+  process.exit(0);
+}
+
+// The runtime on FaultHarness.hs, with Ctrl-C sent as the runtime's cancel
+// does (fire), at the moment the harness asks (@@ARM@@).
+async function faultHost(/** @type {string} */ buildDir, /** @type {string} */ tag) {
   const h = await boot({ build: buildDir, heap: '32M', stack: '4M', harness: path.join(__dirname, 'FaultHarness.hs') });
-  h.crash.then((c) => { console.log('FAULTS crash ' + JSON.stringify(c)); process.exit(0); });
+  h.crash.then((c) => { console.log(tag + ' crash ' + JSON.stringify(c)); process.exit(0); });
   const d = h.driver;
-  // What the runtime's cancel does (fire), at the moment the harness asks.
+  /** @type {string[]} */
+  const lines = [];
   const onLine = d.onLine.bind(d);
   d.onLine = (/** @type {string} */ s, /** @type {boolean} */ err) => {
     if (!err && s === '@@ARM@@') { d.writeFiles({ 'ex/cancel': '1' }); d.interrupt(); }
+    if (!err) lines.push(s);
     onLine(s, err);
   };
   let opens = 0;
@@ -88,27 +160,20 @@ async function serveFaults(/** @type {string} */ buildDir) {
   d.open = (/** @type {string} */ l) => { opens++; return open(l); };
   const source = head + 'parser :: Parsec String () Int\nparser = return 0\n';
   let id = 0;
+  // A run that doesn't answer ends the test: the next one must not start
+  // while it runs (the worker runs one at a time; this calls the runtime
+  // itself).
   const run = (/** @type {string} */ how) => Promise.race([
     h.runtime.run({ runId: ++id, source, examples: [how] }),
-    sleep(5000).then(() => ({ phase: 'no answer in 5 s' })),
+    sleep(30000).then(() => { console.log(tag + ' no answer in 30 s to ' + JSON.stringify(how)); process.exit(0); }),
   ]);
-  /** @type {unknown[]} */
-  const bad = [];
-  for (const fault of ['async', 'bad-message']) {
-    const f = await run(fault);
-    if (f.phase !== 'runtime-error') { bad.push([fault, f]); break; }
-    const after = [];
-    for (let i = 0; i < 3; i++) after.push((await run('ok')).phase);
-    if (after.some((p) => p !== 'run')) { bad.push([fault, 'then', after]); break; }
-  }
-  if (opens !== 1) bad.push('the serve loop was started ' + opens + ' times');
-  console.log(bad.length ? 'FAULTS ' + JSON.stringify(bad) : 'FAULTS OK');
-  process.exit(0);
+  return { run, lines, opens: () => opens };
 }
 
 if (process.argv[2] === '--small-stack') smallStack(process.argv[3]);
 else if (process.argv[2] === '--looping-compile') loopingCompile(process.argv[3]);
 else if (process.argv[2] === '--serve-faults') serveFaults(process.argv[3]);
+else if (process.argv[2] === '--serve-mask') serveMask(process.argv[3]);
 else (async () => {
   const [buildDir, smokeDir] = process.argv.slice(2);
   if (!buildDir) { console.error('usage: node runtime/test/real/real.cjs BUILD_DIR [SMOKE_DIR]'); process.exit(2); }
@@ -291,6 +356,8 @@ else (async () => {
 
   const faults = spawnSync(process.execPath, [__filename, '--serve-faults', buildDir], { encoding: 'utf8', timeout: 120000 });
   check('a fault in the serve loop\'s own code still takes the cancel\'s interrupt inside the request', (faults.stdout || '').includes('FAULTS OK'), (faults.stdout || '').slice(-300) + (faults.stderr || '').slice(-300));
+  const mask = spawnSync(process.execPath, [__filename, '--serve-mask', buildDir], { encoding: 'utf8', timeout: 120000 });
+  check('a cancel\'s interrupt still pending when the harness throws is taken inside the request (the serve loop\'s mask)', (mask.stdout || '').includes('MASK OK'), (mask.stdout || '').slice(-300) + (mask.stderr || '').slice(-300));
 
   // A recursion deeper than MicroHs's stack is a crash of kind stack.
   const overflow = spawnSync(process.execPath, [__filename, '--small-stack', buildDir], { encoding: 'utf8', timeout: 120000 });
