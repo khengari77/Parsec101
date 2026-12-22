@@ -178,6 +178,13 @@ impl Store {
         true
     }
 
+    /// The first grammar equal to `screen`: the one a screen put back
+    /// (by a reload, a link, the set-aside draft) is saved into.
+    #[must_use]
+    pub fn equal(&self, screen: &Link) -> Option<&str> {
+        self.list.iter().find(|m| m.link == *screen).map(|m| m.name.as_str())
+    }
+
     /// [`Store::to_write`]'s `text` is now the key's value.
     pub fn wrote(&mut self, text: String) {
         self.seen = Some(text);
@@ -331,6 +338,17 @@ mod web {
             self.selected.set(Some(name));
         }
 
+        /// The screen `screen` was put back (a set-aside draft, a link):
+        /// the visitor's grammar equal to it is selected, as on start-up, so
+        /// edits are saved into it; none if no grammar is.
+        pub fn select_equal(self, screen: &Link) {
+            self.reread();
+            let name = self.store.with_value(|s| s.equal(screen).map(str::to_owned));
+            if self.selected.get_untracked() != name {
+                self.selected.set(name);
+            }
+        }
+
         /// The screen was filled from elsewhere.
         pub fn deselect(self) {
             if self.selected.get_untracked().is_some() {
@@ -444,7 +462,7 @@ mod web {
         let text = storage().and_then(|s| s.get_item(KEY).ok().flatten());
         let store = Store::read(text);
         let names = store.list.iter().map(|m| m.name.clone()).collect();
-        let selected = store.list.iter().find(|m| m.link == *screen).map(|m| m.name.clone());
+        let selected = store.equal(screen).map(str::to_owned);
         let mine = MyGrammars {
             store: StoredValue::new(store),
             names: RwSignal::new(names),
@@ -627,6 +645,8 @@ mod tests {
         assert_eq!(names(&now), ["csv"]);
         assert_eq!(now.find("csv").unwrap().link, edited);
         // A taken name is refused against the list as stored now.
+        assert_eq!(now.equal(&edited), Some("csv"));
+        assert_eq!(now.equal(&starter()), None);
         let mut c = Store::read(None);
         assert!(c.reread(key.clone()));
         assert_eq!(c.create("CSV"), Err("You already have \u{201c}csv\u{201d}.".into()));

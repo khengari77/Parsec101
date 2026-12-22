@@ -6,6 +6,7 @@
 // grammar is clicked and after a reload; remove asks "Remove?" first; a
 // stored list that doesn't read is kept under p101-mine-bad. The "Saved in
 // this browser only" note is shown. Two tabs keep each other's grammars.
+// A grammar put back on screen (Restore, a link) is selected again.
 // No page or console errors.
 // --shots DIR saves the rail in the light and the dark theme at each step.
 'use strict';
@@ -317,6 +318,38 @@ async function twoTabs({ p, site, ctx }) {
   await q.close();
 }
 
+const header = async (p) => (await p.locator('[data-testid="source-file"]').innerText()).trim();
+const current = (p) => gallery(p).locator('[data-mine][aria-current="true"]').getAttribute('data-mine', { timeout: 500 }).catch(() => null);
+const builtin = (p, i) => gallery(p).locator('button.p101-list-item:not([data-mine])').nth(i);
+
+/**
+ * 10. A grammar of the visitor's put back on screen is selected again, as
+ * on start-up: by "Restore your previous draft", and by a link (pasted in
+ * the address bar of the open page) equal to it.
+ */
+async function putBack({ p }) {
+  await create(p, 'csv');
+  await edit(p, '-- MY CSV\n');
+  await expect('put back: the edit is saved into csv', async () => (await mine(p)).csv?.slice(0, 10), (t) => t === '-- MY CSV\n');
+  await builtin(p, 0).click();
+  await expect('put back: a built-in fills the screen, csv is set aside', async () => ({ header: await header(p), current: await current(p), button: await p.locator('[data-panel="restore-draft"]').isVisible() }),
+    (v) => v.header === 'UserParser.hs' && v.current === null && v.button);
+  await p.locator('[data-panel="restore-draft"]').click();
+  await expect('put back: Restore puts csv back on screen, selected, named csv.hs', async () => ({ src: (await source(p)).slice(0, 9), current: await current(p), header: await header(p) }),
+    (v) => v.src === '-- MY CSV' && v.current === 'csv' && v.header === 'csv.hs');
+  await edit(p, '-- AGAIN\n');
+  await expect('put back: a further edit lands in csv', async () => (await mine(p)).csv?.slice(0, 19), (t) => t === '-- AGAIN\n-- MY CSV\n');
+  // A link equal to csv, pasted in the address bar.
+  const doc = JSON.parse((await store(p)).mine ?? '{}').list[0].doc;
+  await builtin(p, 1).click();
+  await expect('put back: another built-in, csv is no longer selected', async () => ({ header: await header(p), current: await current(p) }), (v) => v.header === 'UserParser.hs' && v.current === null);
+  await p.evaluate((d) => { document.location.hash = d; }, doc);
+  await expect('put back: a link equal to csv selects it', async () => ({ src: (await source(p)).slice(0, 8), current: await current(p), header: await header(p) }),
+    (v) => v.src === '-- AGAIN' && v.current === 'csv' && v.header === 'csv.hs');
+  await edit(p, '-- LINKED\n');
+  await expect('put back: and an edit lands in csv', async () => (await mine(p)).csv?.slice(0, 18), (t) => t === '-- LINKED\n-- AGAIN');
+}
+
 (async () => {
   const server = await serve();
   const site = `http://127.0.0.1:${server.address().port}/`;
@@ -326,6 +359,7 @@ async function twoTabs({ p, site, ctx }) {
     { seed: null, label: 'new', run: firstVisit },
     { seed: 'not json', label: 'bad', run: badList },
     { seed: null, label: 'first tab', run: twoTabs },
+    { seed: null, label: 'put back', run: putBack },
   ];
   for (const { seed, label, run } of scenarios) {
     const ctx = await context(browser, seed);

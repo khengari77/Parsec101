@@ -586,15 +586,18 @@ mod web {
         }
 
         /// Puts the set-aside draft on screen, and sets the screen aside.
+        /// The visitor's grammar the draft equals is selected again.
         pub fn take_back(self, state: &AppState) {
             if let Some(m) = self.mine {
                 m.flush(state);
-                m.deselect();
             }
             let screen = from_state(state);
             if let Some(back) = self.drafts.try_update_value(|d| d.swap(screen)).flatten() {
                 apply(state, back.clone());
                 self.store(&back);
+            }
+            if let Some(m) = self.mine {
+                m.select_equal(&from_state(state));
             }
         }
 
@@ -689,6 +692,10 @@ mod web {
             }
             if restore(&state) {
                 saved.filled(&state);
+                // As on start-up: a link equal to a grammar of the visitor's selects it.
+                if let Some(m) = mine {
+                    m.select_equal(&from_state(&state));
+                }
             }
         });
         on_cleanup(move || listener.remove());
