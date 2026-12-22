@@ -164,6 +164,7 @@ jobs:
             ci/js/package-lock.json
             runtime/e2e/package-lock.json
             ui/e2e/package-lock.json
+            ui/js/package-lock.json
       - id: setup
         name: Install CI tools (pinned, checksums verified)
         # runtime/e2e's and ui/e2e's packages only give tsc Playwright's types; no browser is installed.
@@ -172,6 +173,8 @@ jobs:
           npm ci --prefix ci/js --no-audit --no-fund
           npm ci --prefix runtime/e2e --no-audit --no-fund --ignore-scripts
           npm ci --prefix ui/e2e --no-audit --no-fund --ignore-scripts
+          # CodeMirror, for ui/js/marks.test.mjs.
+          npm ci --prefix ui/js --no-audit --no-fund --ignore-scripts
       - name: Repository hygiene (large or binary files, conflict markers, CRLF, file modes)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: ci/check-repo.sh
