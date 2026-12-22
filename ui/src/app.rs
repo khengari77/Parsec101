@@ -27,6 +27,8 @@ pub fn App() -> impl IntoView {
             state.source.set(DEFAULT_SOURCE.to_owned());
             state.set_example_texts(serde_json::from_str(DEFAULT_EXAMPLES).unwrap_or_default());
         }
+        // Before autosave, which saves the edits of the selected one.
+        crate::mine::provide(&permalink::from_state(&state));
         permalink::autosave(state, from_link);
         runtime::start(state);
     }
