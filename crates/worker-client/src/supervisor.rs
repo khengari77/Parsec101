@@ -49,6 +49,12 @@
 //!   compile that a cancel caught still counts: the import runs to its end.
 //! - **Stale messages.** A message from a worker that was replaced, or about
 //!   a run that already has its answer, changes nothing.
+//! - **A recycle never costs the working worker.** Its replacement boots
+//!   first, as the spare, and takes over only once it is `ready`. The site's
+//!   runtime files have hashed URLs, so a deploy deletes those of a page left
+//!   open: if the replacement fails to load, the active worker carries on,
+//!   recycling stops, and [`Command::ReplacementFailed`] says why. A crash or
+//!   a kill still needs a new worker, and fails as a failed boot.
 
 use crate::protocol::{CrashKind, Engine, EngineInfo, FromWorker, Outcome, RunId, RunOptions, ToWorker};
 use serde::{Deserialize, Serialize};
@@ -246,6 +252,14 @@ pub enum Command {
         /// The worker already held the module and skipped the import.
         cached: bool,
     },
+    /// A worker started to replace the active one failed to load, or spoke
+    /// another protocol: most likely the site was redeployed and the files
+    /// this page names are gone. The active worker carries on and is no
+    /// longer recycled. Sent once.
+    ReplacementFailed {
+        /// What the replacement said.
+        reason: String,
+    },
     /// The run's one answer.
     Finished {
         /// The run.
@@ -327,6 +341,9 @@ pub struct Supervisor {
     /// slot is empty until then.
     respawn_at: Option<Millis>,
     broken: Option<String>,
+    /// A recycle's replacement failed to load: the active worker is kept
+    /// for good.
+    recycle_off: bool,
     /// Whether the active worker has answered a run since it booted (the
     /// spare is started only then).
     active_answered: bool,
@@ -347,6 +364,7 @@ impl Supervisor {
             spare_failures: 0,
             respawn_at: None,
             broken: None,
+            recycle_off: false,
             active_answered: false,
         };
         let mut out = Vec::new();
@@ -537,6 +555,8 @@ impl Supervisor {
                 }
                 if is_active {
                     self.dispatch(now, &mut out);
+                } else {
+                    self.maybe_recycle(now, &mut out);
                 }
             }
             FromWorker::Compiled { run_id, ok, cached } => {
@@ -711,7 +731,7 @@ impl Supervisor {
     }
 
     // Replaces a worker that has compiled or run enough, if it is idle and
-    // no run waits.
+    // no run waits, by a spare that has booted; starts one if there is none.
     fn maybe_recycle(&mut self, now: Millis, out: &mut Vec<Command>) {
         let reached = |limit: Option<u32>, n: u32| limit.is_some_and(|l| n >= l);
         let due = self.active.as_ref().is_some_and(|w| {
@@ -719,8 +739,18 @@ impl Supervisor {
                 && (reached(self.config.recycle_after, w.compiles)
                     || reached(self.config.recycle_after_runs, w.runs))
         });
-        if due && self.waiting.is_none() && self.broken.is_none() {
-            self.replace_active(now, out);
+        if !due || self.waiting.is_some() || self.broken.is_some() || self.recycle_off {
+            return;
+        }
+        match &self.spare {
+            Some(sp) if sp.state == State::Idle => self.replace_active(now, out),
+            // Takes over when it is ready.
+            Some(_) => {}
+            None if self.spare_failures < self.config.max_boot_failures => {
+                let w = self.spawn(now, out);
+                self.spare = Some(w);
+            }
+            None => {}
         }
     }
 
@@ -805,6 +835,12 @@ impl Supervisor {
                 self.spare_failures = self.spare_failures.saturating_add(1);
                 if fatal {
                     self.spare_failures = self.config.max_boot_failures;
+                }
+                // The files it was given are gone or from another deploy;
+                // a recycle would only swap a working worker for that.
+                if matches!(kind, Some(CrashKind::Load | CrashKind::Protocol)) && !self.recycle_off {
+                    self.recycle_off = true;
+                    out.push(Command::ReplacementFailed { reason });
                 }
             }
             // A new spare comes after the next answered run.

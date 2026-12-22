@@ -69,7 +69,9 @@ A run is answered `cancelled` even if it finished first. The client terminates a
 
 ## Recycling
 
-MicroHs's REPL gets slower with every module it compiles (about 14 ms more per later edit on the test VM, from both the import and the harness compile), and `:clear` breaks it. Each run of the harness is an expression the REPL compiles, and that grows it too, by about 3 ms a run (1.14 s rising to 1.51 s over 120 runs that changed only the examples, on the release build in Node). So the client replaces a worker once it has compiled 20 modules (`recycle_after`) or answered 100 runs (`recycle_after_runs`), whichever comes first, at its first moment with no run in flight and none waiting. The next run waits for the new worker's boot.
+MicroHs's REPL gets slower with every module it compiles (about 14 ms more per later edit on the test VM, from both the import and the harness compile), and `:clear` breaks it. Each run of the harness is an expression the REPL compiles, and that grows it too, by about 3 ms a run (1.14 s rising to 1.51 s over 120 runs that changed only the examples, on the release build in Node). So the client replaces a worker once it has compiled 20 modules (`recycle_after`) or answered 100 runs (`recycle_after_runs`), whichever comes first, at its first moment with no run in flight and none waiting.
+
+The new worker boots before the old one is terminated, and takes over only once it is `ready`; until then runs go to the old one. So a recycle costs no wait for a boot, but for a few seconds there are two workers and twice the memory. The site's worker and MicroHs build have hashed URLs, and a deploy deletes the old ones, so in a page left open across a deploy the new worker can't load: then the old one carries on, the client stops recycling it, and the UI says the site was updated and asks for a reload. A crash or a kill still needs a new worker at once, and the next run waits for its boot.
 
 ## Harness I/O, version 1
 

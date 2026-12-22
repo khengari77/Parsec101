@@ -48,6 +48,13 @@ pub struct RunClock {
     pub elapsed: RwSignal<Option<f64>>,
 }
 
+/// Set, to what the worker said, once a recycle's replacement failed to
+/// load: the site was most likely redeployed since the page was opened. The
+/// worker in use carries on, so it is a notice in the status bar, not a
+/// failed run. Absent in fixture mode.
+#[derive(Clone, Copy)]
+pub struct RuntimeNotice(pub RwSignal<Option<String>>);
+
 /// What the status bar may ask of the runtime. Absent in fixture mode.
 #[derive(Clone, Copy)]
 pub struct RunControl {
@@ -235,6 +242,8 @@ pub fn start(state: AppState) {
     provide_context(clock);
     let control = RunControl { cancel: Trigger::new() };
     provide_context(control);
+    let notice = RuntimeNotice(RwSignal::new(None));
+    provide_context(notice);
 
     // The default heap (32M cells, about 448 MiB of wasm memory).
     let mut config = Config::new(engine());
@@ -287,6 +296,8 @@ pub fn start(state: AppState) {
             cancel(&cancelling);
         }
     });
+    // A recycle's replacement that can't load: the status bar says so.
+    rt.borrow().client.on_replacement_failed(Box::new(move |reason| notice.0.set(Some(reason))));
     step(&rt);
 }
 
@@ -432,7 +443,7 @@ fn classify(answer: Answer) -> (Ended, RunResult) {
 /// A worker that fails to load after one loaded: the site's hashed runtime
 /// files were most likely replaced by a deploy, and only a reload fetches
 /// the new ones.
-const UPDATED: &str = "the site was probably updated since this page was opened";
+pub const UPDATED: &str = "the site was probably updated since this page was opened";
 
 fn after_load(result: RunResult) -> RunResult {
     match result {
