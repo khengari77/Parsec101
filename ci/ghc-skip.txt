@@ -4,3 +4,4 @@
 spike/hs/P101Driver.hs
 spike/bench/EmitBench.hs
 crates/*/tests/corpus/*
+runtime/test/real/FaultHarness.hs

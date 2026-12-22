@@ -29,6 +29,7 @@ module Harness (main) where
 
 import Control.Concurrent (yield)
 import Control.Exception
+import Control.Monad (unless)
 import Data.IORef
 import Data.Typeable (Typeable)
 import System.IO
@@ -73,7 +74,7 @@ count ref s0 n = go
     go = do
       s <- now
       writeIORef ref (s - s0)
-      if s - s0 >= n then return () else go
+      unless (s - s0 >= n) go
 
 landing :: IO ()
 landing = do

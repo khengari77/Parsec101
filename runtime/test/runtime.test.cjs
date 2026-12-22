@@ -211,7 +211,7 @@ for (const [how, typed] of /** @type {const} */ ([['before-done', 'r'], ['mid-re
     const got = await Promise.race([answer, new Promise((r) => { setTimeout(r, 2000, null); })]);
     assert.ok(got, 'answered');
     assert.strictEqual(got.r.phase, 'run');
-    assert.deepStrictEqual(JSON.parse(got.r.json).examples, ['2']);
+    assert.deepStrictEqual(JSON.parse(got.r.json).examples, [{ input: '2' }]);
     assert.deepStrictEqual(got.compiled, ['cached']);
     const seen = log.filter(notMarker);
     if (how === 'before-done') assert.deepStrictEqual(seen, ['Harness.main', '', 'Serve.serve', 'Harness.main']);
