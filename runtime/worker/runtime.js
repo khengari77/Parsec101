@@ -18,7 +18,7 @@
    *   | { phase: 'cancelled' }} Outcome
    * @typedef {Outcome & { timings: Record<string, number> }} RunResult
    * @typedef {{ files: (req: RunRequest, nonce: string) => Record<string, string>,
-   *   result: (lines: string[], nonce: string) => Outcome }} Engine
+   *   result: (lines: string[], nonce: string, inputs: string[]) => Outcome }} Engine
    * @typedef {{ runId: number, cancelled: boolean, interruptNow: () => void }} RunState
    */
 
@@ -120,7 +120,7 @@
         const out = await this.harnessMain(run, nonce);
         timings.run = now() - t2;
         if (run.cancelled) return done(await this.cancelled(run));
-        return done(this.engine.result(out, nonce));
+        return done(this.engine.result(out, nonce, req.examples.map(wellFormed)));
       } finally {
         if (this.current === run) this.current = null;
       }
@@ -151,8 +151,10 @@
     // Only stdout lines switch user mode on or off. The user's code writes
     // to stderr (Debug.Trace), and the harness prints its result as one
     // stdout line, so the next stdout line after the RUN line is either the
-    // result, ending with END, or the REPL's report of an exception (joined
-    // to the harness's half-printed line when the parser threw mid-way).
+    // result, ending with END, or the REPL's report of an exception the
+    // harness doesn't catch (an exception of the parser's is an example of
+    // status exception): one reading ex/, before BEGIN, or the interrupt of
+    // a cancel, joined to the harness's half-printed line.
     /**
      * @param {RunState} run
      * @param {string} nonce
