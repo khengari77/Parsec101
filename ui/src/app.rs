@@ -21,11 +21,12 @@ pub fn App() -> impl IntoView {
     } else {
         // A share link in the fragment wins over the saved draft, and the
         // draft over the default grammar.
-        if !permalink::restore(&state) && !permalink::restore_draft(&state) {
+        let from_link = permalink::restore(&state);
+        if !from_link && !permalink::restore_draft(&state) {
             state.source.set(DEFAULT_SOURCE.to_owned());
             state.set_example_texts(serde_json::from_str(DEFAULT_EXAMPLES).unwrap_or_default());
         }
-        permalink::autosave(state);
+        permalink::autosave(state, from_link);
         runtime::start(state);
     }
     view! { <layout::Layout /> }

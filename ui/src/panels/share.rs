@@ -3,6 +3,9 @@
 //! - Share writes the state into the URL fragment (permalink.rs), copies
 //!   the link and says so on the button for a moment.
 //! - Export downloads a standalone `Main.hs` (content/export.rs).
+//! - "Restore your previous draft" appears while a link or the gallery has
+//!   set the visitor's draft aside (permalink.rs, `Drafts`), and swaps it
+//!   back.
 //!
 //! [`copy_text`] is the clipboard helper the quick reference uses too.
 
@@ -75,7 +78,23 @@ pub fn SharePanel() -> impl IntoView {
             leptos::logging::warn!("Parsec101: the Main.hs download failed: {e:?}");
         }
     };
+    let saved = permalink::saved_drafts();
+    let take_back = move |_| {
+        if let Some(saved) = saved {
+            saved.take_back(&state);
+        }
+    };
     view! {
+        <Show when=move || saved.is_some_and(|s| s.offered())>
+            <button
+                class="p101-btn p101-btn--sm"
+                data-panel="restore-draft"
+                title="Put your previous draft back; what is on screen now is kept, and this button brings it back"
+                on:click=take_back
+            >
+                "Restore your previous draft"
+            </button>
+        </Show>
         <button
             class="p101-btn p101-btn--primary p101-btn--sm"
             data-panel="share"
