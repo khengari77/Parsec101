@@ -36,8 +36,10 @@ struct Watch {
 impl View {
     /// Follows the scroller of `list` (`scroller` finds it from the list)
     /// from when `list` is mounted until the current owner is cleaned up:
-    /// its scroll, and its size and the list's (a rail section that opens,
-    /// a window that grows, the step card above the timeline).
+    /// its scroll, its size (a window that grows), the list's size, and the
+    /// size of each of its children (the step card above the timeline, any
+    /// rail section above the list that opens, closes or changes height).
+    /// A child added to the scroller later is not watched.
     pub fn watch(
         list: NodeRef<leptos::html::Ul>,
         scroller: fn(&web_sys::Element) -> Option<web_sys::HtmlElement>,
@@ -60,6 +62,15 @@ impl View {
             };
             observer.observe(&s);
             observer.observe(&ul);
+            // The scroller's children too: in the right rail, a panel above
+            // the list that grows or shrinks (a collapsed span-tree node,
+            // the error panel filling in) moves the list without a scroll.
+            let kids = s.children();
+            for i in 0..kids.length() {
+                if let Some(kid) = kids.item(i) {
+                    observer.observe(&kid);
+                }
+            }
             watch.set_value(Some(Watch { scroller: s, on_scroll, observer, _on_resize: on_resize }));
         });
         on_cleanup(move || {

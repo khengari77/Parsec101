@@ -10,6 +10,7 @@ use crate::layout::RailSection;
 use crate::state::{AppState, RunPhase, RunResult, use_app_state};
 use crate::viewport::Heights;
 use leptos::prelude::*;
+use std::ops::Range;
 use std::sync::Arc;
 use wasm_bindgen::JsCast;
 
@@ -71,11 +72,14 @@ fn body(state: AppState, c: &Arc<Current>, lines: Vec<Sentence>) -> AnyView {
         heights.with(|h| h.visible(top, height, windowed::OVERSCAN))
     });
     // After the drawn sentences are laid out, and again when the list is
-    // scrolled or resized (a narrower rail wraps them more).
+    // scrolled or resized (a narrower rail wraps them more). The frame is
+    // cancelled when the effect runs again or `body` is rebuilt (a new
+    // `cur`, on every edit of the test string): it reads signals that die
+    // with `body`, and reading a dead signal panics.
     Effect::new(move || {
         win.track();
         view.top.track();
-        request_animation_frame(move || {
+        let frame = request_animation_frame_with_handle(move || {
             let Some(ul) = list.get_untracked() else { return };
             let kids = ul.children();
             let drawn = (0..kids.length()).filter_map(|i| {
@@ -83,6 +87,7 @@ fn body(state: AppState, c: &Arc<Current>, lines: Vec<Sentence>) -> AnyView {
                 Some((li.dataset().get("k")?.parse().ok()?, f64::from(li.offset_height())))
             });
             let drawn: Vec<(usize, f64)> = drawn.collect();
+            let rows = drawn.first().zip(drawn.last()).map(|(a, b)| a.0..b.0 + 1);
             // The sentence at the top of the view stays where it is when the
             // ones above it, guessed or measured, change height; otherwise a
             // long jump down lands somewhere else once the list's length is
@@ -97,18 +102,23 @@ fn body(state: AppState, c: &Arc<Current>, lines: Vec<Sentence>) -> AnyView {
             let moved = heights.with_untracked(|h| h.top(k)) - was;
             if moved != 0.0
                 && top > 0.0
+                && let Some(rows) = rows
                 && let Some(rail) = ul.closest(".p101-right-rail").ok().flatten()
             {
+                // The new padding first, for the rows drawn now: `pad` reaches
+                // the DOM only in a later effect, and against the old, shorter
+                // list a scroll down near its end is cut short.
+                let _ = ul.set_attribute("style", &heights.with_untracked(|h| padding(h, rows)));
                 rail.scroll_by_with_x_and_y(0.0, moved);
             }
         });
+        if let Ok(frame) = frame {
+            on_cleanup(move || frame.cancel());
+        }
     });
     let pad = move || {
         let w = win.get();
-        heights.with(|h| {
-            let (top, end) = (h.top(w.start), h.top(w.end));
-            format!("padding-block: {top}px {}px", h.top(usize::MAX) - end)
-        })
+        heights.with(|h| padding(h, w))
     };
     let (lines, c) = (Arc::new(lines), Arc::clone(c));
     let children = move |k: usize| sentence(state, &c, &lines[k], k);
@@ -122,6 +132,12 @@ fn body(state: AppState, c: &Arc<Current>, lines: Vec<Sentence>) -> AnyView {
         </p>
     }
     .into_any()
+}
+
+/// The list's style while `rows` are drawn: padding for the rest.
+fn padding(h: &Heights, rows: Range<usize>) -> String {
+    let (top, end) = (h.top(rows.start), h.top(rows.end));
+    format!("padding-block: {top}px {}px", h.top(usize::MAX) - end)
 }
 
 /// Sentence `k`, `s`.

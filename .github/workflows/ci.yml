@@ -95,7 +95,7 @@ jobs:
           RUST_HASH: ${{ hashFiles('**/Cargo.toml', 'Cargo.lock', '**/*.rs', 'crates/**', '.cargo/**', 'rust-toolchain', 'rust-toolchain.toml', 'clippy.toml', '.clippy.toml', 'rustfmt.toml', '.rustfmt.toml', 'deny.toml', 'parsec-traced/golden/**', 'spike/grammars/**', 'spike/hs/**', 'spike/test/**', 'spike/bench/runaway/**', 'ui/design/phase4/**', 'runtime/protocol/fixtures/**', 'ci/**', '.github/workflows/ci.yml') }}
           HASKELL_HASH: ${{ hashFiles('**/*.hs', 'parsec-traced/**', 'spike/grammars/**', 'ci/**', '.github/workflows/ci.yml') }}
           MICROHS_HASH: ${{ hashFiles('spike/**', 'parsec-traced/**', 'ci/**', '.github/workflows/ci.yml', '.github/actions/**') }}
-          APP_HASH: ${{ hashFiles('ui/**', 'crates/**', 'runtime/worker/**', 'spike/**', 'parsec-traced/**', '**/Cargo.toml', 'Cargo.lock', '.cargo/**', 'rust-toolchain', 'rust-toolchain.toml', 'ci/**', '.github/workflows/ci.yml', '.github/actions/**') }}
+          APP_HASH: ${{ hashFiles('ui/**', 'crates/**', 'runtime/worker/**', 'runtime/node/**', 'spike/**', 'parsec-traced/**', '**/Cargo.toml', 'Cargo.lock', '.cargo/**', 'rust-toolchain', 'rust-toolchain.toml', 'ci/**', '.github/workflows/ci.yml', '.github/actions/**') }}
         run: |
           {
             echo "rust=passed-rust-v1-$RUST_HASH"
@@ -553,6 +553,22 @@ jobs:
         env:
           CHROME: ${{ steps.chrome.outputs.chrome }}
         run: node ui/e2e/drafts.cjs "$RUNNER_TEMP/dist" "$CHROME"
+      # The windowed lists on a long trace (the json grammar on a 400-entry
+      # array, cap 2,000 and 50,000), which runtime-cost.cjs writes from this
+      # job's MicroHs build in Node: frames that outlive their panel, a list
+      # brought into view by a panel above it, and the scroll anchor at the
+      # end of the Explanation.
+      - name: "Windowed lists in headless Chrome: frames after an edit, a panel closed above, End on the Explanation"
+        if: ${{ !cancelled() && steps.chrome.outcome == 'success' }}
+        env:
+          CHROME: ${{ steps.chrome.outputs.chrome }}
+          MHS_BUILD: ${{ steps.mhs.outputs.dir }}
+        run: |
+          node spike/bench/runtime-cost.cjs "$MHS_BUILD" "$RUNNER_TEMP/traces"
+          for f in long-input.txt long-cap2000.json long-cap50000.json; do
+            test -s "$RUNNER_TEMP/traces/$f" || { echo "::error::runtime-cost.cjs did not write $f"; exit 1; }
+          done
+          node ui/e2e/windowing.cjs "$RUNNER_TEMP/dist" "$CHROME" "$RUNNER_TEMP/traces"
       - name: Remember that these inputs passed (main only)
         if: success() && github.ref == 'refs/heads/main'
         run: mkdir -p "$RUNNER_TEMP/passed" && date -u > "$RUNNER_TEMP/passed/at"

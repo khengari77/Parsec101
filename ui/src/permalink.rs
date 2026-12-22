@@ -18,9 +18,10 @@ use serde_json::{Map, Value, json};
 pub const VERSION: u64 = 1;
 
 /// The most a fragment may inflate to, so a crafted link can't eat the tab's
-/// memory. It holds the most the editors allow, written in two-byte escapes
-/// (quotes, backslashes, line breaks): about 6.8 MiB.
-const MAX_JSON_BYTES: usize = 8 << 20;
+/// memory. It holds the most the editors allow (they count UTF-8 bytes)
+/// written in JSON's longest escape, six bytes for one (`\u0001`), and
+/// 64 KiB for the keys and the options: about 20.3 MiB.
+const MAX_JSON_BYTES: usize = 6 * (MAX_SOURCE_BYTES + MAX_EXAMPLES * 2 * MAX_TEXT_BYTES) + (64 << 10);
 /// The bounds of the cap and the limit, in Settings and in a link, so a
 /// typo or a crafted link can't ask for a trace the tab can't hold.
 pub const MAX_CAP: u64 = 50_000;
@@ -1052,19 +1053,28 @@ mod tests {
 
     #[test]
     fn a_link_holds_the_most_the_editors_allow() {
-        // Every field at its cap, in characters JSON writes as two bytes. If
-        // the editors allowed more than this, the draft of that work would
-        // be refused on the next visit, and the work lost.
+        // Every field at its cap, in a character JSON writes as six bytes
+        // (`\u0001`; the editors count the one byte of UTF-8). If the editors
+        // allowed more than this, the draft of that work would be refused on
+        // the next visit, and the work lost.
         let ex = LinkExample {
-            text: "\n".repeat(MAX_TEXT_BYTES),
-            expect: LinkExpect::Shows("\"".repeat(MAX_TEXT_BYTES)),
+            text: "\u{1}".repeat(MAX_TEXT_BYTES),
+            expect: LinkExpect::Shows("\u{1}".repeat(MAX_TEXT_BYTES)),
         };
         let link = Link {
-            src: "\\".repeat(MAX_SOURCE_BYTES),
+            src: "\u{1}".repeat(MAX_SOURCE_BYTES),
             ex: vec![ex; MAX_EXAMPLES],
             opt: LinkOptions { limit: Some(MAX_LIMIT), cap: Some(MAX_CAP), tokens: true },
         };
-        assert_eq!(decode(&encode_draft(&link)), Ok(link.clone()));
-        assert_eq!(decode(&encode(&link)), Ok(link));
+        // Compared here, not by `assert_eq!`, which would print 20 MiB.
+        assert_eq!(decode(&encode_draft(&link)).map(|l| l == link), Ok(true));
+        assert_eq!(decode(&encode(&link)).map(|l| l == link), Ok(true));
+        // Both draft slots, as autosave stores them, read back (two
+        // different links: a prev equal to the draft is dropped).
+        let mut other = link.clone();
+        other.opt.tokens = false;
+        let d = Drafts::read(Some(encode_draft(&link)), Some(encode_draft(&other)), true, Link::default());
+        assert!(d.bad().is_empty(), "a slot didn't decode");
+        assert!(d.draft.as_ref() == Some(&link) && d.prev.as_ref() == Some(&other));
     }
 }

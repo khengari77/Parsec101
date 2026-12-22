@@ -519,11 +519,14 @@ fn timeline(state: AppState, c: Arc<Current>, rows: Memo<Vec<usize>>) -> impl In
     };
 
     // Keep the current row in view (block: nearest), measured after the
-    // step's layout: the step card above can change height.
+    // step's layout: the step card above can change height. The frame is
+    // cancelled when the step changes again or the timeline is rebuilt (a
+    // new `cur`, on every edit of the test string): it reads signals that
+    // die with the timeline, and reading a dead signal panics.
     Effect::new(move |_| {
         let step = state.debug_step.get();
         let Some((k, len)) = rows.with(|r| Some((r.binary_search(&step?).ok()?, r.len()))) else { return };
-        request_animation_frame(move || {
+        let frame = request_animation_frame_with_handle(move || {
             let Some(ul) = tree.get_untracked() else { return };
             let Some(box_) = ul.parent_element().and_then(|b| b.dyn_into::<web_sys::HtmlElement>().ok())
             else {
@@ -542,6 +545,9 @@ fn timeline(state: AppState, c: Arc<Current>, rows: Memo<Vec<usize>>) -> impl In
                 view.top.set(to);
             }
         });
+        if let Ok(frame) = frame {
+            on_cleanup(move || frame.cancel());
+        }
     });
 
     view! {
