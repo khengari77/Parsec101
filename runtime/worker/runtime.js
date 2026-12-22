@@ -189,7 +189,7 @@ isInterrupt e@(SomeException x) =
         const refused = this.guard.check(req.source);
         if (refused.length) return done({ phase: 'rejected', diagnostics: refused });
 
-        const nonce = newNonce();
+        let nonce = newNonce();
         /** @type {Record<string, string>} */
         // Harness.hs is written again each run: the user's code runs with
         // IO if it gets past the guard, and could have overwritten it. The
@@ -238,9 +238,17 @@ isInterrupt e@(SomeException x) =
         }
         if (run.cancelled) return done(await this.cancelled(run));
         const t2 = now();
-        // A loop that ended (it shouldn't) is started again once.
+        // A loop that ended (it shouldn't) is started again once. If it
+        // ended after the harness ran, the harness has emptied ex/nonce, so
+        // the retry gets the engine's files again with a fresh nonce.
         let out = await this.harnessMain(run, nonce);
-        if (out === null && !run.cancelled) out = await this.harnessMain(run, nonce);
+        if (out === null && !run.cancelled) {
+          nonce = newNonce();
+          const again = this.engine.files(req, nonce);
+          for (const k of Object.keys(again)) again[k] = wellFormed(again[k]);
+          this.driver.writeFiles(again);
+          out = await this.harnessMain(run, nonce);
+        }
         timings.run = now() - t2;
         if (run.cancelled) return done(await this.cancelled(run));
         if (out === null) return done(this.engine.result([], nonce));

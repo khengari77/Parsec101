@@ -73,6 +73,8 @@ function fakeRepl(driver, { history = false } = {}) {
    */
   function harness(runLine, done) {
     const nonce = files['ex/nonce'] || '';
+    // Run.hs empties it once read, before the user's parser runs (#32).
+    files['ex/nonce'] = '';
     const src = files['UserParser.hs'] || '';
     // MicroHs keeps a Ctrl-C pending until its next check, so one sent as
     // the RUN line is read (the runtime may send it from that line's hook)
