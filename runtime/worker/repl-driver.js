@@ -53,6 +53,9 @@
       /** @type {any} */
       this.Module = null;
       this.busy = false;
+      // What open() resolves with, while its command runs.
+      /** @type {Promise<string[]> | null} */
+      this.opened = null;
       // Called with each line and whether it came on stderr.
       /** @type {((s: string, err: boolean) => void) | null} */
       this.lineHook = null;
@@ -119,19 +122,85 @@
       if (this.busy) throw new Error('ReplDriver: a command is already running');
       this.busy = true;
       try {
-        const start = this.lines.length;
         const marker = newMarker();
-        const done = this.waitFor((l, err) => !err && l === PROMPT + marker);
-        this.type(line + '\n' + marker + '\n');
-        const end = await done;
-        return this.lines.slice(start, end - 1);
+        // collect() drops the lines once it has them: nothing reads a
+        // finished command's lines again, and a run's result is one line of
+        // up to megabytes, so a long session would keep every line the REPL
+        // ever printed.
+        const out = await this.collect(line + '\n' + marker + '\n', (l) => l === PROMPT + marker);
+        return out.slice(0, -1);
       } finally {
-        // Nothing reads a finished command's lines again, and a run's result
-        // is one line of up to megabytes: drop them, or a long session keeps
-        // every line the REPL ever printed.
-        this.lines = [];
         this.busy = false;
       }
+    }
+
+    // A command that reads lines of its own once it runs (the runtime's serve
+    // loop): types `line` and resolves with what was printed up to the first
+    // stdout line after its echo, which says whether it started. The REPL
+    // stays busy until stop(). Its echo comes as the REPL reads it, before
+    // the compile, and nothing else is printed until the command runs or
+    // fails to compile.
+    /** @param {string} line */
+    open(line) {
+      if (this.busy) throw new Error('ReplDriver: a command is already running');
+      this.busy = true;
+      let echoed = false;
+      this.opened = this.collect(line + '\n', (l) => {
+        if (echoed) return true;
+        echoed = l === PROMPT + line;
+        return false;
+      });
+      return this.opened;
+    }
+
+    // Types one line for the command open() started, and resolves with what
+    // was printed up to the first stdout line for which `end` holds, or null
+    // if the command had ended: then the REPL read the line itself (and
+    // echoed it), so this waits for the REPL to be done and ends the open
+    // command too.
+    /**
+     * @param {string} line
+     * @param {(s: string) => boolean} end
+     * @returns {Promise<string[] | null>}
+     */
+    async send(line, end) {
+      if (!this.opened) throw new Error('ReplDriver: no open command');
+      await this.opened;
+      const out = await this.collect(line + '\n', (l) => end(l) || l === PROMPT + line);
+      if (out[out.length - 1] !== PROMPT + line) return out;
+      await this.stop();
+      return null;
+    }
+
+    // Ends the open command by typing an empty line, which it takes as the end
+    // and the REPL as nothing, so it does no harm if the command had ended.
+    async stop() {
+      if (!this.opened) throw new Error('ReplDriver: no open command');
+      try {
+        await this.opened;
+        const marker = newMarker();
+        await this.collect('\n' + marker + '\n', (l) => l === PROMPT + marker);
+      } finally {
+        this.opened = null;
+        this.busy = false;
+      }
+    }
+
+    // Types text and resolves with the lines printed from now up to the first
+    // stdout line for which `end` holds, which it includes. They are dropped
+    // from `lines`, as a command's are.
+    /**
+     * @param {string} text
+     * @param {(s: string) => boolean} end
+     */
+    async collect(text, end) {
+      const start = this.lines.length;
+      const done = this.waitFor((l, err) => !err && end(l));
+      this.type(text);
+      const n = await done;
+      const out = this.lines.slice(start, n);
+      this.lines = [];
+      return out;
     }
 
     // Sends Ctrl-C, but only while a command is running. Returns whether it did.

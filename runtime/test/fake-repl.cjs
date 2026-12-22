@@ -1,14 +1,21 @@
 // A fake MicroHs REPL for the unit tests: it behaves like the real one at
 // the level the driver sees. It echoes each line it reads as `mhs> <line>`,
-// prints MicroHs-style errors for a module containing BROKEN, prints the
-// harness's marked JSON for `Harness.main`, and stops a command with
-// `*** Exception: user interrupt` on Ctrl-C. The runtime calls the harness as
-// `putStrLn "@@RUN<token>@@" >> Harness.main`, logged here as `Harness.main`;
-// the fake prints the RUN line it was given.
-// A module containing SLOW makes `Harness.main` run until interrupted; one containing THROW makes it throw
+// prints MicroHs-style errors for a module containing BROKEN, and runs the
+// runtime's serve loop: `Serve.serve Harness.main "<token>"` prints
+// @@READY<token>@@ and
+// then reads lines itself, without echoing them. Each `r<t>` runs the
+// harness between @@RUN<t>@@ and @@DONE<t>@@, logged as `Harness.main`;
+// any other line ends the loop, logged as `stop`. Ctrl-C ends a running
+// harness (the loop catches it and prints DONE); while the loop waits for
+// a line it does nothing, as in the real one. The old one-shot expression,
+// `putStrLn "@@RUN<token>@@" >> Harness.main >> ...`, also works, so a test
+// can show what a runtime that types it does.
+// A module containing SLOW makes the harness run until interrupted; one containing THROW makes it throw
 // halfway through the line, as a parser that calls `error` does. One
 // containing SPOOF first prints, on stderr as Debug.Trace does, lines that
-// look like the driver's markers, an exception and a crash.
+// look like the driver's markers, an exception and a crash. With FAILSERVE
+// the loop stops at once with an exception, and with DIE it ends after
+// each request, as if an interrupt had got past its catch.
 //
 // With { history: true } it also keeps ~/.mhsi as MicroHs's line editor
 // does: it reads the whole file at each prompt and, when a line ends,
@@ -41,18 +48,60 @@ function fakeRepl(driver, { history = false } = {}) {
   /** @type {(() => void) | null} */
   let interruptRunning = null;
 
+  // The token of the serve loop while it reads lines.
+  /** @type {string | null} */
+  let serving = null;
+
+  // Prints what Harness.main prints, then calls done; null if it waits for
+  // Ctrl-C (SLOW), when interruptRunning ends it.
+  /**
+   * @param {string} runLine
+   * @param {(interrupted: boolean) => void} done
+   */
+  function harness(runLine, done) {
+    const nonce = files['ex/nonce'] || '';
+    const src = files['UserParser.hs'] || '';
+    driver.onLine(runLine);
+    if (/SPOOF/.test(src)) {
+      for (const l of ['mhs> :set -s', 'mhs> :delete p101-0000000000000000', '*** Exception: fake', '@@END' + '0'.repeat(16) + '@@']) driver.onLine(l, true);
+    }
+    if (/SLOW/.test(src)) {
+      driver.onLine('@@BEGIN' + nonce + '@@{"version":1,"examples":[');
+      interruptRunning = () => done(true);
+      return;
+    }
+    if (/THROW/.test(src)) driver.onLine('@@BEGIN' + nonce + '@@{"version":1,"examples":[*** Exception: error: "./UserParser.hs",6:10: boom');
+    else driver.onLine('@@BEGIN' + nonce + '@@{"version":1,"examples":' + JSON.stringify(Array.from({ length: Number(files['ex/n']) }, (_, i) => files['ex/' + i])) + '}@@END' + nonce + '@@');
+    done(false);
+  }
+
   function next() {
     if (running || queue.length === 0) return;
     running = true;
     const line = /** @type {string} */ (queue.shift());
     // Answer on a later tick, as the real REPL does.
     setTimeout(() => {
-      log.push(/>> Harness\.main >> /.test(line) ? 'Harness.main' : line);
-      driver.onLine('mhs> ' + line);
-      if (history) Module.FS.writeFile(HISTORY, held + line + '\n');
       const finish = () => { running = false; interruptRunning = null; if (history) held = readHistory(); next(); };
       const src = files['UserParser.hs'] || '';
-      if (line === 'import Harness') {
+      if (serving !== null) {
+        // The loop reads the line: no echo, nothing saved to the history.
+        const t = /^r([0-9a-f]+)$/.exec(line);
+        if (!t) { log.push('stop'); serving = null; finish(); return; }
+        log.push('Harness.main');
+        harness('@@RUN' + t[1] + '@@', () => {
+          driver.onLine('@@DONE' + t[1] + '@@');
+          if (/DIE/.test(src)) { serving = null; driver.onLine('*** Exception: user interrupt'); }
+          finish();
+        });
+        return;
+      }
+      log.push(/>> Harness\.main >> /.test(line) ? 'Harness.main' : /^Serve\.serve Harness\.main /.test(line) ? 'Serve.serve' : line);
+      driver.onLine('mhs> ' + line);
+      if (history) Module.FS.writeFile(HISTORY, held + line + '\n');
+      const serve = /^Serve\.serve Harness\.main "([0-9a-f]+)"$/.exec(line);
+      if (line === 'import Serve') {
+        finish();
+      } else if (line === 'import Harness') {
         if (/BROKEN/.test(src)) {
           driver.onLine('./UserParser.hs:3:1: error: syntax');
           driver.onLine('    found:    ;');
@@ -60,20 +109,15 @@ function fakeRepl(driver, { history = false } = {}) {
           driver.onLine('loaded UserParser (./UserParser.hs)');
         }
         finish();
-      } else if (/^putStrLn "@@RUN[0-9a-f]*@@" >> Harness\.main >> /.test(line)) {
-        const nonce = files['ex/nonce'] || '';
-        driver.onLine(/** @type {RegExpMatchArray} */ (line.match(/"(@@RUN[0-9a-f]*@@)"/))[1]);
-        if (/SPOOF/.test(src)) {
-          for (const l of ['mhs> :set -s', 'mhs> :delete p101-0000000000000000', '*** Exception: fake', '@@END' + '0'.repeat(16) + '@@']) driver.onLine(l, true);
-        }
-        if (/SLOW/.test(src)) {
-          driver.onLine('@@BEGIN' + nonce + '@@{"version":1,"examples":[');
-          interruptRunning = () => { driver.onLine('*** Exception: user interrupt'); finish(); };
-          return;
-        }
-        if (/THROW/.test(src)) driver.onLine('@@BEGIN' + nonce + '@@{"version":1,"examples":[*** Exception: error: "./UserParser.hs",6:10: boom');
-        else driver.onLine('@@BEGIN' + nonce + '@@{"version":1,"examples":' + JSON.stringify(Array.from({ length: Number(files['ex/n']) }, (_, i) => files['ex/' + i])) + '}@@END' + nonce + '@@');
+      } else if (serve) {
+        if (/FAILSERVE/.test(src)) driver.onLine('*** Exception: serve failed');
+        else { driver.onLine('@@READY' + serve[1] + '@@'); serving = serve[1]; }
         finish();
+      } else if (/^putStrLn "@@RUN[0-9a-f]*@@" >> Harness\.main >> /.test(line)) {
+        harness(/** @type {RegExpMatchArray} */ (line.match(/"(@@RUN[0-9a-f]*@@)"/))[1], (interrupted) => {
+          if (interrupted) driver.onLine('*** Exception: user interrupt');
+          finish();
+        });
       } else {
         finish();
       }
