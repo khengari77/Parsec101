@@ -24,7 +24,7 @@ import {
   autocompletion, acceptCompletion, closeCompletion, completionStatus, moveCompletionSelection,
   selectedCompletion, startCompletion,
 } from '@codemirror/autocomplete';
-import { EditorView, keymap } from '@codemirror/view';
+import { Direction, EditorView, keymap } from '@codemirror/view';
 import { Prec } from '@codemirror/state';
 import { tokenize, contextAt, readHeader, localDefs, firstSentence, selectImport } from './hs-scan.js';
 import DATA from './complete-data.js';
@@ -367,27 +367,63 @@ const completeKeymap = [
   { key: 'Tab', run: accept(false) },
 ];
 
-// The design tokens (ui/style/theme.css), as the rest of the editor; `&&`
-// outweighs CodeMirror's own light and dark rules.
+/**
+ * Where the panel goes. Beside the list, as CodeMirror puts it, when it fits
+ * there; else (a phone) right below the list, or above it when there is more
+ * room there, as wide as the list and scrolling past the room it has.
+ * CodeMirror's own narrow place lays it over the list's other options, and
+ * ends a border and a rounding past the window's edge.
+ */
+export function positionInfo(view, list, option, info, space, tooltip) {
+  const rtl = view.textDirection === Direction.RTL;
+  const spaceLeft = list.left - space.left, spaceRight = space.right - list.right;
+  const width = info.right - info.left, height = info.bottom - info.top;
+  const scaleX = (list.right - list.left) / tooltip.offsetWidth || 1;
+  const scaleY = (list.bottom - list.top) / tooltip.offsetHeight || 1;
+  let left = rtl;
+  if (left && spaceLeft < Math.min(width, spaceRight)) left = false;
+  else if (!left && spaceRight < Math.min(width, spaceLeft)) left = true;
+  const beside = left ? spaceLeft : spaceRight;
+  if (width <= beside) {
+    const top = Math.max(space.top, Math.min(option.top, space.bottom - height)) - list.top;
+    return {
+      style: `top: ${top / scaleY}px; max-width: ${Math.min(400, beside) / scaleX}px`,
+      class: `cm-completionInfo-${left ? 'left' : 'right'}`,
+    };
+  }
+  const below = space.bottom - list.bottom, above = list.top - space.top;
+  const down = below >= height || below >= above;
+  const room = Math.max(0, Math.floor((down ? below : above) - 4) / scaleY);
+  return {
+    style: `${down ? 'top' : 'bottom'}: 100%; left: ${-tooltip.clientLeft}px; width: ${tooltip.offsetWidth}px; `
+      + `max-width: none; max-height: ${room}px; overflow-y: auto`,
+    class: `cm-completionInfo-${down ? 'below' : 'above'}`,
+  };
+}
+
+// The design tokens (ui/style/theme.css), as the rest of the editor.
+// `&.cm-editor` outweighs CodeMirror's own light and dark rules.
 const completeTheme = EditorView.theme({
-  '&& .cm-tooltip.cm-tooltip-autocomplete': {
-    borderRadius: 'var(--p101-radius-md)', boxShadow: 'var(--p101-shadow-2)', overflow: 'hidden',
+  '&.cm-editor .cm-tooltip.cm-tooltip-autocomplete': {
+    borderRadius: 'var(--p101-radius-md)', boxShadow: 'var(--p101-shadow-2)',
   },
-  '&& .cm-tooltip.cm-tooltip-autocomplete > ul': {
+  '&.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul': {
     fontFamily: 'var(--p101-font-mono)', fontSize: 'var(--p101-text-sm)', maxHeight: '15em',
-    minWidth: '12em', maxWidth: 'min(560px, calc(100vw - 16px))',
+    minWidth: 'min(12em, calc(100vw - 16px))', maxWidth: 'min(560px, calc(100vw - 16px))',
+    borderRadius: 'inherit',
   },
-  '&& .cm-tooltip.cm-tooltip-autocomplete > ul > li': { padding: '2px var(--p101-space-2)', lineHeight: '1.5' },
-  '&& .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]': {
-    backgroundColor: 'var(--p101-accent-soft)', color: 'var(--p101-text)',
+  '&.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li': { padding: '2px var(--p101-space-2)', lineHeight: '1.5' },
+  '&.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]': {
+    background: 'var(--p101-accent-soft)', color: 'var(--p101-text)',
   },
-  '&& .cm-completionMatchedText': { textDecoration: 'none', fontWeight: 'var(--p101-weight-bold)', color: 'var(--p101-accent)' },
-  '&& .cm-completionDetail': { color: 'var(--p101-text-muted)', fontStyle: 'normal', marginLeft: 'var(--p101-space-3)' },
-  '&& .cm-completionIcon': { color: 'var(--p101-text-faint)', opacity: '1' },
-  '&& .cm-tooltip.cm-completionInfo': {
+  '&.cm-editor .cm-completionMatchedText': { textDecoration: 'none', fontWeight: 'var(--p101-weight-bold)', color: 'var(--p101-accent)' },
+  '&.cm-editor .cm-completionDetail': { color: 'var(--p101-text-muted)', fontStyle: 'normal', marginLeft: 'var(--p101-space-3)' },
+  '&.cm-editor .cm-completionIcon': { color: 'var(--p101-text-faint)', opacity: '1' },
+  '&.cm-editor .cm-tooltip.cm-completionInfo': {
     backgroundColor: 'var(--p101-surface)', color: 'var(--p101-text)', border: 'var(--p101-hairline)',
     borderRadius: 'var(--p101-radius-md)', boxShadow: 'var(--p101-shadow-2)',
     padding: 'var(--p101-space-2) var(--p101-space-3)', fontFamily: 'var(--p101-font-ui)', fontSize: 'var(--p101-text-sm)',
+    whiteSpace: 'normal',
   },
   '.p101-complete-info': { display: 'grid', gap: 'var(--p101-space-1)' },
   '.p101-complete-info .p101-sig': { fontSize: 'var(--p101-text-sm)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' },
@@ -397,7 +433,7 @@ const completeTheme = EditorView.theme({
 /** The suggestions, for the Haskell editor. */
 export function p101Completion() {
   return [
-    autocompletion({ override: [source], defaultKeymap: false, tooltipClass: () => 'p101-complete', maxRenderedOptions: 60 }),
+    autocompletion({ override: [source], defaultKeymap: false, tooltipClass: () => 'p101-complete', maxRenderedOptions: 60, positionInfo }),
     Prec.highest(keymap.of(completeKeymap)),
     completeTheme,
   ];

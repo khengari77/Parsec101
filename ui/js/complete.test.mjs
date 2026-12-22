@@ -3,7 +3,7 @@
 // ranked, and nothing in comments, strings and character literals.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { suggest, matchName, detailOf, KEYWORDS } from './complete.js';
+import { suggest, matchName, detailOf, KEYWORDS, positionInfo } from './complete.js';
 
 /** suggest() at the `‸` in `src`. */
 const at = (src, opts) => {
@@ -170,4 +170,24 @@ test('a name being defined is not offered back as itself only', () => {
   const r = at(`${PARSEC}pars‸`);
   assert.ok(names(r).includes('parse'));
   assert.ok(!names(r).includes('pars'));
+});
+
+test("the panel: beside the list when it fits, else right below or above it, as wide as the list", () => {
+  const rect = (left, top, right, bottom) => ({ left, top, right, bottom });
+  const view = { textDirection: 0 };
+  const tooltip = { offsetWidth: 373, offsetHeight: 108, clientLeft: 1 };
+  // A desktop: room on the right.
+  const wide = positionInfo(view, rect(87, 316, 460, 424), rect(87, 317, 460, 335), rect(0, 0, 300, 80), rect(0, 0, 1440, 1000), tooltip);
+  assert.equal(wide.class, 'cm-completionInfo-right');
+  assert.match(wide.style, /^top: 1(\.\d+)?px; max-width: /);
+  // A 390 px phone: no room beside, more below.
+  const list = rect(17.5, 366.5, 390, 474);
+  const below = positionInfo(view, list, rect(17.5, 367, 390, 385), rect(0, 0, 343, 95), rect(0, 0, 390, 844), tooltip);
+  assert.equal(below.class, 'cm-completionInfo-below');
+  assert.match(below.style, /^top: 100%; left: -1px; width: 373px; max-width: none; max-height: \d+(\.\d+)?px; overflow-y: auto$/);
+  // The list low on the phone's screen: above it.
+  const low = rect(17.5, 700, 390, 808);
+  const above = positionInfo(view, low, rect(17.5, 701, 390, 719), rect(0, 0, 343, 95), rect(0, 0, 390, 844), tooltip);
+  assert.equal(above.class, 'cm-completionInfo-above');
+  assert.match(above.style, /^bottom: 100%; /);
 });
