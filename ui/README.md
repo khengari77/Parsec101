@@ -21,7 +21,7 @@ Trunk uses a `wasm-bindgen` from `PATH` when its version matches `Trunk.toml`. O
 ui/scripts/dev.sh                     # trunk serve on http://127.0.0.1:8101/, live reload
 ```
 
-- `http://127.0.0.1:8101/` boots the worker and runs the JSON grammar. The status line in the header shows the result. "Raw answer" shows the answer's JSON.
+- `http://127.0.0.1:8101/` boots the worker and runs the JSON grammar. The status line in the header shows the result. "Raw answer" shows the answer's JSON; it keeps a run's trace only while it is open.
 - `http://127.0.0.1:8101/?fixture=json` loads `parsec-traced/golden/json.json`, with that grammar's source and examples, and never starts the worker. The names are `json`, `date`, `expr`, `ints`, `choice`, `capped`, `unicode` and `throws`. Every panel must work in this mode.
 
 `dev.sh` sets these variables, each with a default for this machine:

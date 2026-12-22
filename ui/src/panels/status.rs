@@ -6,6 +6,7 @@
 //! shows while a run is in flight.
 
 use crate::layout::RailSection;
+use crate::raw::Raw;
 use crate::runtime::{RawAnswer, RunClock, RunControl};
 use crate::shell;
 use crate::state::{AppState, RunPhase, RunResult, RunState, use_app_state};
@@ -363,16 +364,22 @@ pub fn StatusPanel() -> impl IntoView {
 }
 
 /// The worker's last answer as JSON, folded, for debugging. Formatted only
-/// while open: the answer holds the whole trace as a string.
+/// while open, and a run's trace, a string of megabytes, is let go when it
+/// closes (`raw.rs`).
 #[component]
 pub fn RawAnswerPanel() -> impl IntoView {
-    let raw = use_context::<RawAnswer>();
-    let open = RwSignal::new(false);
+    let raw = use_context::<RawAnswer>().unwrap_or_default();
+    let open = raw.open;
+    Effect::new(move || {
+        if !open.get() {
+            raw.answer.update(|a| a.iter_mut().for_each(Raw::drop_trace));
+        }
+    });
     let text = move || {
         if !open.get() {
             return String::new();
         }
-        raw.and_then(|r| r.0.with(|a| serde_json::to_string_pretty(a.as_ref()?).ok())).unwrap_or_default()
+        raw.answer.with(|a| a.as_ref().map(Raw::text)).unwrap_or_default()
     };
     view! {
         <RailSection title="Raw answer" panel="raw-answer" open=open>
