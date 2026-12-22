@@ -182,7 +182,7 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
           mapfile -t scripts < <(git ls-files '*.sh')
-          shellcheck --version | head -2
+          shellcheck --version
           shellcheck --external-sources --source-path=SCRIPTDIR "${scripts[@]}"
       - name: ESLint
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
