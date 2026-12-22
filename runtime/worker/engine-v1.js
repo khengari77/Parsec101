@@ -40,8 +40,14 @@
    * history file a parser could read (runtime.js, harnessMain), so a parser
    * that gets IO past the guard can't print the markers itself. It can still
    * print into the line between two examples, which the harness prints one
-   * at a time, inside the genuine markers; only the version is checked
-   * here, so rows printed that way are not refused.
+   * at a time, inside the genuine markers. So the document must have one row
+   * per test string, in order, each with the test string as its input: an
+   * added or replaced row is refused. That is checked by the UI's decode
+   * (ui/src/trace.rs, decode_run), not here: it parses the document anyway,
+   * and parsing it here too cost as much. (A real row folded into a field
+   * of another is a type or a duplicate field, which that decode refuses
+   * too.) The guard is what keeps IO out; this only limits what a way past
+   * it could print.
    *
    * The result is the last line that ends with the end marker, from its last
    * begin marker. A line with the begin marker and no end marker is a run

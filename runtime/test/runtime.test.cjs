@@ -97,6 +97,8 @@ test('a result of another harness version is a runtime-error', () => {
 });
 
 test('test strings reach the harness as written, a lone surrogate apart: empty, spaces, unicode, \'@\' and controls', async () => {
+  // The UI compares each row's input with the string it sent
+  // (ui/src/trace.rs, decode_run); its strings never hold a lone surrogate.
   const { runtime } = setup();
   const examples = ['', '  12  ', ' ', 'ä€😀\u200b', 'a\uD800b', '@"\\\t\n\u0001', '\uFEFFx'];
   const { r } = await run(runtime, { runId: 1, source: GOOD, examples });

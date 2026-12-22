@@ -170,7 +170,9 @@ pub enum Outcome {
     },
     /// The harness ended without a document it could take: it couldn't read
     /// an `ex/` file, an exception it doesn't catch ended it, or the
-    /// document's version or rows were wrong. A parser that throws (`error`,
+    /// document's head wasn't a trace of this version. (Its rows the worker
+    /// doesn't read: the UI's decode refuses a document whose rows aren't
+    /// the test strings it sent.) A parser that throws (`error`,
     /// `undefined`, `head []`) isn't one: that example has status
     /// `exception` in a [`Outcome::Run`] document.
     RuntimeError {

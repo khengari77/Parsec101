@@ -22,6 +22,7 @@
 use crate::raw::Raw;
 use crate::state::{AppState, Options, RunPhase, RunResult, RunState, TraceRun};
 use crate::supersede::{Act, InFlight, RUN_TIMEOUT_MS, RecentCompiles};
+use crate::trace::Refused;
 use edit_timing::{
     Edit, Millis, Outcome as Ended, RunKind, Scheduler, Snapshot, StartRun, SyntaxHint, Timing,
 };
@@ -190,6 +191,8 @@ struct Flight {
     terminating: bool,
     /// The tabs and limit it was sent.
     on: TraceRun,
+    /// The test strings it was sent, which its trace's rows must be.
+    examples: Vec<String>,
 }
 
 /// A run that ended, kept while the scheduler shows it.
@@ -367,6 +370,7 @@ fn step(rt: &Rt) {
 fn launch(rt: &Rt, start: StartRun, now: f64) {
     let (client, req) = {
         let mut r = rt.borrow_mut();
+        let req = request(r.state);
         r.flight = Some(Flight {
             sid: start.id,
             cid: None,
@@ -382,8 +386,9 @@ fn launch(rt: &Rt, start: StartRun, now: f64) {
                 limit: r.state.options.with_untracked(|o| o.limit),
                 cap: r.state.options.with_untracked(|o| o.cap),
             },
+            examples: req.examples.clone(),
         });
-        (r.client.clone(), request(r.state))
+        (r.client.clone(), req)
     };
     let sid = start.id;
     let weak = Rc::downgrade(rt);
@@ -431,12 +436,19 @@ fn compiled(rt: &Rt, sid: edit_timing::RunId, ok: bool, cached: bool) {
 
 /// How an answer ends the run, for the scheduler and for the panels.
 /// The trace is decoded here, once, into the `Arc` every panel shares; the
-/// answer itself goes to the raw-answer panel.
-fn classify(answer: &Answer) -> (Ended, RunResult) {
+/// answer itself goes to the raw-answer panel. `sent` is the test strings
+/// the run was sent: a trace whose rows aren't those is refused
+/// ([`crate::trace::decode_run`]).
+fn classify(answer: &Answer, sent: &[String]) -> (Ended, RunResult) {
     match answer {
-        Answer::Done { outcome: Outcome::Run { json }, .. } => match crate::trace::decode(json) {
+        Answer::Done { outcome: Outcome::Run { json }, .. } => match crate::trace::decode_run(json, sent) {
             Ok(doc) => (Ended::Ran, RunResult::Trace(doc)),
-            Err(e) => (Ended::RuntimeError, RunResult::Internal(format!("the trace didn't decode: {e}"))),
+            Err(Refused::Decode(e)) => {
+                (Ended::RuntimeError, RunResult::Internal(format!("the trace didn't decode: {e}")))
+            }
+            Err(Refused::Rows) => {
+                (Ended::RuntimeError, RunResult::Runtime(crate::trace::ROWS_REFUSED.into()))
+            }
         },
         Answer::Done { outcome: Outcome::Compile { diagnostics, .. }, .. } => {
             (Ended::CompileError, RunResult::Compile(diagnostics.clone()))
@@ -526,7 +538,7 @@ fn done(rt: &Rt, sid: edit_timing::RunId, answer: Answer) {
             timings.insert("boot".into(), ms(sent - f.requested));
         }
         let load = load_failed(&answer);
-        let (ended, result) = classify(&answer);
+        let (ended, result) = classify(&answer, &f.examples);
         r.raw.answer.set(Some(Raw::new(answer, r.raw.open.get_untracked())));
         let result = update_hint(result, load, r.loaded);
         r.sched.finished(sid, ended);
