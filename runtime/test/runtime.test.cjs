@@ -145,12 +145,21 @@ test('an examples-only edit types one request line, not an expression to compile
 });
 
 test('a cancel while the serve loop is typed answers at once, and the next run uses the loop', async () => {
-  const { runtime, driver, log } = setup();
+  const { runtime, driver, log, control } = setup();
   await run(runtime, { runId: 1, source: GOOD, examples: ['1'] });
+  // The loop's compile goes on until the test ends it, so the answer must
+  // come before READY, not after it.
+  control.holdReady = true;
   const open = driver.open.bind(driver);
-  driver.open = (/** @type {string} */ l) => { const p = open(l); runtime.cancel(2); return p; };
-  const { r } = await run(runtime, { runId: 2, source: GOOD + '-- edit\n', examples: ['2'] });
-  assert.strictEqual(r.phase, 'cancelled');
+  // The cancel comes on a later tick, as a worker message would.
+  driver.open = (/** @type {string} */ l) => { const p = open(l); setTimeout(() => runtime.cancel(2), 1); return p; };
+  const answer = run(runtime, { runId: 2, source: GOOD + '-- edit\n', examples: ['2'] });
+  const first = await Promise.race([answer, new Promise((r) => { setTimeout(r, 500, null); })]);
+  assert.ok(first, 'answered while the loop still compiles');
+  assert.strictEqual(first.r.phase, 'cancelled');
+  assert.ok(control.releaseReady, 'the loop had not printed READY');
+  control.holdReady = false;
+  control.releaseReady();
   driver.open = open;
   log.length = 0;
   const next = await run(runtime, { runId: 3, source: GOOD + '-- edit\n', examples: ['3'] });
