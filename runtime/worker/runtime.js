@@ -80,8 +80,13 @@ request = go []
       else if c < 32 then go acc
       else go (toEnum c : acc)
 
--- Masked but for the harness and the waits, so that a cancel's interrupt
--- lands in one of the catches, never between them, in DONE or in the loop.
+-- Masked but for the harness and the waits. MicroHs takes a pending
+-- interrupt as soon as anything unmasks, and the end of a catch handler
+-- does (it sets back the masking state its catch began with). Unmasked, an
+-- interrupt still pending when the harness throws would land as the first
+-- stage's handler ends, outside every catch; masked, it lands in the next
+-- stage's restore (real.cjs --serve-mask). None is pending at DONE: each
+-- stage ends with a wait that only the interrupt ends.
 one :: IO () -> String -> IO ()
 one main t = mask $ \\restore -> do
   settle restore (say ("@@RUN" ++ t ++ "@@") >> main) $ \\e ->
@@ -250,8 +255,8 @@ isInterrupt e@(SomeException x) =
     // the loop had ended (then the next call starts it again).
     //
     // Ctrl-C sets a flag that MicroHs checks every so often while it
-    // evaluates (about every 32 ms), and then throws UserInterrupt wherever
-    // it is. The REPL catches exceptions only around evaluating an
+    // evaluates (about every 32 ms), and then throws UserInterrupt where it
+    // is, at its next check or as soon as anything unmasks. The REPL catches exceptions only around evaluating an
     // expression (src/MicroHs/Interactive.hs, evalExpr), not while it
     // imports, compiles or reads a line, and an interrupt that lands there
     // ends the REPL ("uncaught exception: user interrupt"). The loop catches
@@ -266,9 +271,10 @@ isInterrupt e@(SomeException x) =
     //    the pending interrupt ends it. The cancel writes "1" before it
     //    sends Ctrl-C; JavaScript and the wasm share one thread, so the wait
     //    sees "1" only if Ctrl-C has been sent and wasn't used up yet. Every
-    //    way out of the request but that interrupt waits again, and the
-    //    request is masked outside its catches, so the interrupt can't land
-    //    between them, in DONE, or in the loop after it.
+    //    way out of the request but that interrupt waits again, so it
+    //    can't land in DONE or in the loop after it; and the request is
+    //    masked outside its catches, so one still pending when a handler
+    //    ends (which unmasks) lands in the next catch, not between them.
     // A cancel that comes while the loop is typed and compiled is answered
     // at once: nothing of the user's runs then, and the loop's compile ends
     // on its own; the next run waits for it. The import before it is usually
