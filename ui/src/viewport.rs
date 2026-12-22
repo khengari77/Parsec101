@@ -41,6 +41,80 @@ pub fn reveal(top: f64, height: f64, row: f64, k: usize) -> Option<f64> {
     }
 }
 
+/// The heights of a list's rows when they differ (sentences that wrap):
+/// each drawn row's as measured, and for the rest the mean of those
+/// (`guess` before any), with their running sums, so the rows not drawn
+/// still take about their room.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Heights {
+    guess: f64,
+    measured: Vec<Option<f64>>,
+    /// `tops[k]` is row `k`'s top; `tops[len]` the list's height.
+    tops: Vec<f64>,
+}
+
+impl Heights {
+    /// `len` rows, none measured, each guessed `guess` high.
+    #[must_use]
+    pub fn new(len: usize, guess: f64) -> Self {
+        let mut h = Self { guess, measured: vec![None; len], tops: Vec::new() };
+        h.sum();
+        h
+    }
+
+    fn sum(&mut self) {
+        let (n, total) = self.measured.iter().flatten().fold((0u32, 0.0), |(n, t), &h| (n + 1, t + h));
+        let guess = if n == 0 { self.guess } else { total / f64::from(n) };
+        self.tops.clear();
+        self.tops.push(0.0);
+        let mut at = 0.0;
+        for h in &self.measured {
+            at += h.unwrap_or(guess);
+            self.tops.push(at);
+        }
+    }
+
+    /// Records drawn rows' heights, `(row, height)`; whether any changed by
+    /// half a pixel or more (layout rounds). A height of 0 is a row not laid
+    /// out (its section folded), not a measure.
+    pub fn measure(&mut self, rows: impl IntoIterator<Item = (usize, f64)>) -> bool {
+        let mut changed = false;
+        for (k, h) in rows {
+            if let Some(m) = self.measured.get_mut(k)
+                && h.is_finite()
+                && h > 0.0
+                && m.is_none_or(|old| (old - h).abs() >= 0.5)
+            {
+                *m = Some(h);
+                changed = true;
+            }
+        }
+        if changed {
+            self.sum();
+        }
+        changed
+    }
+
+    /// Row `k`'s top; the list's height for `k` past the end.
+    #[must_use]
+    pub fn top(&self, k: usize) -> f64 {
+        self.tops[k.min(self.measured.len())]
+    }
+
+    /// The rows to draw, as [`visible`] picks them for rows of one height.
+    #[must_use]
+    pub fn visible(&self, top: f64, height: f64, overscan: usize) -> Range<usize> {
+        let len = self.measured.len();
+        let finite = |x: f64| if x.is_finite() { x } else { 0.0 };
+        let (top, height) = (finite(top), finite(height).max(0.0));
+        // The first row whose bottom is below the viewport's top, and the
+        // first whose top is at or past its bottom.
+        let first = self.tops[1..].partition_point(|&b| b <= top);
+        let end = self.tops[..len].partition_point(|&t| t < top + height).max(first);
+        first.saturating_sub(overscan)..end.saturating_add(overscan).min(len)
+    }
+}
+
 /// Each row's `(aria-posinset, aria-setsize)`, for a tree drawn as a flat
 /// list of rows with levels: a row's siblings are the rows at its level
 /// under the same parent, the nearest row above it at a lower level. This
@@ -128,6 +202,46 @@ mod tests {
     fn reveal_a_row_taller_than_the_viewport_from_its_top() {
         assert_eq!(reveal(0.0, 10.0, H, 3), Some(78.0));
         assert_eq!(reveal(78.0, 10.0, H, 3), None);
+    }
+
+    #[test]
+    fn rows_of_one_guessed_height_window_as_fixed_rows_do() {
+        let h = Heights::new(2_000, H);
+        for (top, height, over) in [(260.0, 100.0, 0), (260.0, 100.0, 5), (0.0, 52.0, 0), (-500.0, 600.0, 0)]
+        {
+            assert_eq!(h.visible(top, height, over), visible(top, height, H, 2_000, over), "{top} {height}");
+        }
+        assert_eq!(h.visible(1e9, 100.0, 3), 1_997..2_000);
+        assert_eq!(h.visible(0.0, 0.0, 10), 0..10);
+        assert_eq!(Heights::new(0, H).visible(0.0, 100.0, 3), 0..0);
+        assert_eq!((h.top(3), h.top(2_000), h.top(usize::MAX)), (78.0, 52_000.0, 52_000.0));
+    }
+
+    #[test]
+    fn measured_rows_move_the_ones_after_them() {
+        let mut h = Heights::new(10, 20.0);
+        // Rows 0 and 1 are 50 and 30 high: row 2 starts at 80, and the
+        // others are guessed at their mean, 40.
+        assert!(h.measure([(0, 50.0), (1, 30.0)]));
+        assert_eq!((h.top(1), h.top(2), h.top(3), h.top(10)), (50.0, 80.0, 120.0, 400.0));
+        // 79 px down, row 1 is still in view; at 80 it is not.
+        assert_eq!(h.visible(79.0, 1.0, 0), 1..2);
+        assert_eq!(h.visible(80.0, 1.0, 0), 2..3);
+        // Nothing new: no change, so nothing to draw again.
+        assert!(!h.measure([(0, 50.2), (1, 30.0)]));
+        // A row not laid out, or past the end, is not a measure.
+        assert!(!h.measure([(2, 0.0), (3, f64::NAN), (99, 10.0)]));
+        assert!(h.measure([(1, 31.0)]));
+        assert_eq!(h.top(2), 81.0);
+    }
+
+    #[test]
+    fn fifty_thousand_sentences_draw_a_screenful() {
+        let mut h = Heights::new(50_000, 32.0);
+        h.measure((0..40).map(|k| (k, if k % 2 == 0 { 24.0 } else { 56.0 })));
+        let r = h.visible(40.0 * 30_000.0, 800.0, 10);
+        assert!(r.len() < 60, "{r:?}");
+        assert!(h.top(r.start) <= 40.0 * 30_000.0 && h.top(r.end) >= 40.0 * 30_000.0 + 800.0);
     }
 
     #[test]
