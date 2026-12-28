@@ -152,9 +152,9 @@ jobs:
   pages:
     name: Deploy to GitHub Pages (only if the variable P101_PAGES is 'true')
     needs: build
-    # Skipped, not failed, when Pages is not set up: the repository is private
-    # and its plan has no Pages. Turning it on is the owner's decision. Only
-    # main is deployed; a run on another branch still builds the artifact.
+    # Skipped, not failed, when Pages is not set up: the site is on Cloudflare.
+    # Turning Pages on is the owner's decision. Only main is deployed there; a
+    # run on another branch still builds the artifact.
     if: vars.P101_PAGES == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
