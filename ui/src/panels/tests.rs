@@ -1,5 +1,5 @@
 //! The test strings: tabs, the selected one's editor with its spans, and
-//! the unit tests (docs/interface.md, section 4). Owned by agent B.
+//! the unit tests (docs/interface.md, section 4).
 //!
 //! - Tabs add, remove and switch test strings; each shows the last run's
 //!   ok/fail dot and, with an expectation, its verdict (✓, ✗ or ?).

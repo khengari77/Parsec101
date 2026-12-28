@@ -1,12 +1,12 @@
 # Interface: Phase 4 analysis views
 
-Owner: agent G (Phase 4 design). Prototype: `ui/design/phase4/index.html`, reference output: `ui/design/phase4/explain-reference.txt`.
+Prototype: `ui/design/phase4/index.html`, reference output: `ui/design/phase4/explain-reference.txt`.
 
 This document specifies the analysis views in the right-hand area: Match, Debugger, Error, Explanation and Unit tests. It also covers how they link to the test string. Every view derives from trace v1 (`crates/trace-contract`) for the selected example and from nothing else: there is no static analysis of the Haskell source.
 
 The workflow follows regex101's: a pattern on top, test strings below, an explanation, a match panel, a step debugger and unit tests. A regex101 user knows where to look. None of regex101's look, colours, icons or wording is reused. The layout, glyphs, words and colour roles here are our own.
 
-The derivations are given as pseudo-code. Their reference implementation is the `<script id="derive">` block of the prototype, between `// ==== derive begin` and `// ==== derive end`; agent D ports it to `ui/src/derive.rs`. Function names below match the JS names, and the Rust names are their snake_case forms (`attempt_tree`, `alternatives_at`, `explain`, ...).
+The derivations are given as pseudo-code. Their reference implementation is the `<script id="derive">` block of the prototype, between `// ==== derive begin` and `// ==== derive end`; `ui/src/derive.rs` is the port. Function names below match the JS names, and the Rust names are their snake_case forms (`attempt_tree`, `alternatives_at`, `explain`, ...).
 
 To run the prototype, serve the folder with `python3 -m http.server -d ui/design/phase4` and open `http://localhost:8000/`. Browsers block `fetch` from `file://`; the page says so and offers *Open trace…*. The URL hash takes `g` (golden), `ex` (example index), `tab`, `step` and `t` (tests), e.g. `#g=json&ex=3&tab=error`.
 
@@ -407,7 +407,7 @@ actual   …JObject [("a",JNumber…
 
 Tests use only `status`, `value` and `error.offset`; they never need the attempt log. So they are correct even when the trace is truncated. They are re-evaluated whenever `last_trace` changes; no extra worker run is needed, because every test string is already an example of the run.
 
-### 4.5 Permalink encoding (agent E, `permalink.rs`)
+### 4.5 Permalink encoding (`permalink.rs`)
 
 The proposed field is `ex`: an array with one entry per test string, in order.
 

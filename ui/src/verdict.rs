@@ -1,6 +1,5 @@
 //! Unit tests: whether a test string did what its expectation says
-//! (docs/interface.md, section 4.2). Owned by agent B; used by
-//! `panels/tests.rs`.
+//! (docs/interface.md, section 4.2). Used by `panels/tests.rs`.
 //!
 //! Pure: no Leptos and no browser, so it builds and tests natively.
 

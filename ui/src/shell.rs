@@ -1,6 +1,5 @@
 //! Pure helpers for the shell's panels (`layout.rs`, `panels/source.rs`,
-//! `panels/tests.rs`), kept apart so they are tested natively. Owned by
-//! agent B.
+//! `panels/tests.rs`), kept apart so they are tested natively.
 
 use crate::derive::SpanId;
 use std::sync::Arc;

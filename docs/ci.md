@@ -1,6 +1,6 @@
 # CI
 
-Every pull request runs `.github/workflows/ci.yml`. The one check that gates `main` is **ci-ok**: it fails when any other job failed or was cancelled. This private repository's plan has no branch protection or rulesets, so GitHub can't require ci-ok: the gate is a rule we keep, never merge a pull request whose ci-ok is red. Make ci-ok a required check if the plan changes. A job for a part of the repository that doesn't exist yet is skipped, and a skipped job counts as passed, so the same workflow gates `main` before and after the Phase 0 code lands.
+Every pull request runs `.github/workflows/ci.yml`. The one check that gates `main` is **ci-ok**: it fails when any other job failed or was cancelled. GitHub doesn't require ci-ok here, because branch rules need a public repository or a paid plan: the gate is a rule we keep, never merge a pull request whose ci-ok is red. Make ci-ok a required check once the repository has rules. A job for a part of the repository that doesn't exist yet is skipped, and a skipped job counts as passed, so the same workflow gates `main` before and after the Phase 0 code lands.
 
 Inside a job, every check runs even when an earlier one failed, so one run lists all the failures instead of one per push.
 
@@ -72,7 +72,7 @@ On a 4-core 2.3 GHz laptop, Kani 0.68: `three_spans` about 3 minutes, `four_span
 
 ## Caches, reuse and cost
 
-The repository is private, so runs use the account's Actions minutes. The build caches and the records of passing results are written only by `main`; pull requests read them. The one exception is `actions/setup-node`'s npm cache, which a pull request also saves; GitHub scopes it to that pull request, so no other branch can read it.
+While the repository is private, runs use the account's Actions minutes. The build caches and the records of passing results are written only by `main`; pull requests read them. The one exception is `actions/setup-node`'s npm cache, which a pull request also saves; GitHub scopes it to that pull request, so no other branch can read it.
 
 The caches first fill when the first push to `main` runs the MicroHs, Haskell and Rust jobs, that is, when the Phase 0 code merges. Until then a push to `main` only runs Lint and saves nothing.
 

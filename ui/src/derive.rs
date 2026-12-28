@@ -1,5 +1,5 @@
 //! Data derived from the trace for the panels (ui/CONTRACT.md, "Derived
-//! data"; docs/interface.md, sections 1, 2.4, 3 and 5). Owned by agent D.
+//! data"; docs/interface.md, sections 1, 2.4, 3 and 5).
 //!
 //! This is a port of the `<script id="derive">` block of
 //! `ui/design/phase4/index.html`. The test at the bottom prints the same
@@ -17,7 +17,7 @@
     target_arch = "wasm32",
     allow(
         dead_code,
-        reason = "the whole derived-data API; the test-string editor (agent B) uses the marks as it lands"
+        reason = "the whole derived-data API; the test-string editor uses the marks as it lands"
     )
 )]
 

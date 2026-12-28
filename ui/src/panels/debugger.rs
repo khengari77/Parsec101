@@ -1,4 +1,4 @@
-//! The debugger (agent D), in the main column in Debugger mode: the attempt
+//! The debugger, in the main column in Debugger mode: the attempt
 //! log as a flat indented timeline (docs/interface.md, 2.3), the controls
 //! (first, previous, next, last, play, a scrubber; step over and out; the
 //! next backtrack; the error step), the keys, and a step card with the

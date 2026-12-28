@@ -1,6 +1,5 @@
 //! The Settings rail section: the run's options (`AppState::options`).
-//! Changing one reruns, with the test-string pause and no compile. Owned
-//! by agent C.
+//! Changing one reruns, with the test-string pause and no compile.
 
 use crate::layout::RailSection;
 use crate::state::use_app_state;

@@ -1,4 +1,4 @@
-//! Error, a rail section (agent D): where the selected example failed, what
+//! Error, a rail section: where the selected example failed, what
 //! parsec expected there, the labels that had consumed input, the
 //! alternatives tried at the offset with whether each made it into parsec's
 //! message, and the rewinds and commits that changed course (rules F5 to F7).

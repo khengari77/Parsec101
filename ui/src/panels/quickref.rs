@@ -1,6 +1,6 @@
 //! Quick reference, a right-rail section: Text.Parsec searchable by name,
 //! type or meaning, and by category (content/quickref.rs). Clicking an
-//! example copies it. Owned by agent E.
+//! example copies it.
 
 use crate::content::quickref::{Category, Entry, doc_parts, search};
 use crate::layout::RailSection;

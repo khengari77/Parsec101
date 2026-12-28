@@ -1,4 +1,4 @@
-//! The parser's source editor. Owned by agent B.
+//! The parser's source editor.
 //!
 //! Compile errors, refusals and runtime errors become editor diagnostics
 //! (a gutter dot and a wavy underline, with a hover card) and a message

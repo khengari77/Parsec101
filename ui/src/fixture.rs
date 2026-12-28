@@ -1,6 +1,6 @@
 //! Fixture mode: `?fixture=<name>` loads `parsec-traced/golden/<name>.json`
 //! into `last_trace`, with that grammar's source and examples, and never
-//! boots the worker (ui/CONTRACT.md, "Fixtures"). Owned by the bootstrap.
+//! boots the worker (ui/CONTRACT.md, "Fixtures").
 //!
 //! Trunk copies the files into the site (ui/index.html):
 //!

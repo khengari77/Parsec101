@@ -1,5 +1,5 @@
 //! Share links: the source, examples and options in the URL fragment
-//! (ui/CONTRACT.md, "Permalink"). Owned by agent E.
+//! (ui/CONTRACT.md, "Permalink").
 //!
 //! The fragment is `{ v: 1, src, ex, opt }` as JSON, compressed with raw
 //! deflate and written in base64url without padding. Each entry of `ex` is

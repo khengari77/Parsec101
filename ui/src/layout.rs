@@ -1,6 +1,6 @@
 //! The page's frame: header, left rail, main column, right rail, status
 //! bar, as in `ui/design/prototype.html` and the grid in
-//! `ui/design/DESIGN.md`. Owned by agent B.
+//! `ui/design/DESIGN.md`.
 //!
 //! - The left rail folds to its icon strip (the button at its foot, or
 //!   Ctrl+B), the right rail hides (the header's rail button). Both rails,

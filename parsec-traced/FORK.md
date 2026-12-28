@@ -39,7 +39,8 @@ Our changes so far:
   made of `try` and `<|>` up to about 45% more, with about 25% more
   allocation. The cost is the larger `SourcePos` and one more value captured
   by each continuation, spread thinly. Space is constant, as upstream's.
-  Traced cost is measured in the browser build (`docs/phase1-results.md`).
+  The traced cost in the browser build is not written up yet; local numbers are
+  in `docs/roadmap.md`, "Order of work".
 - `Text.Parsec.Trace.Run` (a new module) is the playground's harness:
   `runExamples parser` reads the examples from `ex/`, traces each, and
   prints the trace JSON, version 1 (`docs/build-plan.md`), between markers.
