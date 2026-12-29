@@ -1,2 +1,5 @@
 # Paths (one per line, from the repository root) of binary or large files that may be committed.
 # Lines starting with # are ignored.
+# README screenshots of the live site
+docs/images/screenshot-dark.png
+docs/images/screenshot-light.png
