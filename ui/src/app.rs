@@ -1,5 +1,5 @@
 //! The app: makes the state, starts the runtime or loads a fixture, and
-//! renders the layout. Owned by the integrator; the bootstrap keeps it minimal.
+//! renders the layout.
 
 use crate::state::AppState;
 use crate::{fixture, layout, permalink, runtime};

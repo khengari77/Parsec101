@@ -1,4 +1,4 @@
-//! The explanation, a rail section (agent D): the sentences of
+//! The explanation, a rail section: the sentences of
 //! `derive::explain` for the selected example (docs/interface.md, section 5).
 //! Hovering or focusing a sentence highlights its range in the test string;
 //! a click selects its span or opens its step in the debugger.

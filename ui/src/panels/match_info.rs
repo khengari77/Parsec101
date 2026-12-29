@@ -1,4 +1,4 @@
-//! Match information, a rail section (agent D): the facts of the selected
+//! Match information, a rail section: the facts of the selected
 //! example, its span tree and its value, as in `ui/design/prototype.html`.
 //! A tree row selects its span (`selected_span`) on click and hovers it
 //! (`hovered_span`) under the pointer; the test string mirrors both.

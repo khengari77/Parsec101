@@ -1,6 +1,6 @@
 //! Runs the parser: wraps `worker_client::web::Client` and is the only
 //! writer of `run`, `last_trace`, `stale` and `problem` (ui/CONTRACT.md,
-//! "Data flow"). Owned by agent C.
+//! "Data flow").
 //!
 //! When to run is `edit-timing`'s [`Scheduler`]: test-string and option
 //! edits run after a short pause (the worker skips the compile), code edits

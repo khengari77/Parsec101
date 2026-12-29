@@ -1,6 +1,6 @@
-//! What the analysis panels share (agent D): the selected example with its
+//! What the analysis panels share: the selected example with its
 //! attempt tree, sentence parts as views, and the highlight half of the
-//! test-string editor ([`test_string_marks`], which agent B calls).
+//! test-string editor ([`test_string_marks`], which `tests.rs` calls).
 
 use crate::bridge::marks::Mark;
 use crate::derive::{self, AttemptTree, ExplainCtx, Overlay, Part, Sentence};

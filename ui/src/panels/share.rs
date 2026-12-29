@@ -1,4 +1,4 @@
-//! The header's Share and Export buttons. Owned by agent E.
+//! The header's Share and Export buttons.
 //!
 //! - Share writes the state into the URL fragment (permalink.rs), copies
 //!   the link and says so on the button for a moment.

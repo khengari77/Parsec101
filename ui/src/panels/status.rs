@@ -1,4 +1,4 @@
-//! The status bar, and the raw answer for debugging. Owned by agent C.
+//! The status bar, and the raw answer for debugging.
 //!
 //! One line, as in the prototype: the state, what the run found, the
 //! selected test string's counts, the time (the worker's own timings when

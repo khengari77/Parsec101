@@ -1,6 +1,5 @@
 //! Parsec101's browser app: Leptos with client-side rendering, built by
-//! trunk (ui/README.md). The module layout and who owns what are in
-//! ui/CONTRACT.md.
+//! trunk (ui/README.md). What the modules share is in ui/CONTRACT.md.
 //!
 //! The app exists only on wasm32. On other targets only the pure modules
 //! (`derive`, `bridge::marks`, `content`, `mine`'s rules, `permalink`'s codec, `raw`, `supersede`, `syntax`, `trace`, `viewport`) build, so

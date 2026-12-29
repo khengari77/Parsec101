@@ -1,6 +1,6 @@
 # Parsec101 UI
 
-The browser app. It uses Leptos 0.8 with client-side rendering, CodeMirror 6, and the MicroHs worker from `runtime/`. Trunk builds it. Who owns which file, and the shared state, are in `CONTRACT.md`.
+The browser app. It uses Leptos 0.8 with client-side rendering, CodeMirror 6, and the MicroHs worker from `runtime/`. Trunk builds it. The shared state and the rules the panels keep to are in `CONTRACT.md`.
 
 ## Setup (once)
 
@@ -24,14 +24,14 @@ ui/scripts/dev.sh                     # trunk serve on http://127.0.0.1:8101/, l
 - `http://127.0.0.1:8101/` boots the worker and runs the JSON grammar. The status line in the header shows the result. "Raw answer" shows the answer's JSON; it keeps a run's trace only while it is open.
 - `http://127.0.0.1:8101/?fixture=json` loads `parsec-traced/golden/json.json`, with that grammar's source and examples, and never starts the worker. The names are `json`, `date`, `expr`, `ints`, `choice`, `capped`, `unicode` and `throws`. Every panel must work in this mode.
 
-`dev.sh` sets these variables, each with a default for this machine:
+`dev.sh` sets these variables, each with a default:
 
 | Variable | Default | What it is |
 | --- | --- | --- |
 | `P101_BUILD_DIR` | `~/p101-throwaway/build/parsec` | The MicroHs web build: `mhs-embed.js` and `mhs-embed.wasm` |
 | `P101_TOOLS` | `~/p101-throwaway/bin` | Where trunk and wasm-bindgen are |
 | `CARGO_TARGET_DIR` | `~/p101-throwaway/cargo-target-ui` | Cargo's output |
-| `CARGO_BUILD_JOBS` | `2` | The machine is shared |
+| `CARGO_BUILD_JOBS` | `2` | Cargo's parallel jobs; raise it on a machine with memory to spare |
 | `PORT` | `8101` | The dev server's port |
 
 Without the MicroHs build the site still builds and `?fixture=` still works. Only real runs fail.
@@ -76,7 +76,7 @@ P101_PUBLIC_URL=/parsec101/ ui/scripts/demo.sh       # the same under a sub-path
 | `build/parse-check.<hash>.wasm` | `crates/parse-check` | the same, with `crates/parse-check/build-wasm.sh` (needs a clang for wasm32; `dev.sh` uses emsdk's when there is no `clang` on `PATH`) |
 | `fixtures/golden/<name>.json` | `parsec-traced/golden/*.json` | the same |
 | `fixtures/grammars/<name>/` | `spike/grammars/`, `parsec-traced/golden/grammars/` | the same; `UserParser.hs` gets a `.txt` suffix, and `cap` and `tokens` become `options.json` |
-| `style/` | `ui/style/` (agent A), linked from `index.html` | the same |
+| `style/` | `ui/style/`, linked from `index.html` | the same |
 | `THIRD_PARTY_NOTICES.txt` | `cargo metadata` and the crates' licence files, `ui/notices/`, `parsec-traced/LICENSE`, `ui/js/node_modules` | `ui/scripts/third-party-notices.cjs`, run by `stage-build.sh` |
 
 `<hash>` is a hash of the content, so a deploy that changes the worker, the MicroHs build, the harness or the parse check serves it at a new URL, and a browser never pairs a page with one it cached from another deploy. `stage-build.sh` writes the four URLs into `index.html` as `<meta name="p101-worker">`, `p101-build`, `p101-harness` and `p101-parse-check`, and the app reads them there. The app loads the parse check after the worker's first answer, for the pause after a code edit (`docs/edit-timing.md`). `ci/check-asset-urls.cjs` checks a staged site: the hashes match the content and there are no unhashed copies.
@@ -128,8 +128,8 @@ On a native target the crate is only `derive` and `bridge::marks`, so the worksp
 ## Adding a panel
 
 1. Create `ui/src/panels/<name>.rs`, with a `#[component] pub fn <Name>Panel()` that reads `crate::state::use_app_state()`.
-2. Add `pub mod <name>;` to `ui/src/panels/mod.rs`. That is one line, and the integrator settles conflicts there.
-3. Put it on the page in `ui/src/layout.rs` (agent B), or ask B to.
+2. Add `pub mod <name>;` to `ui/src/panels/mod.rs`.
+3. Put it on the page in `ui/src/layout.rs`.
 4. Use only the class names in `CONTRACT.md` ("Styling") and no inline colours.
 
 ## Versions

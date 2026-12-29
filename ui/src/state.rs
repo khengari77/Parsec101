@@ -1,8 +1,6 @@
 //! The app's shared state (ui/CONTRACT.md, "State"): one [`AppState`] of
 //! signals, provided through Leptos context. Panels read and write only
 //! these signals and never call each other.
-//!
-//! Owned by the integrator; the bootstrap keeps it minimal.
 
 use leptos::prelude::*;
 use std::sync::Arc;

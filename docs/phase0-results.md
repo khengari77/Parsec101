@@ -8,7 +8,7 @@ Dec 19, 2026. Branch `phase0`, issues #1 to #7. Raw numbers are in `spike/result
 
 A warm edit of the JSON grammar takes 1.16 to 1.57 s median and 1.53 to 2.15 s at p95 in Chrome, across seven runs on the same machine. The budget for live runs is 0.5 s median and 1 s p95, so this misses by about 2x, and it is well inside the 0.5 to 2 s fallback zone. Nothing points to GHC in the browser: the download (2.44 MB brotli) is inside the go limit, and the cold start (2.4 to 2.8 s at 50 Mbit/s) is go on a fast VM but borderline otherwise: the slower VM reached 2.49 to 2.99 s without throttling, against a 3 s line, and the time starts at worker creation, so the page and UI bundle come on top.
 
-On a slower cloud VM used after the reviews, the same build measured 1.76 to 1.80 s median at 32M. That is still the fallback zone, but close to the 2 s line, so a slow laptop, Firefox or Safari could cross it (#5 stays open for them).
+On a slower cloud VM used after the reviews, the same build measured 1.76 to 1.80 s median at 32M. That is still the fallback zone, but close to the 2 s line, so a slow laptop, Firefox or Safari could cross it. A laptop and Safari are still to measure (`docs/roadmap.md`, "Latency budget", and #14).
 
 Two findings qualify the decision:
 
@@ -30,7 +30,7 @@ Chrome for Testing 153.0.8010.12, headless, through Playwright 1.63. Heap 32M ce
 
 **Build.** The benchmark ran on the parsec build before its async stack went from 4 KB to 1 MB (see QuickCheck). That setting only sizes a buffer used when the runtime yields; the wasm is byte-for-byte the same size, and an A/B run alternating the two builds (`spike/results/ab-async-stack.json`) gave JSON warm medians of 1.30 and 1.32 s with 4 KB and 1.45 and 1.29 s with 1 MB, so the difference is within the noise.
 
-**Not measured.** Firefox and Safari: Playwright's own Firefox and WebKit builds can't be downloaded in this environment, so issue #5's other browsers are still open. Node 22 (the same V8 engine as Chrome) gave similar numbers to Chrome and is what the QuickCheck tests use.
+**Not measured.** Firefox and Safari: Playwright's own Firefox and WebKit builds can't be downloaded in this environment, so they were not measured here. Phase 2's gate has since added Firefox in CI (`docs/roadmap.md`). Node 22 (the same V8 engine as Chrome) gave similar numbers to Chrome and is what the QuickCheck tests use.
 
 ## All grammars, Chrome
 

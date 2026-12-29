@@ -66,6 +66,6 @@ Firefox results: see the `e2e-firefox.json` artifact of the first green CI run o
 
 ## Left open
 
-- Laptop and Safari numbers (#5).
+- Laptop and Safari numbers (#14, `docs/roadmap.md`).
 - `Integer` recursion depth (#17): fixed upstream by MicroHs #634, now in the pin.
 - Whether 20 compiles is the best recycle point; only 20 and never were measured, and the setting is one number.

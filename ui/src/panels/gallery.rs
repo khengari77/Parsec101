@@ -1,5 +1,5 @@
 //! Examples, the left rail's gallery of grammars (content/gallery.rs), and
-//! the visitor's own grammars (mine.rs). Owned by agent E.
+//! the visitor's own grammars (mine.rs).
 //!
 //! A click loads the grammar's source, test strings and options into the
 //! state, which runs it the way an edit does. In fixture mode (no worker)

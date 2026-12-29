@@ -1,5 +1,5 @@
-//! The panels, one module each (ui/CONTRACT.md, "Ownership"). Add a panel
-//! with one line here; the integrator settles conflicts in this file.
+//! The panels, one module each. Add a panel with one line here
+//! (ui/README.md, "Adding a panel").
 
 pub mod analysis;
 pub mod debugger;
