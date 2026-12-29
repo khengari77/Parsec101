@@ -4,6 +4,11 @@ A playground for Haskell's `Text.Parsec`, in the spirit of regex101. Paste a par
 
 **Try it: <https://parsec101.khengari77.workers.dev/>**
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshot-dark.png">
+  <img src="docs/images/screenshot-light.png" alt="Parsec101 running the JSON example: the grammar editor in the middle, the test string with its matched spans highlighted below it, and the span tree on the right.">
+</picture>
+
 Everything runs in your browser. [MicroHs](https://github.com/augustss/MicroHs), Lennart Augustsson's small Haskell compiler, is compiled to WebAssembly and runs in a Web Worker. It compiles your code there and runs it against a fork of [parsec](https://github.com/haskell/parsec) that records a trace. There is no server: your code and test strings stay in the page unless you share a link.
 
 ## What it does
