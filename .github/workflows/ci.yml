@@ -513,6 +513,10 @@ jobs:
         with:
           deps: ${{ env.DEPS }}
           build: ${{ env.BUILD }}
+      # From $DEPS/MicroHs after a build from the pins, else MicroHs's lib/ is
+      # fetched (a cache hit has no clone).
+      - name: The editor's suggestions (ui/js/complete-data.js) match parsec-traced and MicroHs's lib/ at the pin
+        run: ci/check-complete-data.sh "$DEPS/MicroHs"
       - id: build
         name: trunk build --release, then check the bundle
         env:
@@ -561,6 +565,11 @@ jobs:
         env:
           CHROME: ${{ steps.chrome.outputs.chrome }}
         run: node ui/e2e/new-grammar.cjs "$RUNNER_TEMP/dist" "$CHROME"
+      - name: "Suggestions in headless Chrome: man offers many, Enter and Tab take a name, P. after a qualified import, none in a comment, Esc, Tab, Ctrl+Enter, a 390 px phone"
+        if: ${{ !cancelled() && steps.chrome.outcome == 'success' }}
+        env:
+          CHROME: ${{ steps.chrome.outputs.chrome }}
+        run: node ui/e2e/complete.cjs "$RUNNER_TEMP/dist" "$CHROME"
       # The windowed lists on a long trace (the json grammar on a 400-entry
       # array, cap 2,000 and 50,000), which runtime-cost.cjs writes from this
       # job's MicroHs build in Node: frames that outlive their panel, a list

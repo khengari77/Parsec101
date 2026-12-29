@@ -30,6 +30,7 @@ import { searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { haskell } from '@codemirror/legacy-modes/mode/haskell';
 import { tags as t } from '@lezer/highlight';
+import { p101Completion } from './complete.js';
 
 // ---- Look: the design tokens (ui/style/theme.css), so light and dark follow it ----
 
@@ -331,7 +332,7 @@ export class P101Editor {
     ];
     if (o.lineNumbers !== false) exts.push(lineNumbers(), highlightActiveLineGutter(), lintGutter());
     if (o.lineNumbers !== false) exts.push(highlightActiveLine());
-    if (o.language === 'haskell') exts.push(StreamLanguage.define(haskell));
+    if (o.language === 'haskell') exts.push(StreamLanguage.define(haskell), p101Completion());
     if (o.placeholder) exts.push(placeholderExt(o.placeholder));
     if (o.label) exts.push(EditorView.contentAttributes.of({ 'aria-label': o.label }));
     if (o.variant === 'teststring') exts.push(p101TestStringTheme, cardField);
