@@ -1,0 +1,8 @@
+{
+  "name": "p101-wrangler",
+  "private": true,
+  "description": "wrangler for the cloudflare job of .github/workflows/deploy.yml, pinned with its whole tree by package-lock.json",
+  "devDependencies": {
+    "wrangler": "4.173.1"
+  }
+}

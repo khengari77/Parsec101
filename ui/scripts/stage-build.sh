@@ -24,6 +24,12 @@
 # has new URLs, and a browser never pairs a page with a worker, MicroHs build,
 # harness or parse check cached from another deploy. The worker still loads its sibling scripts and mhs-embed.wasm by
 # plain names, from its own folder and the build folder.
+# Then hash-assets.cjs moves wasm-bindgen's snippets (CodeMirror) out of
+# snippets/, whose path is the crate's and not the content's, and names every
+# JS, wasm, CSS and SVG file at the top <stem>-<sha256/16><ext>, with
+# index.html's links and integrity updated to match. Last, site-headers.cjs
+# writes _headers: hashed URLs immutable, everything else no-cache, for hosts
+# that read it (Cloudflare); ci/check-asset-urls.cjs checks each path's rules.
 # ci/check-asset-urls.cjs checks this on a staged site.
 # Files are copied, never linked, and every name ends in an extension a
 # static host serves: ci/check-static-bundle.sh refuses symlinks and other
@@ -77,6 +83,7 @@ if [ -n "$parse_check" ]; then
 fi
 sed "s|</head>|$metas</head>|" "$site/index.html" > "$site/index.html.new"
 mv "$site/index.html.new" "$site/index.html"
+node "$here/hash-assets.cjs" "$site"
 mkdir -p "$site/fixtures/golden"
 cp "$root"/parsec-traced/golden/*.json "$site/fixtures/golden/"
 for g in "$root"/spike/grammars/*/ "$root"/parsec-traced/golden/grammars/*/; do
@@ -105,3 +112,4 @@ if [ -d "$ui/js/node_modules" ]; then
 else
   echo "stage-build: no ui/js/node_modules (npm ci --prefix ui/js), so no THIRD_PARTY_NOTICES.txt; ci/check-static-bundle.sh will refuse the site" >&2
 fi
+node "$here/site-headers.cjs" "$site"

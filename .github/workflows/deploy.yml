@@ -1,14 +1,18 @@
-# Builds the release site for a sub-path and keeps it as a workflow artifact,
-# then deploys it to GitHub Pages if the repository variable P101_PAGES is
-# 'true'. Without that variable the deploy job is skipped, and the run still
-# passes: the site is in the artifact. Run by hand only. See docs/ci.md.
+# Builds the release site, checks it and keeps it as a workflow artifact,
+# then deploys it to the host the repository variables pick:
+# - P101_HOST 'cloudflare': Workers static assets (wrangler.jsonc), at /;
+# - P101_HOST 'cranl': CranL's static-site REST API, at /;
+# - P101_PAGES 'true': GitHub Pages, at /<repository name>/.
+# With none set the deploy jobs are skipped, and the run still passes: the
+# site is in the artifact. Only main and deploy are deployed. Run by hand
+# only (Actions, Deploy, Run workflow). See docs/deploy.md.
 name: Deploy
 
 on:
   workflow_dispatch:
     inputs:
       public-url:
-        description: "The path the site is served under, with slashes at both ends; empty means /<repository name>/"
+        description: "The path the site is served under, with slashes at both ends; empty means / (/<repository name>/ for Pages)"
         type: string
         default: ""
 
@@ -30,6 +34,8 @@ jobs:
     name: Build the release site, check it, keep it as an artifact
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    outputs:
+      public-url: ${{ steps.url.outputs.public-url }}
     env:
       RUSTFLAGS: -D warnings
       # As in ci.yml, so this job reads the MicroHs and Chrome caches main wrote.
@@ -41,12 +47,28 @@ jobs:
         with:
           persist-credentials: false
       - id: url
-        name: The sub-path
+        name: The host and the path
         env:
           INPUT: ${{ inputs.public-url }}
           REPO: ${{ github.event.repository.name }}
+          HOST: ${{ vars.P101_HOST }}
+          PAGES: ${{ vars.P101_PAGES }}
         run: |
-          url="${INPUT:-/$REPO/}"
+          case "$HOST" in
+            '' | cloudflare | cranl) ;;
+            *) echo "::error::the variable P101_HOST is '$HOST'; it must be cloudflare, cranl or unset"; exit 1 ;;
+          esac
+          if [ "$PAGES" = true ] && [ -n "$HOST" ]; then
+            echo "::error::P101_PAGES is 'true' and P101_HOST is '$HOST': pick one host"
+            exit 1
+          fi
+          if [ "$PAGES" = true ]; then default="/$REPO/"; else default=/; fi
+          url="${INPUT:-$default}"
+          # A host at / reads _headers and its rules' paths from /.
+          if [ -n "$HOST" ] && [ "$url" != / ]; then
+            echo "::error::$HOST serves the site at /, so public-url must be / (got $url)"
+            exit 1
+          fi
           if ! [[ "$url" =~ ^/([A-Za-z0-9._-]+/)*$ ]]; then
             echo "::error::public-url must look like /path/ (slashes at both ends, no spaces), got: $url"
             exit 1
@@ -75,7 +97,7 @@ jobs:
         with:
           deps: ${{ env.DEPS }}
           build: ${{ env.BUILD }}
-      - name: trunk build --release for ${{ steps.url.outputs.public-url }}, then check the bundle
+      - name: trunk build --release for ${{ steps.url.outputs.public-url }}, then check the bundle and its _headers
         env:
           P101_BUILD_DIR: ${{ steps.mhs.outputs.dir }}
           PUBLIC_URL: ${{ steps.url.outputs.public-url }}
@@ -87,9 +109,9 @@ jobs:
           (cd ui && trunk build --release --locked --public-url "$PUBLIC_URL" --dist "$RUNNER_TEMP/site")
           # trunk 0.22 leaves its build lock in the dist; it is not part of the site.
           rm -f "$RUNNER_TEMP/site/.trunk-lock"
-          # The MicroHs build and the parse check are in, and the worker,
-          # build, harness and parse-check URLs carry their hashes, so no
-          # browser mixes them across deploys.
+          # The MicroHs build and the parse check are in, every file of code
+          # has its content hash in its URL, so no browser mixes them across
+          # deploys, and _headers caches exactly those files forever.
           node ci/check-asset-urls.cjs "$RUNNER_TEMP/site"
           ci/check-static-bundle.sh "$RUNNER_TEMP/site" "$APP_BUNDLE_BROTLI_MAX"
       - name: Chrome for Testing, cached zip checked against its sha256
@@ -130,9 +152,9 @@ jobs:
   pages:
     name: Deploy to GitHub Pages (only if the variable P101_PAGES is 'true')
     needs: build
-    # Skipped, not failed, when Pages is not set up: the repository is private
-    # and its plan has no Pages. Turning it on is the owner's decision. Only
-    # main is deployed; a run on another branch still builds the artifact.
+    # Skipped, not failed, when Pages is not set up: the site is on Cloudflare.
+    # Turning Pages on is the owner's decision. Only main is deployed there; a
+    # run on another branch still builds the artifact.
     if: vars.P101_PAGES == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -145,3 +167,119 @@ jobs:
     steps:
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  cloudflare:
+    name: Deploy to Cloudflare (only if the variable P101_HOST is 'cloudflare'), then check the live site
+    needs: build
+    # Workers static assets, not Pages: Cloudflare now points new static sites
+    # at Workers, `wrangler deploy` creates the Worker on its first run (no
+    # project to make by hand), and static-asset requests are free and
+    # unmetered. The Worker has no script, so every response is a file with
+    # its _headers.
+    if: vars.P101_HOST == 'cloudflare' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/deploy')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: cloudflare
+      url: ${{ vars.P101_SITE_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: ci/wrangler/package-lock.json
+      - name: The checked site, into ui/dist (wrangler.jsonc's assets.directory)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: parsec101-site
+          path: ui/dist
+      - name: wrangler, pinned with its tree (ci/wrangler/package-lock.json)
+        run: npm ci --prefix ci/wrangler --no-audit --no-fund
+      - name: wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SITE_URL: ${{ vars.P101_SITE_URL }}
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::the environment cloudflare needs the secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (docs/deploy.md)"
+            exit 1
+          fi
+          if [ -z "$SITE_URL" ]; then
+            echo "::error::set the variable P101_SITE_URL to the site's URL, ending in / (docs/deploy.md)"
+            exit 1
+          fi
+          test -f ui/dist/_headers
+          ci/wrangler/node_modules/.bin/wrangler deploy --config wrangler.jsonc
+      - name: The live site is this build, with its headers
+        env:
+          SITE_URL: ${{ vars.P101_SITE_URL }}
+        run: node ci/check-live-site.cjs "$SITE_URL" ui/dist
+
+  cranl:
+    name: Deploy to CranL (only if the variable P101_HOST is 'cranl'), then check the live site
+    needs: build
+    # CranL's REST API with curl: upload a tarball, deploy it as a static
+    # site with no SPA fallback, purge the CDN. CranL takes the cache rules as
+    # edge rules set once by the owner (docs/deploy.md), not from _headers, so
+    # the tarball leaves _headers out.
+    if: vars.P101_HOST == 'cranl' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/deploy')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: cranl
+      url: ${{ vars.P101_SITE_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: The checked site
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: parsec101-site
+          path: ${{ runner.temp }}/site
+      - name: Upload and deploy to CranL, then purge its CDN
+        env:
+          KEY: ${{ secrets.CRANL_API_KEY }}
+          APP: ${{ vars.CRANL_APP_ID }}
+          SITE: ${{ runner.temp }}/site
+        run: |
+          if [ -z "$KEY" ] || [ -z "$APP" ]; then
+            echo "::error::the environment cranl needs the secret CRANL_API_KEY and the variable CRANL_APP_ID (docs/deploy.md)"
+            exit 1
+          fi
+          api=https://app.cranl.com/api/v1
+          auth="Authorization: Bearer $KEY"
+          tar -C "$SITE" --exclude=./_headers -czf "$RUNNER_TEMP/site.tar.gz" .
+          up=$(curl -fsS --retry 3 -X POST -H "$auth" "$api/uploads")
+          upload_url=$(jq -er .upload_url <<<"$up")
+          upload_id=$(jq -er .upload_id <<<"$up")
+          curl -fsS --retry 3 -T "$RUNNER_TEMP/site.tar.gz" "$upload_url"
+          jq -n --arg app "$APP" --arg id "$upload_id" \
+            '{kind: "static", app_id: $app, upload_id: $id, spa: false, wait: true, timeout_seconds: 600}' |
+            curl -fsS -X POST -H "$auth" -H 'Content-Type: application/json' -d @- "$api/deploy-source" > "$RUNNER_TEMP/deploy.json"
+          jq . "$RUNNER_TEMP/deploy.json"
+          # The field names of a finished deploy are not documented; refuse
+          # any answer that says it failed, and let the live check settle it.
+          if jq -e '[.. | strings | ascii_downcase] | any(. == "failed" or . == "error" or . == "timeout")' "$RUNNER_TEMP/deploy.json" > /dev/null; then
+            echo "::error::CranL did not finish the deploy (above)"
+            exit 1
+          fi
+          curl -fsS --retry 3 -X POST -H "$auth" "$api/apps/$APP/purge-cache"
+      - name: The live site is this build, with its headers
+        env:
+          SITE_URL: ${{ vars.P101_SITE_URL }}
+          SITE: ${{ runner.temp }}/site
+        run: |
+          if [ -z "$SITE_URL" ]; then
+            echo "::error::set the variable P101_SITE_URL to the site's URL, ending in / (docs/deploy.md)"
+            exit 1
+          fi
+          node ci/check-live-site.cjs "$SITE_URL" "$SITE"

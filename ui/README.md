@@ -62,14 +62,14 @@ P101_PUBLIC_URL=/parsec101/ ui/scripts/demo.sh       # the same under a sub-path
 
 ### Deploy
 
-`.github/workflows/deploy.yml`, run by hand, builds the site for `/<repository name>/`, smoke-tests it and keeps it as the workflow artifact `parsec101-site`. It deploys to GitHub Pages only if the repository variable `P101_PAGES` is `true`; see [docs/ci.md](../docs/ci.md#deploy).
+`.github/workflows/deploy.yml`, run by hand, builds the site for `/`, smoke-tests it and keeps it as the workflow artifact `parsec101-site`. It deploys it to Cloudflare or CranL if the repository variable `P101_HOST` names one, and to GitHub Pages (built for `/<repository name>/`) if `P101_PAGES` is `true`; see [docs/deploy.md](../docs/deploy.md). The site's `_headers` (from `ui/scripts/site-headers.cjs`) has its cache rules.
 
 ## How the site is put together
 
 | In the site | From | By |
 | --- | --- | --- |
-| `index.html`, `ui-*.js`, `ui-*_bg.wasm` | `ui/src/` | trunk (cargo, then wasm-bindgen) |
-| `snippets/ui-*/js/dist/p101-codemirror.js` | `ui/js/codemirror.js` and CodeMirror | `ui/js/build.mjs` (esbuild, trunk's `pre_build` hook), then wasm-bindgen |
+| `index.html`, `ui-<hash>.js`, `ui-<hash>_bg.wasm`, `base-<hash>.css`, `theme-<hash>.css`, `logo-<hash>.svg` | `ui/src/`, `ui/style/`, `ui/design/` | trunk (cargo, then wasm-bindgen), then `ui/scripts/hash-assets.cjs` (run by `stage-build.sh`) renames each by the sha256 of its content |
+| `p101-codemirror-<hash>.js` | `ui/js/codemirror.js` and CodeMirror | `ui/js/build.mjs` (esbuild, trunk's `pre_build` hook), then wasm-bindgen puts it in `snippets/<crate id>/`, a path that doesn't change with the content, so `hash-assets.cjs` moves it to a hashed name and points the glue at it |
 | `worker/<hash>/*.js` | `runtime/worker/` | `ui/scripts/stage-build.sh` (`post_build` hook) |
 | `build/<hash>/mhs-embed.{js,wasm}` | `$P101_BUILD_DIR` | the same |
 | `build/Harness.<hash>.hs.txt` | `spike/hs/Harness.hs` | the same |
